@@ -71,19 +71,44 @@
     return { status:'storno', stornoAt: nowIso, stornoBy: stornoDoc.number, stornoById: stornoDoc.id };
   }
 
+  // Correction = cancellation document + a NEW invoice with its own number
+  // (owner, 29.11.2026). The three documents stay linked both ways, so that
+  // opening any of them shows the others.
+  function isReplacementFor(template){ return !!template && isIssued(template) && isCancelled(template) && !isStornoDoc(template) && !template.replacedById; }
+  function replacementLinks(orig){ return { replaces: orig.id, replacesNumber: orig.number, replacesDate: orig.date||'' }; }
+  function replacedMarks(newInv){ return { replacedBy: newInv.number, replacedById: newInv.id }; }
+  // All documents that belong to one invoice: the first original, each
+  // cancellation document and each replacement, oldest first.
+  function relatedDocs(invoices, inv){
+    var all=invoices||[], byId={}; all.forEach(function(x){ if(x&&x.id) byId[x.id]=x; });
+    var root=inv, guard=0;
+    while(root && guard++<50){
+      var up=byId[root.stornoOf] || byId[root.replaces];
+      if(!up) break; root=up;
+    }
+    var out=[], seen={};
+    (function walk(x){
+      if(!x || seen[x.id]) return; seen[x.id]=true; out.push(x);
+      all.forEach(function(y){ if(y && (y.stornoOf===x.id || y.replaces===x.id)) walk(y); });
+    })(root);
+    return out;
+  }
+  function docRole(x){ return isStornoDoc(x) ? 'storno' : (x.replaces ? 'replacement' : 'invoice'); }
+
+  var META_KEYS=['stornoAt','stornoBy','stornoById','stornoOf','stornoOfNumber','stornoOfDate','serviceDate','km','auftrag','replaces','replacesNumber','replacesDate','replacedBy','replacedById'];
   // Fields that travel in the cloud row's metadata, so a second device
   // sees the same lifecycle state.
   function toMeta(inv){
     var m={};
     if(inv.status) m.lifecycleStatus=inv.status;
-    ['stornoAt','stornoBy','stornoById','stornoOf','stornoOfNumber','stornoOfDate','serviceDate','km','auftrag'].forEach(function(k){ if(inv[k]) m[k]=inv[k]; });
+    META_KEYS.forEach(function(k){ if(inv[k]) m[k]=inv[k]; });
     if(inv.snapshot) m.snapshot=inv.snapshot;
     return m;
   }
   function fromMeta(meta){
     var o={}; meta=meta||{};
     if(meta.lifecycleStatus) o.status=meta.lifecycleStatus;
-    ['stornoAt','stornoBy','stornoById','stornoOf','stornoOfNumber','stornoOfDate','serviceDate','km','auftrag'].forEach(function(k){ if(meta[k]) o[k]=meta[k]; });
+    META_KEYS.forEach(function(k){ if(meta[k]) o[k]=meta[k]; });
     if(meta.snapshot) o.snapshot=meta.snapshot;
     return o;
   }
@@ -145,7 +170,7 @@
 
   WP.InvoiceLifecycle={ parseJob:parseJob, formatJob:formatJob, repairToLines:repairToLines, activeInvoiceForRepair:activeInvoiceForRepair,
     needsBilling:needsBilling, NO_INVOICE_REASONS:NO_INVOICE_REASONS, isStornoDoc:isStornoDoc, isCancelled:isCancelled, isIssued:isIssued, canCancel:canCancel,
-    buildSnapshot:buildSnapshot, buildStornoDoc:buildStornoDoc, cancelMarks:cancelMarks, toMeta:toMeta, fromMeta:fromMeta };
+    buildSnapshot:buildSnapshot, isReplacementFor:isReplacementFor, replacementLinks:replacementLinks, replacedMarks:replacedMarks, relatedDocs:relatedDocs, docRole:docRole, buildStornoDoc:buildStornoDoc, cancelMarks:cancelMarks, toMeta:toMeta, fromMeta:fromMeta };
 
   /* ---------------- glue to the app (browser only) ---------------- */
 

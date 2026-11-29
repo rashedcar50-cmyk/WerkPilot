@@ -211,7 +211,7 @@ function totBlock(m){
   </div>
   ${m.x&&m.x.stornoOf
     ? `<p class="rh-pay">Mit dieser Stornorechnung wird die Rechnung Nr. ${esc(m.x.stornoOfNumber||'')} vollständig aufgehoben.</p>`
-    : `<p class="rh-pay">Bei Zahlung bitte Kundennummer und Rechnungsnummer angeben. Zahlbar ${Number(m.w.paymentDays||0)>0?('bis zum '+esc(m.dueDate)):'sofort'} ohne Abzug.</p>
+    : `${m.x&&m.x.replacesNumber?`<p class="rh-pay">Diese Rechnung ersetzt die stornierte Rechnung Nr. ${esc(m.x.replacesNumber)}${m.x.replacesDate?' vom '+esc(String(m.x.replacesDate).slice(0,10).split('-').reverse().join('.')):''}.</p>`:''}<p class="rh-pay">Bei Zahlung bitte Kundennummer und Rechnungsnummer angeben. Zahlbar ${Number(m.w.paymentDays||0)>0?('bis zum '+esc(m.dueDate)):'sofort'} ohne Abzug.</p>
   <p class="rh-legalhint">Eigentumsvorbehalt: Gelieferte Teile bleiben bis zur vollständigen Bezahlung unser Eigentum.</p>`}`;
 }
 function footBlock(w){

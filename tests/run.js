@@ -1661,6 +1661,18 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(!L.canCancel(doc) && L.buildStornoDoc(doc,'ST-X','now','i3')===null, 'a cancellation document cannot itself be cancelled');
     const meta=L.toMeta(orig), back=L.fromMeta(meta);
     assert(back.status==='storno' && back.stornoBy==='ST-DE-2026-0001' && back.snapshot.customer.name==='Erika Mustermann', 'the cancelled state and the frozen parties survive the round trip through the cloud metadata');
+    // Correction with a new number (owner, 29.11.2026): original, cancellation document and replacement stay linked.
+    assert(L.isReplacementFor(orig) && !L.isReplacementFor(doc) && !L.isReplacementFor({id:'n',number:'RE-1'}), 'only a cancelled original can be replaced by a new invoice');
+    const repl=Object.assign({id:'i9',number:'RE-DE-2026-0313',date:'2026-11-24',lines:[]}, L.replacementLinks(orig));
+    assert(repl.replaces==='i1' && repl.replacesNumber==='RE-DE-2026-0312', 'the new invoice names the invoice it replaces');
+    Object.assign(orig, L.replacedMarks(repl));
+    assert(orig.replacedBy==='RE-DE-2026-0313' && orig.replacedById==='i9' && !L.isReplacementFor(orig), 'the original points to its replacement and cannot be replaced twice');
+    const fam=[repl, doc, orig, {id:'zz',number:'RE-OTHER'}];
+    ['i1','i2','i9'].forEach(k=>{ const r=L.relatedDocs(fam, fam.find(x=>x.id===k)).map(x=>x.id); assert(r.length===3 && r[0]==='i1' && r.includes('i2') && r.includes('i9'), 'opening any of the three documents lists all three, original first ('+k+')'); });
+    assert(L.relatedDocs(fam, fam[3]).length===1, 'an unrelated invoice has no related documents');
+    assert(L.docRole(orig)==='invoice' && L.docRole(doc)==='storno' && L.docRole(repl)==='replacement', 'each document knows its role');
+    const backRepl=L.fromMeta(L.toMeta(repl)), backOrig=L.fromMeta(L.toMeta(orig));
+    assert(backRepl.replaces==='i1' && backRepl.replacesNumber==='RE-DE-2026-0312' && backOrig.replacedBy==='RE-DE-2026-0313' && backOrig.replacedById==='i9', 'the replacement links survive the round trip through the cloud metadata');
     const backDoc=L.fromMeta(L.toMeta(doc));
     assert(backDoc.stornoOf==='i1' && backDoc.stornoOfNumber==='RE-DE-2026-0312', 'the link from the cancellation document to its original survives the round trip through the cloud metadata');
     const snap=L.buildSnapshot({id:'c1',name:'Erika',address:'Weg 1',secret:'x'},{id:'v1',plate:'RZ-A 1',vin:'W'},{name:'TABAH'},'2026-11-24T09:00:00.000Z');
@@ -2090,7 +2102,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.50\.3'/.test(ih) && /supplier-orders\.js\?v=1\.50\.3/.test(ih) && /baymeister-v1\.50\.3/.test(sw) && /supplier-orders\.js\?v=1\.50\.3/.test(sw),'version 1.50.3 in index and service worker');
+  assert(/CUR='1\.51\.0'/.test(ih) && /supplier-orders\.js\?v=1\.51\.0/.test(ih) && /baymeister-v1\.51\.0/.test(sw) && /supplier-orders\.js\?v=1\.51\.0/.test(sw),'version 1.51.0 in index and service worker');
 }
 if(failed){ console.error(failed+' failed'); process.exit(1); }
   console.log('all tests passed');

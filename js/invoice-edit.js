@@ -386,6 +386,16 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       } else {
         obj.number=nextInvoiceNumber();
         if(typeof freezeInvoiceParties==='function') freezeInvoiceParties(obj);
+        // A new invoice written from a cancelled one replaces it: link both ways.
+        const LC=window.WP&&WP.InvoiceLifecycle;
+        const orig=template&&db.invoices.find(x=>x.id===template.id);
+        if(LC && orig && LC.isReplacementFor(orig)){
+          Object.assign(obj, LC.replacementLinks(orig));
+          Object.assign(orig, LC.replacedMarks(obj));
+          if(WP.Engine && WP.Engine.touch) WP.Engine.touch(orig);
+          try{ upsertInvoiceCloud(orig); }catch(e){}
+          audit('invoice.replace', orig.number+' → '+obj.number);
+        }
         db.invoices.push(obj); upsertInvoiceCloud(obj);
         db.journal.push({id:id('j'),companyId:session.company.id,date:todayISO(),account:t('sales'),debit:0,credit:total,note:obj.number});
         audit('invoice.create',obj.number);
@@ -511,10 +521,22 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
   };
   if($('#katySku')) $('#katySku').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); doFetch(); }});
 }
+// Bar above an opened invoice: every document that belongs to it
+// (original, cancellation document, replacement), one click each.
+function relatedDocsBar(iid){
+  const L=window.WP&&WP.InvoiceLifecycle;
+  const inv=(db.invoices||[]).find(x=>x.id===iid);
+  if(!L || !inv) return '';
+  const docs=L.relatedDocs(db.invoices, inv);
+  if(docs.length<2) return '';
+  const label={invoice:'Rechnung', storno:'Stornorechnung', replacement:'Neue Rechnung (Korrektur)'};
+  return `<div class="toolbar rel-docs" style="flex-wrap:wrap;gap:6px;margin:0 0 8px"><span style="align-self:center;font-weight:600">Zugehörige Belege:</span>`+
+    docs.map(d=>`<button type="button" class="btn small${d.id===iid?' primary':''}" ${d.id===iid?'disabled':''} onclick="previewInvoice('${d.id}')">${esc(label[L.docRole(d)])} ${esc(d.number||'')}${d.status==='storno'?' · storniert':''}</button>`).join('')+`</div>`;
+}
 function previewInvoice(iid){
   try{
     modal(t('showDesign')||t('preview')||'Preview',
-      `<div id="prevHost" class="prev-full"></div>
+      `${relatedDocsBar(iid)}<div id="prevHost" class="prev-full"></div>
        <div class="toolbar prev-actions">
          <button type="button" class="btn primary" id="printNow">${t('print')}</button>
          <button type="button" class="btn" id="pdfNow">${t('pdf')}</button>
