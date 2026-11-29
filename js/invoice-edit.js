@@ -541,6 +541,7 @@ function previewInvoice(iid){
          <button type="button" class="btn primary" id="printNow">${t('print')}</button>
          <button type="button" class="btn" id="pdfNow">${t('pdf')}</button>
          <button type="button" class="btn" id="dlNow">${t('download')||'Download'}</button>
+         <button type="button" class="btn" id="xmlNow" title="Strukturierte E-Rechnung (EN 16931) für Geschäftskunden">E-Rechnung (XML)</button>
          <button type="button" class="btn" id="mailNow">${t('email')}</button>
        </div>`, null);
     const box=document.querySelector('#modalRoot .modal');
@@ -563,6 +564,7 @@ function previewInvoice(iid){
     const b=$('#printNow'); if(b) b.onclick=()=>{ try{ exportPrint('invoices', iid); }catch(e){ toast(String(e.message||e)); } };
     const p=$('#pdfNow'); if(p) p.onclick=()=>{ try{ exportPDF('invoices', iid); }catch(e){ toast(String(e.message||e)); } };
     const d=$('#dlNow'); if(d) d.onclick=()=>downloadInvoiceFile(iid);
+    const xb=$('#xmlNow'); if(xb) xb.onclick=()=>{ if(typeof downloadEInvoice==='function') downloadEInvoice(iid); };
     const m=$('#mailNow'); if(m) m.onclick=()=>{ try{ exportEmail('invoices', iid); }catch(e){ toast(String(e.message||e)); } };
   }catch(e){
     console.error(e);
