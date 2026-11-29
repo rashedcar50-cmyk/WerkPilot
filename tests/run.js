@@ -2102,7 +2102,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.53\.0'/.test(ih) && /supplier-orders\.js\?v=1\.53\.0/.test(ih) && /baymeister-v1\.53\.0/.test(sw) && /supplier-orders\.js\?v=1\.53\.0/.test(sw),'version 1.53.0 in index and service worker');
+  assert(/CUR='1\.54\.0'/.test(ih) && /supplier-orders\.js\?v=1\.54\.0/.test(ih) && /baymeister-v1\.54\.0/.test(sw) && /supplier-orders\.js\?v=1\.54\.0/.test(sw),'version 1.54.0 in index and service worker');
 }
   // E-Rechnung (EN 16931, CII) -- owner 29.11.2026
   {
@@ -2134,7 +2134,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
     assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
     const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-    assert(/js\/e-invoice\.js\?v=1\.53\.0/.test(ih2) && /js\/e-invoice\.js\?v=1\.53\.0/.test(sw2), 'the e-invoice module is loaded and cached');
+    assert(/js\/e-invoice\.js\?v=1\.54\.0/.test(ih2) && /js\/e-invoice\.js\?v=1\.54\.0/.test(sw2), 'the e-invoice module is loaded and cached');
   }
   // Cash book with TSE connector -- owner 29.11.2026
   {
@@ -2178,8 +2178,25 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const broken=JSON.parse(JSON.stringify(book)); broken.entries.splice(1,1); delete broken.entries[0].tse;
     assert(C.verify(broken).length>=2, 'a removed entry and missing TSE data are found');
     assert(C.receiptLines(sale).join('|').includes('TSE-Seriennummer: SER1') && C.receiptLines({}).length===0, 'the receipt carries the TSE lines');
+    // Automatic closing at 23:00 local time (owner, 29.11.2026), also made up later and without internet.
+    assert(C.localCutoff('2026-11-29T09:00:00.000Z', 23, 'Europe/Berlin')==='2026-11-29T22:00:00.000Z' && C.localCutoff('2026-07-01T09:00:00.000Z', 23, 'Europe/Berlin')==='2026-07-01T21:00:00.000Z' && C.localCutoff('2026-11-29T22:30:00.000Z', 23, 'Europe/Berlin')==='2026-11-29T22:00:00.000Z', '23:00 in Berlin is 22:00 UTC in winter and 21:00 UTC in summer');
+    const ab=C.newBook('ws_a');
+    await C.record(ab, {type:'sale', amount:10, at:'2026-12-01T10:00:00.000Z'}, tse);
+    await C.record(ab, {type:'sale', amount:20, at:'2026-12-01T21:30:00.000Z'}, tse);
+    await C.record(ab, {type:'sale', amount:5, at:'2026-12-01T22:30:00.000Z'}, tse);          // 23:30 Berlin: next day
+    assert(C.autoClose(ab, '2026-12-01T21:59:00.000Z').length===0, 'nothing is closed before 23:00');
+    const m1=C.autoClose(ab, '2026-12-01T22:00:30.000Z');
+    assert(m1.length===1 && m1[0].auto===true && m1[0].fromSeq===1 && m1[0].toSeq===2 && m1[0].expected===30 && m1[0].counted===null && m1[0].difference===null && m1[0].at==='2026-12-01T22:00:00.000Z', 'at 23:00 the day is closed automatically: entries before 23:00 only, cash not counted');
+    assert(C.autoClose(ab, '2026-12-01T22:05:00.000Z').length===0, 'the same day is not closed twice');
+    await C.record(ab, {type:'sale', amount:7, at:'2026-12-03T09:00:00.000Z'}, tse);
+    const m2=C.autoClose(ab, '2026-12-05T08:00:00.000Z');                                      // app was closed for days
+    assert(m2.length===2 && m2[0].toSeq===3 && m2[0].at==='2026-12-02T22:00:00.000Z' && m2[1].fromSeq===4 && m2[1].toSeq===4 && m2[1].at==='2026-12-03T22:00:00.000Z' && m2[1].openingBalance===35, 'closings that were missed while the app was closed are made up, each dated 23:00 of its day');
+    assert(C.verify(ab).length===0 && C.autoClose(C.newBook('x'), '2026-12-05T08:00:00.000Z').length===0, 'automatic closings verify clean; an empty book is left alone');
+    const cashSrc=fs.readFileSync(path.join(root,'js/cash.js'),'utf8');
+    assert(/setInterval\(function\(\)\{ try\{ W\.cashAutoClose\(\)/.test(cashSrc) && /WP\.pages\.cashbook=cashPage/.test(cashSrc) && /\['cashbook', 'Kassenbuch'\]/.test(fs.readFileSync(path.join(root,'js/app.js'),'utf8')), 'the app checks the 23:00 closing every minute and has a cash book page');
+    assert(/\.from\('cash_entries'\)\.insert/.test(cashSrc) && !/\.from\('cash_entries'\)\.(update|delete|upsert)/.test(cashSrc) && !/\.from\('cash_closings'\)\.(update|delete|upsert)/.test(cashSrc), 'the cloud copy of the cash book is insert only');
     const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
-    assert(/js\/cash\.js\?v=1\.53\.0/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
+    assert(/js\/cash\.js\?v=1\.54\.0/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
   }
 if(failed){ console.error(failed+' failed'); process.exit(1); }
   console.log('all tests passed');

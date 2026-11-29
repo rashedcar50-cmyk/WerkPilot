@@ -104,6 +104,46 @@
     return closing;
   }
 
+  // The instant (UTC, ISO) of HH:00 local time in `timeZone` on the local day of `iso`.
+  function localCutoff(iso, hour, timeZone){
+    var fmt=new Intl.DateTimeFormat('en-CA',{timeZone:timeZone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', hourCycle:'h23'});
+    function parts(d){ var o={}; fmt.formatToParts(d).forEach(function(p){ o[p.type]=p.value; }); return o; }
+    var p=parts(new Date(iso)), day=p.year+'-'+p.month+'-'+p.day;
+    // Local time is UTC+0 ... UTC+14 or behind; try the offsets until the wall clock matches.
+    for(var off=-14; off<=14; off++){
+      var cand=new Date(Date.parse(day+'T'+String(hour).padStart(2,'0')+':00:00.000Z')-off*3600000), q=parts(cand);
+      if(q.year+'-'+q.month+'-'+q.day===day && Number(q.hour)===hour) return cand.toISOString();
+    }
+    return new Date(Date.parse(day+'T'+String(hour).padStart(2,'0')+':00:00.000Z')).toISOString();
+  }
+
+  // Automatic closing (owner, 29.11.2026): the book of every workshop is closed at 23:00 local
+  // time. A browser app only runs while it is open, so the closing is made at 23:00 when the
+  // app is open, and otherwise at the next start -- dated 23:00 of that day and covering only
+  // the entries made before it. Needs no internet. Nobody counted the cash, so `counted` and
+  // `difference` stay empty and the closing is marked as automatic.
+  function autoClose(book, nowIso, opts){
+    opts=opts||{};
+    var hour=opts.hour===undefined?23:Number(opts.hour), tz=opts.timeZone||'Europe/Berlin', made=[], guard=0;
+    while(guard++<400){
+      var from=closedUpTo(book)+1, first=book.entries[from-1];
+      if(!first) break;
+      var cutoff=localCutoff(first.at, hour, tz);
+      if(first.at>=cutoff) cutoff=localCutoff(new Date(Date.parse(cutoff)+3*3600000).toISOString(), hour, tz);   // entry after 23:00 belongs to the next day
+      if(cutoff>nowIso) break;
+      var to=from-1;
+      book.entries.forEach(function(e){ if(e.seq>=from && e.at<cutoff) to=e.seq; });
+      if(to<from) break;
+      var sums={opening:0,sale:0,deposit:0,refund:0,withdrawal:0}, n=0;
+      book.entries.forEach(function(e){ if(e.seq>=from && e.seq<=to){ sums[e.type]=r2(sums[e.type]+e.amount); n++; } });
+      var closing={ number:book.closings.length+1, companyId:book.companyId, at:cutoff, user:'', auto:true, fromSeq:from, toSeq:to, entries:n,
+                    openingBalance:balance(book, from-1), sums:sums, expected:balance(book, to), counted:null, difference:null };
+      book.closings.push(Object.freeze(closing));
+      made.push(closing);
+    }
+    return made;
+  }
+
   // Problems in a stored book ([] = consistent). Run after loading from storage.
   function verify(book){
     var p=[], prevAt='';
@@ -133,5 +173,115 @@
   }
 
   WP.Cash={ TYPES:Object.keys(TYPES), newBook:newBook, status:status, buildEntry:buildEntry, record:record, counterEntryData:counterEntryData,
-            balance:balance, buildClosing:buildClosing, verify:verify, receiptLines:receiptLines, closedUpTo:closedUpTo, lastSeq:lastSeq };
+            balance:balance, buildClosing:buildClosing, autoClose:autoClose, localCutoff:localCutoff, verify:verify, receiptLines:receiptLines, closedUpTo:closedUpTo, lastSeq:lastSeq };
+
+  /* ---------------- glue to the app (browser only) ---------------- */
+  if(typeof document==='undefined') return;
+  var C=WP.Cash;
+
+  W.cashBook=function(){
+    try{
+      var cid=session && session.company && session.company.id; if(!cid) return null;
+      db.cashBooks=db.cashBooks||{};
+      var b=db.cashBooks[cid]; if(!b) b=db.cashBooks[cid]=C.newBook(cid);
+      b.sync=b.sync||{entries:0, closings:0};
+      return b;
+    }catch(e){ return null; }
+  };
+  // A TSE adapter registers itself as WP.CashTse = {name, sign(entry) -> Promise<tse data>}.
+  W.cashStatus=function(){ return C.status(typeof workshop==='function'?workshop():{}, WP.CashTse||null); };
+
+  function entryRow(e){ return {company_id:e.companyId, seq:e.seq, type:e.type, amount:e.amount, at:e.at, invoice_id:e.invoiceId||'', invoice_number:e.invoiceNumber||'', note:e.note||'', user_name:e.user||'', reverses:e.reverses||0, tse:e.tse}; }
+  function closingRow(c){ return {company_id:c.companyId, number:c.number, at:c.at, user_name:c.user||'', from_seq:c.fromSeq, to_seq:c.toSeq, report:c}; }
+  // Sends what the server does not have yet. Insert only; a row that is already there counts as sent.
+  W.cashPushCloud=async function(){
+    var sb=W.supabaseClient, b=W.cashBook();
+    if(!sb || !b || (typeof navigator!=='undefined' && navigator.onLine===false)) return false;
+    try{
+      for(var i=b.sync.entries; i<b.entries.length; i++){
+        var r=await sb.from('cash_entries').insert(entryRow(b.entries[i]));
+        if(r.error && r.error.code!=='23505') return false;
+        b.sync.entries=i+1;
+      }
+      for(var j=b.sync.closings; j<b.closings.length; j++){
+        var r2=await sb.from('cash_closings').insert(closingRow(b.closings[j]));
+        if(r2.error && r2.error.code!=='23505') return false;
+        b.sync.closings=j+1;
+      }
+      save(); return true;
+    }catch(e){ return false; }
+  };
+  // Takes over what another device recorded. Never overwrites a local entry.
+  W.cashPullCloud=async function(){
+    var sb=W.supabaseClient, b=W.cashBook();
+    if(!sb || !b || (typeof navigator!=='undefined' && navigator.onLine===false)) return false;
+    try{
+      var er=await sb.from('cash_entries').select('*').eq('company_id', b.companyId).gt('seq', b.sync.entries).order('seq',{ascending:true});
+      if(er.error) return false;
+      (er.data||[]).forEach(function(r){
+        if(r.seq===b.entries.length+1) b.entries.push({seq:r.seq, companyId:r.company_id, type:r.type, amount:Number(r.amount), at:new Date(r.at).toISOString(), invoiceId:r.invoice_id||'', invoiceNumber:r.invoice_number||'', note:r.note||'', user:r.user_name||'', reverses:r.reverses||0, tse:r.tse});
+        else if(r.seq<=b.entries.length && r.seq>b.sync.entries) b.conflict=true;      // two devices used the same number
+        if(r.seq<=b.entries.length && !b.conflict) b.sync.entries=Math.max(b.sync.entries, r.seq);
+      });
+      var cr=await sb.from('cash_closings').select('*').eq('company_id', b.companyId).gt('number', b.sync.closings).order('number',{ascending:true});
+      if(cr.error) return false;
+      (cr.data||[]).forEach(function(r){
+        if(r.number===b.closings.length+1 && r.report) b.closings.push(r.report);
+        if(r.number<=b.closings.length) b.sync.closings=Math.max(b.sync.closings, r.number);
+      });
+      save(); return true;
+    }catch(e){ return false; }
+  };
+
+  // 23:00 closing: checked every minute while the app is open and once at start.
+  W.cashAutoClose=function(){
+    var b=W.cashBook(); if(!b || !b.entries.length) return [];
+    var tz=(typeof workshop==='function' && workshop().cashTimeZone) || 'Europe/Berlin';
+    var made=[]; try{ made=C.autoClose(b, new Date().toISOString(), {timeZone:tz}); }catch(e){ made=[]; }
+    if(made.length){
+      save(true);
+      if(typeof audit==='function') audit('cash.autoclose', made.map(function(c){ return c.number; }).join(', '));
+      W.cashPushCloud();
+      if(typeof session!=='undefined' && session && session.page==='cashbook' && typeof render==='function') render();
+    }
+    return made;
+  };
+  setInterval(function(){ try{ W.cashAutoClose(); }catch(e){} }, 60000);
+  setTimeout(function(){ try{ W.cashPullCloud().then(function(){ W.cashAutoClose(); W.cashPushCloud(); }); }catch(e){} }, 8000);
+  W.addEventListener('online', function(){ try{ W.cashPullCloud().then(function(){ W.cashPushCloud(); }); }catch(e){} });
+
+  /* ---- page "Kassenbuch" ---- */
+  var TYPE_DE={opening:'Anfangsbestand', sale:'Barverkauf', deposit:'Einlage', refund:'Erstattung', withdrawal:'Entnahme'};
+  function eur(n){ return (typeof money==='function') ? money(n) : Number(n).toFixed(2)+' €'; }
+  function when(iso){ try{ return new Date(iso).toLocaleString('de-DE',{dateStyle:'short', timeStyle:'short'}); }catch(e){ return iso; } }
+  function cashPage(){
+    var b=W.cashBook(), st=W.cashStatus(), el=document.getElementById('content'); if(!el) return;
+    if(!b){ el.innerHTML=head('Kassenbuch'); return; }
+    var open=b.entries.length-C.closedUpTo(b), problems=C.verify(b);
+    var lock = st.enabled ? '' : '<div class="card" style="border-left:4px solid #c62828;padding:12px;margin:0 0 12px"><b>Bargeld ist gesperrt.</b> '+
+      (st.reason==='tse_missing' ? 'Es ist keine zertifizierte TSE verbunden. Ohne TSE wird keine Barbuchung angenommen.' : 'Das Kassenbuch ist für diese Werkstatt nicht eingeschaltet.')+'</div>';
+    var warn = (problems.length||b.conflict) ? '<div class="card" style="border-left:4px solid #c62828;padding:12px;margin:0 0 12px"><b>Prüfung des Kassenbuchs:</b><br>'+
+      problems.concat(b.conflict?['Zwei Geräte haben dieselbe Buchungsnummer verwendet.']:[]).map(esc).join('<br>')+'</div>' : '';
+    var entries=b.entries.slice(-200).reverse().map(function(e){
+      return [String(e.seq), esc(when(e.at)), esc(TYPE_DE[e.type]||e.type)+(e.reverses?' (Storno von Nr. '+e.reverses+')':''), eur(e.amount), esc(e.invoiceNumber||e.note||''), esc(e.user||''), esc((e.tse&&e.tse.txNumber)||'')];
+    });
+    var closings=b.closings.slice(-60).reverse().map(function(c){
+      return [String(c.number)+(c.auto?' · automatisch':''), esc(when(c.at)), c.fromSeq+'–'+c.toSeq, eur(c.openingBalance), eur(c.expected), c.counted===null?'nicht gezählt':eur(c.counted), c.difference===null?'—':eur(c.difference)];
+    });
+    el.innerHTML=head('Kassenbuch', '<div class="toolbar"><input id="cashCounted" inputmode="decimal" placeholder="Gezählter Bestand in €" style="max-width:190px"><button class="btn primary" id="cashClose"'+(open>0?'':' disabled')+'>Tagesabschluss</button></div>')+
+      lock+warn+
+      '<div class="card" style="padding:12px;margin:0 0 12px">Kassenbestand laut Buch: <b>'+eur(C.balance(b))+'</b> · offene Buchungen seit dem letzten Abschluss: <b>'+open+'</b> · Der Abschluss erfolgt täglich um 23:00 Uhr automatisch (ohne gezählten Bestand), auch ohne Internet, sobald die App geöffnet ist.</div>'+
+      '<h3>Tagesabschlüsse</h3>'+table(['Nr.','Zeitpunkt','Buchungen','Anfangsbestand','Soll','Gezählt','Differenz'], closings)+
+      '<h3>Buchungen</h3>'+table(['Nr.','Zeitpunkt','Art','Betrag','Beleg / Text','Benutzer','TSE-Transaktion'], entries);
+    var btn=document.getElementById('cashClose');
+    if(btn) btn.onclick=function(){
+      var v=Number(String(document.getElementById('cashCounted').value||'').replace(/\./g,'').replace(',','.'));
+      try{
+        var c=C.buildClosing(b, {counted:v, at:new Date().toISOString(), user:(session.user&&session.user.name)||''});
+        save(true); if(typeof audit==='function') audit('cash.close', String(c.number)); W.cashPushCloud(); cashPage();
+        if(typeof toast==='function') toast('Tagesabschluss Nr. '+c.number+' · Differenz '+eur(c.difference));
+      }catch(e){ if(typeof toast==='function') toast(e.message||'Abschluss nicht möglich'); }
+    };
+  }
+  WP.pages=WP.pages||{}; WP.pages.cashbook=cashPage;
 })(typeof window!=='undefined' ? window : this);

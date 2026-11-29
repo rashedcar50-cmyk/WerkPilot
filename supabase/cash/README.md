@@ -1,8 +1,8 @@
-# Vorschlag: Tabellen für das Kassenbuch (NICHT angewendet)
+# Tabellen für das Kassenbuch (angewendet am 29.11.2026 nach Freigabe des Inhabers)
 
 Das Kassenbuch (`js/cash.js`) braucht einen dauerhaften, je Werkstatt getrennten Speicher.
-Diese SQL-Datei ist ein Vorschlag und wurde nicht ausgeführt. Sie wird erst nach Freigabe
-durch den Inhaber angewendet (Schemaänderungen sind von der Dauerfreigabe ausgenommen).
+Die SQL-Datei wurde am 29.11.2026 im Supabase-Projekt ausgeführt (Freigabe
+des Inhabers im Chat, 16:21 Uhr).
 
 - `cash_entries`: eine Zeile je Kassenbewegung, fortlaufende Nummer je Werkstatt, nur Einfügen
   (kein UPDATE, kein DELETE), TSE-Daten in `tse`.

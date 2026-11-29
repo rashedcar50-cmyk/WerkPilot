@@ -1,4 +1,4 @@
--- Vorschlag, NICHT angewendet. Kassenbuch je Werkstatt, nur Einfügen.
+-- Angewendet am 29.11.2026. Kassenbuch je Werkstatt, nur Einfügen.
 create table if not exists public.cash_entries (
   company_id text not null,
   seq integer not null check (seq > 0),
