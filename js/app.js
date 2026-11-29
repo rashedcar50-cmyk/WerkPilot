@@ -20,7 +20,7 @@ function nav(){
   ['dashboard', t('dash')],['customers', t('customers')],['vehicles', t('vehicles')],['repairs', t('repairs')],['appointments', t('appointments')],
   ['estimates', t('estimates')],['invoices', t('invoices')],['purchases', t('purchases')],
   ['inventory', t('inventory')],['employees', t('employees')],['expenses', t('expenses')],
-  ['journal', t('journal')],['reports', t('reports')],['integrations', t('integrations')],
+  ['journal', t('journal')],['cashbook', 'Kassenbuch'],['reports', t('reports')],['integrations', t('integrations')],
   ['audit', t('audit')],['help', t('help')||'Hilfe'],['settings', t('settings')],['studio', t('studio')]
  ].concat(typeof isDev==='function'&&isDev()?[['supplierOrders', (t('supplierOrders')!=='supplierOrders'&&t('supplierOrders'))||'Lieferantenbestellungen']]:[]);
 }
