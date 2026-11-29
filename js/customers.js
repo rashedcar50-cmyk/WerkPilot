@@ -269,7 +269,7 @@ function vehicleModal(prefill={}){
    <div class="field vf-4"><label>${t('partsCat')}</label>
     <div class="vf-btns">
      <button type="button" class="btn small" id="partslinkBtn">PartsLink24</button>
-     <button type="button" class="btn small" id="distriBtn">DistriAuto (VIN)</button>
+     <button type="button" class="btn small" id="vehTeiltoolBtn" title="Teile für dieses Fahrzeug bei Teiltool">🛒 Teiltool</button>
     </div>
    </div>
   </div>
@@ -320,7 +320,12 @@ function vehicleModal(prefill={}){
  });
   if($('#cu')) $('#cu').onchange=()=>{ const n=$('#cu').value==='__new'; ['#cuNewBox','#cuNewBox2'].forEach(s=>{ if($(s)) $(s).hidden=!n; }); $('#cu').classList.remove('vf-bad'); if($('#cuErr')) $('#cuErr').hidden=true; if(n&&$('#cuNewName')) $('#cuNewName').focus(); };
   $('#partslinkBtn').onclick=()=>window.open('https://www.partslink24.com/','_blank');
-  if($('#distriBtn')) $('#distriBtn').onclick=()=>openDistriAutoVin($('#vin')?.value||'');
+  // Owner 29.11.2026: no link to a competing parts shop; the workshop's parts shop is Teiltool.
+  if($('#vehTeiltoolBtn')) $('#vehTeiltoolBtn').onclick=()=>{
+    const val=id=>String(($(id)&&$(id).value)||'').trim();
+    openTeiltool({hsn:val('#hsn'), tsn:val('#tsn'), make:val('#mk'), model:val('#mo'), year:val('#yr'), catalogVehicleId:val('#ttCatId'),
+      engine_power_kw:val('#kw'), engine_displacement_cm3:val('#cc'), fuel_type:val('#fuel')});
+  };
   bindVinEnter('#vin',{vin:'#vin',make:'#mk',model:'#mo',year:'#yr',cc:'#cc',fuel:'#fuel',kw:'#kw',en:'#en',pa:'#pa'});
   bindKbaEnter('#hsn','#tsn',{make:'#mk',model:'#mo',kw:'#kw',cc:'#cc',fuel:'#fuel',seats:'#vseats',weight:'#vmaxw',klass:'#vklass'});
 }

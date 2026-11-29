@@ -7,7 +7,6 @@ WP.features = {
   vin: true,
   kba: true,
   ocr: true,
-  distriAuto: true,
   multiWorkshop: true,
   mergeSync: true
 };
