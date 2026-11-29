@@ -2102,8 +2102,40 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.51\.0'/.test(ih) && /supplier-orders\.js\?v=1\.51\.0/.test(ih) && /baymeister-v1\.51\.0/.test(sw) && /supplier-orders\.js\?v=1\.51\.0/.test(sw),'version 1.51.0 in index and service worker');
+  assert(/CUR='1\.52\.0'/.test(ih) && /supplier-orders\.js\?v=1\.52\.0/.test(ih) && /baymeister-v1\.52\.0/.test(sw) && /supplier-orders\.js\?v=1\.52\.0/.test(sw),'version 1.52.0 in index and service worker');
 }
+  // E-Rechnung (EN 16931, CII) -- owner 29.11.2026
+  {
+    const esb={window:{}, console}; esb.window.window=esb.window; vm.createContext(esb);
+    vm.runInContext('var window=this.window;'+fs.readFileSync(path.join(root,'js/e-invoice.js'),'utf8'), esb);
+    const E=esb.window.WP.EInvoice;
+    const seller={name:'Muster Werkstatt GmbH', address:'Hauptweg 12, 21493 Musterstadt', taxId:'DE123456789', iban:'DE00 0000 0000 0000 0000 00', accountHolder:'Muster Werkstatt GmbH'};
+    const buyer={companyName:'Kunde & Söhne GmbH', street:'Nebenweg 3', zip:'20095', city:'Hamburg'};
+    const inv={number:'RE-DE-2026-0400', date:'2026-11-29', serviceDate:'2026-11-28', discount:10, payment:'transfer',
+      lines:[{sku:'A<1', name:'Bremsbelag "vorn"', qty:2, price:50, tax:19, kind:'parts'}, {name:'Arbeitszeit', qty:1.5, price:100, tax:19, kind:'labor'}]};
+    const r=E.build(inv, seller, buyer, {dueDate:'2026-12-13', printedTotal:285.6});
+    assert(r.ok===true, 'a complete invoice yields an e-invoice');
+    assert(r.totals.lineTotal===250 && r.totals.allowanceTotal===10 && r.totals.taxBasis===240 && r.totals.taxTotal===45.6 && r.totals.grand===285.6 && r.totals.due===285.6, 'e-invoice totals: lines 250, discount 10, basis 240, VAT 45.60, total 285.60');
+    assert(/<ram:ID>urn:cen\.eu:en16931:2017<\/ram:ID>/.test(r.xml) && /<ram:TypeCode>380<\/ram:TypeCode>/.test(r.xml) && /format="102">20261129</.test(r.xml), 'profile EN 16931, type 380, issue date in format 102');
+    assert(/<ram:SellerAssignedID>A&lt;1<\/ram:SellerAssignedID>/.test(r.xml) && /Bremsbelag &quot;vorn&quot;/.test(r.xml) && /Kunde &amp; Söhne GmbH/.test(r.xml), 'special characters are escaped');
+    assert(/<ram:PostcodeCode>21493<\/ram:PostcodeCode><ram:LineOne>Hauptweg 12<\/ram:LineOne><ram:CityName>Musterstadt<\/ram:CityName><ram:CountryID>DE</.test(r.xml), 'the one-line workshop address is split into street, postcode and city');
+    assert(/unitCode="C62">2</.test(r.xml) && /unitCode="HUR">1\.5</.test(r.xml), 'parts are counted in pieces, labour in hours');
+    assert(/<ram:TypeCode>58<\/ram:TypeCode><ram:PayeePartyCreditorFinancialAccount><ram:IBANID>DE00000000000000000000</.test(r.xml), 'a bank transfer names the IBAN without spaces');
+    assert(/<ram:ActualAmount>10\.00<\/ram:ActualAmount>/.test(r.xml) && /<ram:DueDateDateTime><udt:DateTimeString format="102">20261213</.test(r.xml), 'the discount is a document level allowance and the due date is given');
+    assert(r.xml.indexOf('<ram:ApplicableHeaderTradeAgreement>')<r.xml.indexOf('<ram:ApplicableHeaderTradeDelivery>') && r.xml.indexOf('<ram:ApplicableHeaderTradeDelivery>')<r.xml.indexOf('<ram:ApplicableHeaderTradeSettlement>') && r.xml.indexOf('<ram:SpecifiedTradeSettlementPaymentMeans>')<r.xml.indexOf('<ram:ApplicableTradeTax><ram:CalculatedAmount>') && r.xml.indexOf('<ram:SpecifiedTradePaymentTerms>')<r.xml.indexOf('<ram:SpecifiedTradeSettlementHeaderMonetarySummation>'), 'the elements stand in the order of the CII schema');
+    const bad=E.build(inv, {name:'X'}, {name:''}, {});
+    assert(bad.ok===false && bad.errors.length>=3 && !bad.xml, 'missing mandatory fields: no file, the reasons are listed');
+    const off=E.build(inv, seller, buyer, {printedTotal:285.61});
+    assert(off.ok===false && /weicht/.test(off.errors.join()), 'an e-invoice whose total differs from the printed invoice is not produced');
+    const st=E.build({number:'ST-DE-2026-0001', type:'Stornorechnung', stornoOf:'i1', date:'2026-11-29', discount:-10, lines:[{name:'Bremsbelag', qty:-2, price:50, tax:19, kind:'parts'},{name:'Arbeitszeit', qty:-1.5, price:100, tax:19, kind:'labor'}]}, seller, buyer, {printedTotal:-285.6, precedingNumber:'RE-DE-2026-0400', precedingDate:'2026-11-29'});
+    assert(st.ok && /<ram:TypeCode>381<\/ram:TypeCode>/.test(st.xml) && st.totals.grand===285.6 && /<ram:IssuerAssignedID>RE-DE-2026-0400</.test(st.xml) && !/DueDateDateTime/.test(st.xml), 'a cancellation document is a credit note (381) with positive amounts that names the cancelled invoice');
+    const mixed=E.build({number:'R1', date:'2026-11-29', discount:3, lines:[{name:'a', qty:1, price:100, tax:19},{name:'b', qty:1, price:50, tax:7}]}, seller, buyer, {});
+    assert(mixed.ok && mixed.totals.taxRows.length===2 && mixed.totals.taxRows[0].basis===98 && mixed.totals.taxRows[1].basis===49 && mixed.totals.allowanceTotal===3, 'a discount on mixed VAT rates is split by share and adds up to the cent');
+    const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
+    assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
+    const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
+    assert(/js\/e-invoice\.js\?v=1\.52\.0/.test(ih2) && /js\/e-invoice\.js\?v=1\.52\.0/.test(sw2), 'the e-invoice module is loaded and cached');
+  }
 if(failed){ console.error(failed+' failed'); process.exit(1); }
   console.log('all tests passed');
 })();
