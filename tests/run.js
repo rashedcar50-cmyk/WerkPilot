@@ -2102,7 +2102,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.52\.0'/.test(ih) && /supplier-orders\.js\?v=1\.52\.0/.test(ih) && /baymeister-v1\.52\.0/.test(sw) && /supplier-orders\.js\?v=1\.52\.0/.test(sw),'version 1.52.0 in index and service worker');
+  assert(/CUR='1\.53\.0'/.test(ih) && /supplier-orders\.js\?v=1\.53\.0/.test(ih) && /baymeister-v1\.53\.0/.test(sw) && /supplier-orders\.js\?v=1\.53\.0/.test(sw),'version 1.53.0 in index and service worker');
 }
   // E-Rechnung (EN 16931, CII) -- owner 29.11.2026
   {
@@ -2134,7 +2134,52 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
     assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
     const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-    assert(/js\/e-invoice\.js\?v=1\.52\.0/.test(ih2) && /js\/e-invoice\.js\?v=1\.52\.0/.test(sw2), 'the e-invoice module is loaded and cached');
+    assert(/js\/e-invoice\.js\?v=1\.53\.0/.test(ih2) && /js\/e-invoice\.js\?v=1\.53\.0/.test(sw2), 'the e-invoice module is loaded and cached');
+  }
+  // Cash book with TSE connector -- owner 29.11.2026
+  {
+    const csb={window:{}, console}; csb.window.window=csb.window; vm.createContext(csb);
+    vm.runInContext('var window=this.window;'+fs.readFileSync(path.join(root,'js/cash.js'),'utf8'), csb);
+    const C=csb.window.WP.Cash;
+    let counter=0;
+    const tse={name:'test-tse', sign:async(x)=>({serial:'SER1', counter:++counter, signature:'sig'+x.seq, start:x.at, finish:x.at, txNumber:100+x.seq})};
+    assert(C.status({cashMode:'tse'}, null).enabled===false && C.status({cashMode:'tse'}, null).reason==='tse_missing' && C.status({}, tse).enabled===false && C.status({cashMode:'tse'}, tse).enabled===true, 'cash is locked without a TSE provider and without the workshop setting');
+    const book=C.newBook('de');
+    let refused='';
+    try{ await C.record(book, {type:'sale', amount:50, at:'2026-11-29T09:00:00.000Z'}, null); }catch(e){ refused=e.code; }
+    assert(refused==='TSE_REQUIRED' && book.entries.length===0, 'without a TSE nothing is recorded');
+    refused='';
+    try{ await C.record(book, {type:'sale', amount:50, at:'2026-11-29T09:00:00.000Z'}, {sign:async()=>({serial:'S'})}); }catch(e){ refused=e.code; }
+    assert(refused==='TSE_INCOMPLETE' && book.entries.length===0, 'an incomplete TSE answer records nothing');
+    await C.record(book, {type:'opening', amount:100, note:'Anfangsbestand', at:'2026-11-29T08:00:00.000Z', user:'A'}, tse);
+    const sale=await C.record(book, {type:'sale', amount:59.5, invoiceNumber:'RE-1', at:'2026-11-29T09:00:00.000Z', user:'A'}, tse);
+    await C.record(book, {type:'withdrawal', amount:20, note:'Bankeinzahlung', at:'2026-11-29T10:00:00.000Z', user:'A'}, tse);
+    assert(book.entries.map(e=>e.seq).join()==='1,2,3' && sale.amount===59.5 && book.entries[2].amount===-20 && sale.tse.serial==='SER1' && sale.tse.provider==='test-tse', 'entries get gapless numbers, signed amounts and the TSE data');
+    assert(C.balance(book)===139.5, 'the balance is the sum of all entries');
+    let frozen=false; try{ 'use strict'; sale.amount=1; frozen=(sale.amount===59.5); }catch(e){ frozen=true; }
+    assert(frozen, 'a recorded entry cannot be changed');
+    for(const bad of [{type:'gift', amount:1, at:'2026-11-29T11:00:00.000Z'}, {type:'sale', amount:0, at:'2026-11-29T11:00:00.000Z'}, {type:'deposit', amount:5, at:'2026-11-29T11:00:00.000Z'}, {type:'sale', amount:5, at:'2026-11-29T07:00:00.000Z'}, {type:'opening', amount:5, note:'x', at:'2026-11-29T11:00:00.000Z'}]){
+      let code=''; try{ C.buildEntry(book, bad); }catch(e){ code=e.code; }
+      assert(!!code, 'refused: '+bad.type+' '+bad.amount+' ('+code+')');
+    }
+    const cd=C.counterEntryData(book, 2, '2026-11-29T11:00:00.000Z', 'A');
+    assert(cd.type==='refund' && cd.amount===59.5 && cd.reverses===2, 'a mistake is undone by a counter-entry that names the entry');
+    await C.record(book, cd, tse);
+    let twice=''; try{ C.counterEntryData(book, 2, '2026-11-29T12:00:00.000Z', 'A'); }catch(e){ twice=e.code; }
+    assert(twice==='TWICE' && C.balance(book)===80, 'an entry is reversed only once; the balance is back');
+    const cl=C.buildClosing(book, {counted:79.5, at:'2026-11-29T18:00:00.000Z', user:'A'});
+    assert(cl.number===1 && cl.fromSeq===1 && cl.toSeq===4 && cl.expected===80 && cl.counted===79.5 && cl.difference===-0.5 && cl.sums.sale===59.5 && cl.sums.refund===-59.5 && cl.sums.withdrawal===-20 && cl.sums.opening===100, 'the daily closing reports movements, expected cash, counted cash and the difference');
+    let empty=''; try{ C.buildClosing(book, {counted:80, at:'2026-11-29T19:00:00.000Z'}); }catch(e){ empty=e.code; }
+    assert(empty==='EMPTY', 'no second closing without new entries');
+    await C.record(book, {type:'sale', amount:10, at:'2026-11-30T09:00:00.000Z'}, tse);
+    const cl2=C.buildClosing(book, {counted:90, at:'2026-11-30T18:00:00.000Z'});
+    assert(cl2.number===2 && cl2.fromSeq===5 && cl2.openingBalance===80 && cl2.expected===90 && cl2.difference===0, 'the next closing starts after the previous one');
+    assert(C.verify(book).length===0, 'a correctly kept book verifies clean');
+    const broken=JSON.parse(JSON.stringify(book)); broken.entries.splice(1,1); delete broken.entries[0].tse;
+    assert(C.verify(broken).length>=2, 'a removed entry and missing TSE data are found');
+    assert(C.receiptLines(sale).join('|').includes('TSE-Seriennummer: SER1') && C.receiptLines({}).length===0, 'the receipt carries the TSE lines');
+    const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
+    assert(/js\/cash\.js\?v=1\.53\.0/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
   }
 if(failed){ console.error(failed+' failed'); process.exit(1); }
   console.log('all tests passed');
