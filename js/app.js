@@ -244,7 +244,19 @@ function teiltoolUrl(vehicleId){
   }
   return base+'/pages/fahrzeugsuche?wp=1';
 }
-function openTeiltool(vehicleId){ window.open(teiltoolUrl(vehicleId),'_blank','noopener'); }
+// The new shop design is not published yet (owner's rule: the preview theme is never published
+// without his word). Until it is, the workshop program opens the shop in that preview theme, where
+// the cart can hand its parts over to the invoice. Setting "teiltoolThemeId" = "live" opens the
+// published theme; remove the default once the new theme is live.
+const TEILTOOL_PREVIEW_THEME='199720829261';
+function teiltoolOpenUrl(vehicleId){
+  const u=teiltoolUrl(vehicleId);
+  const w=typeof workshop==='function'?workshop():{};
+  const theme=String(w.teiltoolThemeId||db.settings.teiltoolThemeId||TEILTOOL_PREVIEW_THEME).trim();
+  if(!/^[0-9]{6,20}$/.test(theme)) return u;
+  return u+(u.indexOf('?')>=0?'&':'?')+'preview_theme_id='+theme;
+}
+function openTeiltool(vehicleId){ window.open(teiltoolOpenUrl(vehicleId),'_blank','noopener'); }
 function openPartsShop(){
   const u=shopUrl();
   if(!u){ toast('Shop-URL in Einstellungen eintragen'); return; }
