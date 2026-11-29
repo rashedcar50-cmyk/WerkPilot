@@ -216,7 +216,8 @@ const TEILTOOL_URL='https://kfcjjs-ri.myshopify.com';
 function teiltoolUrl(vehicleId){
   const w=typeof workshop==='function'?workshop():{};
   const base=String(w.teiltoolUrl||db.settings.teiltoolUrl||TEILTOOL_URL).trim().replace(/\/+$/,'');
-  const v=vehicleId && typeof vehicleOf==='function' ? vehicleOf(vehicleId) : null;
+  // vehicleId: a stored vehicle's id, or the vehicle data itself (the vehicle form before it is saved).
+  const v=vehicleId && typeof vehicleId==='object' ? vehicleId : (vehicleId && typeof vehicleOf==='function' ? vehicleOf(vehicleId) : null);
   const hsn=String(v&&v.hsn||'').trim(), tsn=String(v&&v.tsn||'').trim().toUpperCase().slice(0,3);
   // wp=1 tells the shop the visitor comes from the workshop program, so the
   // cart offers "send to workshop program".

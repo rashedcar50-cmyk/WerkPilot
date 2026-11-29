@@ -1,4 +1,4 @@
-/* BayMeister VIN / KBA / DistriAuto */
+/* BayMeister VIN / KBA */
 function vehicleOf(vid){return (db.vehicles||[]).find(x=>x.id===vid)}
 function customerOf(cid){return (db.customers||[]).find(c=>c.id===cid)}
 function customerOfVehicle(vid){
@@ -143,13 +143,6 @@ function fillVinFields(info, ids){
   if(ids.en) set(ids.en, info.engine);
   if(ids.pa && info.paint) set(ids.pa, info.paint);
 }
-function openDistriAutoVin(vin){
-  vin=cleanVin(vin);
-  const url=vin
-    ? 'https://www.distriauto.de/teile-auto/suche?q='+encodeURIComponent(vin)
-    : 'https://www.distriauto.de/';
-  window.open(url,'_blank');
-}
 function bindVinEnter(inputId, ids){
   const el=$(inputId); if(!el) return;
   el.placeholder=el.placeholder||(typeof t==='function'?t('vinLbl'):'VIN');
@@ -169,7 +162,6 @@ function bindVinEnter(inputId, ids){
       if(!info.engine) miss.push(t('missEngine'));
       if(!info.engine_displacement_cm3) miss.push(t('missCc'));
       toast(((info.make||'')+' '+(info.model||'')+' '+(info.year||'')+(info.engine_displacement_cm3?(' · '+info.engine_displacement_cm3+' cm³'):'')+(info.engine?(' · '+info.engine):'')).trim()+(miss.length?(' — '+miss.join(', ')):'') );
-      openDistriAutoVin(vin);
      }catch(e){ toast(e.message||t('vinFail')); }
   });
 }

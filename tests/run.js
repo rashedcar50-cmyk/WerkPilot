@@ -1969,7 +1969,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
 {
   const cu=fs.readFileSync(path.join(root,'js/customers.js'),'utf8'), br=fs.readFileSync(path.join(root,'js/teiltool-bridge.js'),'utf8'), i18=fs.readFileSync(path.join(root,'i18n.js'),'utf8');
   const form=cu.slice(cu.indexOf("modal(t('addVehicle')"), cu.indexOf("scheinExtraFields"));
-  ['cu','pl','vkm','hsn','tsn','ttKba','vin','ttMake','ttModel','ttEngine','ttCatId','mk','mo','firstreg','yr','cc','kw','fuel','en','pa','vnext','vrpm','vmaxw','vseats','vklass','partslinkBtn','distriBtn'].forEach(id=>assert(form.includes('id="'+id+'"'), 'vehicle form keeps field #'+id));
+  ['cu','pl','vkm','hsn','tsn','ttKba','vin','ttMake','ttModel','ttEngine','ttCatId','mk','mo','firstreg','yr','cc','kw','fuel','en','pa','vnext','vrpm','vmaxw','vseats','vklass','partslinkBtn','vehTeiltoolBtn'].forEach(id=>assert(form.includes('id="'+id+'"'), 'vehicle form keeps field #'+id));
   assert(/catalogVehicleId:\$\('#ttCatId'\)/.test(cu), 'the catalogue vehicle id is stored with the vehicle');
   assert(!/bindKbaEnter\('#hsn','#tsn',\{[^}]*year:/.test(cu), 'the year is no longer guessed from the KBA table');
   assert(/el\.value && el\.dataset\.cat!=='1'/.test(br) && /e\.isTrusted\) delete el\.dataset\.cat/.test(br), 'catalogue data never overwrites typed values silently');
@@ -2102,7 +2102,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.54\.1'/.test(ih) && /supplier-orders\.js\?v=1\.54\.1/.test(ih) && /baymeister-v1\.54\.1/.test(sw) && /supplier-orders\.js\?v=1\.54\.1/.test(sw),'version 1.54.1 in index and service worker');
+  assert(/CUR='1\.54\.2'/.test(ih) && /supplier-orders\.js\?v=1\.54\.2/.test(ih) && /baymeister-v1\.54\.2/.test(sw) && /supplier-orders\.js\?v=1\.54\.2/.test(sw),'version 1.54.2 in index and service worker');
 }
   // E-Rechnung (EN 16931, CII) -- owner 29.11.2026
   {
@@ -2134,7 +2134,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
     assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
     const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-    assert(/js\/e-invoice\.js\?v=1\.54\.1/.test(ih2) && /js\/e-invoice\.js\?v=1\.54\.1/.test(sw2), 'the e-invoice module is loaded and cached');
+    assert(/js\/e-invoice\.js\?v=1\.54\.2/.test(ih2) && /js\/e-invoice\.js\?v=1\.54\.2/.test(sw2), 'the e-invoice module is loaded and cached');
   }
   // Cash book with TSE connector -- owner 29.11.2026
   {
@@ -2196,7 +2196,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/setInterval\(function\(\)\{ try\{ W\.cashAutoClose\(\)/.test(cashSrc) && /WP\.pages\.cashbook=cashPage/.test(cashSrc) && /\['cashbook', 'Kassenbuch'\]/.test(fs.readFileSync(path.join(root,'js/app.js'),'utf8')), 'the app checks the 23:00 closing every minute and has a cash book page');
     assert(/\.from\('cash_entries'\)\.insert/.test(cashSrc) && !/\.from\('cash_entries'\)\.(update|delete|upsert)/.test(cashSrc) && !/\.from\('cash_closings'\)\.(update|delete|upsert)/.test(cashSrc), 'the cloud copy of the cash book is insert only');
     const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
-    assert(/js\/cash\.js\?v=1\.54\.1/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
+    assert(/js\/cash\.js\?v=1\.54\.2/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
   }
   {
     const appSrcT=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
@@ -2207,6 +2207,17 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     tsb2.w={teiltoolThemeId:'live'};
     assert(tsb2.f('')==='https://shop.example/pages/fahrzeugsuche?wp=1', 'with the setting "live" the published theme is opened');
     assert(/onclick=\(\)=>openTeiltool\(/.test(fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8')) && /window\.open\(teiltoolOpenUrl\(vehicleId\)/.test(appSrcT), 'the invoice editor uses that link');
+  }
+  {
+    const all=['js/customers.js','js/lookup.js','js/config.js','js/app.js','js/invoice-edit.js','index.html'].map(f=>fs.readFileSync(path.join(root,f),'utf8')).join('\n');
+    assert(!/distriauto/i.test(all), 'the app links to no competing parts shop (DistriAuto removed, owner 29.11.2026)');
+    const appS=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
+    const a=appS.indexOf("const TEILTOOL_URL="), b=appS.indexOf("const TEILTOOL_PREVIEW_THEME");
+    const sbx={db:{settings:{}}, workshop:()=>({}), vehicleOf:()=>null, URLSearchParams}; vm.createContext(sbx);
+    vm.runInContext(appS.slice(a,b)+'\nthis.f=teiltoolUrl;', sbx);
+    assert(sbx.f({hsn:'0035', tsn:'asl'})==='https://kfcjjs-ri.myshopify.com/pages/fahrzeugsuche?hsn=0035&tsn=ASL&wp=1', 'the vehicle form opens Teiltool on the vehicle typed in, before it is saved');
+    assert(/fzneu=1/.test(sbx.f({make:'OPEL', model:'VECTRA-C'})) && /mk=OPEL/.test(sbx.f({make:'OPEL', model:'VECTRA-C'})), 'without KBA numbers the shop gets make and model as a hint');
+    assert(/id="vehTeiltoolBtn"/.test(fs.readFileSync(path.join(root,'js/customers.js'),'utf8')), 'the vehicle form has the Teiltool button');
   }
 if(failed){ console.error(failed+' failed'); process.exit(1); }
   console.log('all tests passed');
