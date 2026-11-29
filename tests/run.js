@@ -2102,7 +2102,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.54\.0'/.test(ih) && /supplier-orders\.js\?v=1\.54\.0/.test(ih) && /baymeister-v1\.54\.0/.test(sw) && /supplier-orders\.js\?v=1\.54\.0/.test(sw),'version 1.54.0 in index and service worker');
+  assert(/CUR='1\.54\.1'/.test(ih) && /supplier-orders\.js\?v=1\.54\.1/.test(ih) && /baymeister-v1\.54\.1/.test(sw) && /supplier-orders\.js\?v=1\.54\.1/.test(sw),'version 1.54.1 in index and service worker');
 }
   // E-Rechnung (EN 16931, CII) -- owner 29.11.2026
   {
@@ -2134,7 +2134,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
     assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
     const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-    assert(/js\/e-invoice\.js\?v=1\.54\.0/.test(ih2) && /js\/e-invoice\.js\?v=1\.54\.0/.test(sw2), 'the e-invoice module is loaded and cached');
+    assert(/js\/e-invoice\.js\?v=1\.54\.1/.test(ih2) && /js\/e-invoice\.js\?v=1\.54\.1/.test(sw2), 'the e-invoice module is loaded and cached');
   }
   // Cash book with TSE connector -- owner 29.11.2026
   {
@@ -2196,7 +2196,17 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/setInterval\(function\(\)\{ try\{ W\.cashAutoClose\(\)/.test(cashSrc) && /WP\.pages\.cashbook=cashPage/.test(cashSrc) && /\['cashbook', 'Kassenbuch'\]/.test(fs.readFileSync(path.join(root,'js/app.js'),'utf8')), 'the app checks the 23:00 closing every minute and has a cash book page');
     assert(/\.from\('cash_entries'\)\.insert/.test(cashSrc) && !/\.from\('cash_entries'\)\.(update|delete|upsert)/.test(cashSrc) && !/\.from\('cash_closings'\)\.(update|delete|upsert)/.test(cashSrc), 'the cloud copy of the cash book is insert only');
     const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
-    assert(/js\/cash\.js\?v=1\.54\.0/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
+    assert(/js\/cash\.js\?v=1\.54\.1/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
+  }
+  {
+    const appSrcT=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
+    const a=appSrcT.indexOf("const TEILTOOL_PREVIEW_THEME"), b=appSrcT.indexOf("function openTeiltool");
+    const tsb2={db:{settings:{}}, workshop:()=>tsb2.w, w:{}, teiltoolUrl:(v)=>v?'https://shop.example/pages/fahrzeugsuche?hsn=0035&tsn=ASL&wp=1':'https://shop.example/pages/fahrzeugsuche?wp=1'}; vm.createContext(tsb2);
+    vm.runInContext(appSrcT.slice(a,b)+'\nthis.f=teiltoolOpenUrl;', tsb2);
+    assert(tsb2.f('v1')==='https://shop.example/pages/fahrzeugsuche?hsn=0035&tsn=ASL&wp=1&preview_theme_id=199720829261', 'the Teiltool button opens the shop in the new (preview) design, vehicle and wp=1 kept');
+    tsb2.w={teiltoolThemeId:'live'};
+    assert(tsb2.f('')==='https://shop.example/pages/fahrzeugsuche?wp=1', 'with the setting "live" the published theme is opened');
+    assert(/onclick=\(\)=>openTeiltool\(/.test(fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8')) && /window\.open\(teiltoolOpenUrl\(vehicleId\)/.test(appSrcT), 'the invoice editor uses that link');
   }
 if(failed){ console.error(failed+' failed'); process.exit(1); }
   console.log('all tests passed');
