@@ -1,0 +1,273 @@
+// Page "Steuerbuchhaltung": everything the tax advisor needs for a period, in one place.
+// Outgoing invoices, incoming invoices (purchases), expenses and the cash book are listed with net,
+// VAT and gross, checked for gaps, and packed into one file (ZIP) to send to the tax advisor.
+// The figures are a preparation for the advisor ("vorbereitende Buchhaltung"), not a tax return.
+// The pure part (periods, rows, sums, checks, CSV, ZIP) has no DOM and no globals; it is tested.
+(function(W){
+  var WP = W.WP = W.WP || {};
+  function r2(n){ return Math.round((Number(n)||0)*100+Number.EPSILON)/100; }
+  function pad(n){ return String(n).padStart(2,'0'); }
+
+  // ---- Periods: '2026-12' (month), '2026-Q4' (quarter), '2026' (year) ----
+  function period(key){
+    key=String(key||''); var m;
+    if((m=key.match(/^(\d{4})-(\d{2})$/))){ var y=+m[1], mo=+m[2]; var last=new Date(Date.UTC(y,mo,0)).getUTCDate();
+      return {key:key, kind:'month', from:m[1]+'-'+m[2]+'-01', to:m[1]+'-'+m[2]+'-'+pad(last), label:pad(mo)+'/'+y}; }
+    if((m=key.match(/^(\d{4})-Q([1-4])$/))){ var q=+m[2], a=(q-1)*3+1, b=a+2; var l2=new Date(Date.UTC(+m[1],b,0)).getUTCDate();
+      return {key:key, kind:'quarter', from:m[1]+'-'+pad(a)+'-01', to:m[1]+'-'+pad(b)+'-'+pad(l2), label:q+'. Quartal '+m[1]}; }
+    if((m=key.match(/^(\d{4})$/))) return {key:key, kind:'year', from:key+'-01-01', to:key+'-12-31', label:'Jahr '+key};
+    return null;
+  }
+  function inPeriod(date, p){ var d=String(date||'').slice(0,10); return !!p && d>=p.from && d<=p.to; }
+  function recentPeriods(todayIso){
+    var y=+todayIso.slice(0,4), mo=+todayIso.slice(5,7), out={month:[],quarter:[],year:[]};
+    for(var i=0;i<18;i++){ var d=new Date(Date.UTC(y,mo-1-i,1)); out.month.push(d.getUTCFullYear()+'-'+pad(d.getUTCMonth()+1)); }
+    var q=Math.ceil(mo/3), qy=y; for(var j=0;j<8;j++){ out.quarter.push(qy+'-Q'+q); q--; if(q<1){ q=4; qy--; } }
+    for(var k=0;k<5;k++) out.year.push(String(y-k));
+    return out;
+  }
+
+  // ---- Rows ----
+  // totalsOf(lines, discount) -> {net, vat, vat19s, vat7s, total}: the invoice calculation of the app.
+  function salesRows(invoices, p, totalsOf, customerName){
+    return (invoices||[]).filter(function(x){ return inPeriod(x.date, p); }).map(function(x){
+      var net, vat19=0, vat7=0, vat, total;
+      if(x.lines && x.lines.length && typeof totalsOf==='function'){
+        var c=totalsOf(x.lines, x.discount); net=c.net; vat19=c.vat19s||0; vat7=c.vat7s||0; vat=c.vat; total=c.total;
+      } else {
+        total=Number(x.total||0); var rate=Number(x.tax==null?19:x.tax);
+        net=r2(total/(1+rate/100)); vat=r2(total-net); if(rate===19) vat19=vat; else if(rate===7) vat7=vat;
+      }
+      return {id:x.id, date:String(x.date||'').slice(0,10), number:x.number||'', type:x.type||'', customer:customerName?customerName(x):'',
+        net:r2(net), vat19:r2(vat19), vat7:r2(vat7), vat:r2(vat), total:r2(total), payment:x.payment||'', paid:!!x.paid||['cash','card'].indexOf(x.payment)>=0,
+        storno:x.status==='storno'||!!x.stornoOf, stornoOf:x.stornoOfNumber||''};
+    }).sort(function(a,b){ return (a.date+a.number).localeCompare(b.date+b.number); });
+  }
+  function purchaseRows(purchases, p){
+    return (purchases||[]).filter(function(x){ return inPeriod(x.date, p); }).map(function(x){
+      var total=Number(x.total_amount || (Number(x.qty||0)*Number(x.price||0)) || 0), vat=Number(x.tax_amount||0);
+      var net=vat?r2(total-vat):Number(x.subtotal||total);
+      return {id:x.id, date:String(x.date||'').slice(0,10), supplier:x.supplier||'', number:x.invoice_number||'', net:r2(net), vat:r2(vat), total:r2(total),
+        vatKnown:vat>0||x.taxRate===0, status:x.payment_status||'', receipt:x.receipt_url||''};
+    }).sort(function(a,b){ return (a.date+a.number).localeCompare(b.date+b.number); });
+  }
+  function expenseRows(expenses, p){
+    return (expenses||[]).filter(function(x){ return inPeriod(x.date, p); }).map(function(x){
+      var total=Number(x.total_amount||x.amount||0), vat=Number(x.tax_amount||0), net=x.net_amount!==undefined&&x.net_amount!==''?Number(x.net_amount):r2(total-vat);
+      return {id:x.id, date:String(x.date||'').slice(0,10), supplier:x.supplier_name||'', number:x.receipt_number||'', text:x.note||'', category:x.category||'',
+        net:r2(net), vat:r2(vat), total:r2(total), vatKnown:vat>0||x.taxRate===0, payment:x.payment_method||''};
+    }).sort(function(a,b){ return a.date.localeCompare(b.date); });
+  }
+  function cashRows(book, p){
+    return ((book&&book.entries)||[]).filter(function(e){ return inPeriod(e.at, p); }).map(function(e){
+      return {seq:e.seq, date:String(e.at).slice(0,10), time:String(e.at).slice(11,16), type:e.type, amount:r2(e.amount), invoice:e.invoiceNumber||'', text:e.note||'', reverses:e.reverses||0};
+    });
+  }
+  function sum(rows, k){ return r2((rows||[]).reduce(function(a,x){ return a+Number(x[k]||0); },0)); }
+  function summary(sales, purchases, expenses, cash){
+    var s={ salesNet:sum(sales,'net'), salesVat19:sum(sales,'vat19'), salesVat7:sum(sales,'vat7'), salesVat:sum(sales,'vat'), salesTotal:sum(sales,'total'), salesCount:sales.length,
+      purNet:sum(purchases,'net'), purVat:sum(purchases,'vat'), purTotal:sum(purchases,'total'), purCount:purchases.length,
+      expNet:sum(expenses,'net'), expVat:sum(expenses,'vat'), expTotal:sum(expenses,'total'), expCount:expenses.length,
+      cashIn:r2((cash||[]).filter(function(e){return e.amount>0;}).reduce(function(a,e){return a+e.amount;},0)),
+      cashOut:r2((cash||[]).filter(function(e){return e.amount<0;}).reduce(function(a,e){return a+e.amount;},0)), cashCount:(cash||[]).length };
+    s.inputVat=r2(s.purVat+s.expVat);
+    s.vatDue=r2(s.salesVat-s.inputVat);            // preview only: output VAT minus input VAT
+    s.result=r2(s.salesNet-s.purNet-s.expNet);     // rough surplus of the period, net
+    return s;
+  }
+
+  // ---- Checks: what is missing or would raise a question at the tax office ----
+  // Returns [{level:'bad'|'warn'|'info', code, text}] (German; the page translates the fixed ones).
+  function numberGaps(invoices){
+    var groups={};
+    (invoices||[]).forEach(function(x){ var m=String(x.number||'').match(/^(.*?)(\d+)$/); if(!m) return; (groups[m[1]]=groups[m[1]]||[]).push(+m[2]); });
+    var gaps=[];
+    Object.keys(groups).forEach(function(pre){ var a=groups[pre].sort(function(x,y){return x-y;});
+      for(var i=1;i<a.length;i++) for(var n=a[i-1]+1;n<a[i]&&gaps.length<20;n++) gaps.push(pre+String(n).padStart(4,'0')); });
+    return gaps;
+  }
+  function checks(d){
+    var out=[], w=d.workshop||{};
+    if(!String(w.taxId||'').trim() && !String(w.steuerNr||'').trim()) out.push({level:'bad', code:'taxno', text:'In den Einstellungen fehlt die Steuernummer oder USt-IdNr. (Pflichtangabe auf jeder Rechnung, § 14 UStG).'});
+    if(!String(w.address||'').trim()) out.push({level:'bad', code:'addr', text:'In den Einstellungen fehlt die Anschrift der Werkstatt (Pflichtangabe auf jeder Rechnung).'});
+    var gaps=numberGaps(d.allInvoices||[]);
+    if(gaps.length) out.push({level:'bad', code:'gaps', text:'Lücke in den Rechnungsnummern: '+gaps.slice(0,8).join(', ')+(gaps.length>8?' …':'')+'. Rechnungsnummern müssen fortlaufend und einmalig sein.'});
+    var dup={}, dups=[]; (d.allInvoices||[]).forEach(function(x){ var n=String(x.number||''); if(!n) return; if(dup[n]&&dups.indexOf(n)<0) dups.push(n); dup[n]=1; });
+    if(dups.length) out.push({level:'bad', code:'dups', text:'Rechnungsnummer doppelt vergeben: '+dups.slice(0,8).join(', ')+'.'});
+    var noNum=(d.sales||[]).filter(function(x){ return !x.number; }).length;
+    if(noNum) out.push({level:'bad', code:'nonum', text:noNum+' Ausgangsrechnung(en) ohne Rechnungsnummer.'});
+    var pNoNum=(d.purchases||[]).filter(function(x){ return !x.number; }).length;
+    if(pNoNum) out.push({level:'warn', code:'pnonum', text:pNoNum+' Eingangsrechnung(en) ohne Rechnungsnummer des Lieferanten.'});
+    var pNoDoc=(d.purchases||[]).filter(function(x){ return !x.receipt; }).length;
+    if(pNoDoc) out.push({level:'warn', code:'pnodoc', text:pNoDoc+' Eingangsrechnung(en) ohne hinterlegten Beleg (Foto/Scan). Ohne Beleg kein Vorsteuerabzug.'});
+    var pNoVat=(d.purchases||[]).filter(function(x){ return !x.vatKnown; }).length;
+    if(pNoVat) out.push({level:'warn', code:'pnovat', text:pNoVat+' Eingangsrechnung(en) ohne erfasste Umsatzsteuer – die Vorsteuer ist dort mit 0 gerechnet.'});
+    var eNoVat=(d.expenses||[]).filter(function(x){ return !x.vatKnown; }).length;
+    if(eNoVat) out.push({level:'warn', code:'enovat', text:eNoVat+' Ausgabe(n) ohne erfasste Umsatzsteuer – die Vorsteuer ist dort mit 0 gerechnet.'});
+    var eNoNum=(d.expenses||[]).filter(function(x){ return !x.number; }).length;
+    if(eNoNum) out.push({level:'info', code:'enonum', text:eNoNum+' Ausgabe(n) ohne Belegnummer.'});
+    if(!d.cashEnabled){
+      var cashSales=(d.sales||[]).filter(function(x){ return x.payment==='cash'; }).length;
+      out.push({level:cashSales?'bad':'info', code:'cash', text:'Das Kassenbuch ist nicht aktiv (keine zertifizierte TSE verbunden)'+(cashSales?': '+cashSales+' Rechnung(en) sind als Barzahlung markiert, aber nicht im Kassenbuch aufgezeichnet.':'. Bareinnahmen werden derzeit nicht aufgezeichnet.')});
+    }
+    out.push({level:'info', code:'bank', text:'Kontoauszüge sind nicht im Programm – bitte der Steuerberatung zusätzlich senden.'});
+    out.push({level:'info', code:'keep', text:'Rechnungen und Buchungsbelege 8 Jahre aufbewahren (§ 147 AO, § 14b UStG).'});
+    return out;
+  }
+
+  // ---- CSV (semicolon, German decimal comma, UTF-8 with BOM: opens directly in Excel and DATEV import) ----
+  function de(n){ return (Math.round((Number(n)||0)*100)/100).toFixed(2).replace('.',','); }
+  function csv(headers, rows){
+    var q=function(v){ v=v==null?'':String(v); return /[";\r\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
+    return '﻿'+[headers].concat(rows).map(function(r){ return r.map(q).join(';'); }).join('\r\n')+'\r\n';
+  }
+  function deDate(iso){ var m=String(iso||'').match(/^(\d{4})-(\d{2})-(\d{2})/); return m?m[3]+'.'+m[2]+'.'+m[1]:String(iso||''); }
+
+  // ---- ZIP (stored, no compression): enough for text files, opens everywhere ----
+  var CRC=null;
+  function crc32(u8){ if(!CRC){ CRC=[]; for(var n=0;n<256;n++){ var c=n; for(var k=0;k<8;k++) c=c&1?0xEDB88320^(c>>>1):c>>>1; CRC[n]=c>>>0; } }
+    var crc=0xFFFFFFFF; for(var i=0;i<u8.length;i++) crc=CRC[(crc^u8[i])&0xFF]^(crc>>>8); return (crc^0xFFFFFFFF)>>>0; }
+  function utf8(s){ return new TextEncoder().encode(String(s)); }
+  function zip(files, when){
+    var d=when||new Date(), time=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1), date=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate();
+    var parts=[], central=[], offset=0;
+    var u16=function(n){ return [n&255,(n>>>8)&255]; }, u32=function(n){ return [n&255,(n>>>8)&255,(n>>>16)&255,(n>>>24)&255]; };
+    files.forEach(function(f){
+      var name=utf8(f.name), data=f.data instanceof Uint8Array?f.data:utf8(f.data), crc=crc32(data);
+      var head=[].concat(u32(0x04034b50),u16(20),u16(0x0800),u16(0),u16(time),u16(date),u32(crc),u32(data.length),u32(data.length),u16(name.length),u16(0));
+      parts.push(new Uint8Array(head), name, data);
+      central.push({name:name, crc:crc, size:data.length, offset:offset});
+      offset+=head.length+name.length+data.length;
+    });
+    var cdStart=offset, cdSize=0;
+    central.forEach(function(c){
+      var h=[].concat(u32(0x02014b50),u16(20),u16(20),u16(0x0800),u16(0),u16(time),u16(date),u32(c.crc),u32(c.size),u32(c.size),u16(c.name.length),u16(0),u16(0),u16(0),u16(0),u32(0),u32(c.offset));
+      parts.push(new Uint8Array(h), c.name); cdSize+=h.length+c.name.length;
+    });
+    parts.push(new Uint8Array([].concat(u32(0x06054b50),u16(0),u16(0),u16(central.length),u16(central.length),u32(cdSize),u32(cdStart),u16(0))));
+    var total=parts.reduce(function(a,p){ return a+p.length; },0), out=new Uint8Array(total), pos=0;
+    parts.forEach(function(p){ out.set(p,pos); pos+=p.length; });
+    return out;
+  }
+  function safeName(s){ return String(s||'').replace(/[^\w.\-]+/g,'_').replace(/^_+|_+$/g,'')||'Beleg'; }
+
+  // The text files of the package (documents of the invoices are added by the page).
+  function packageFiles(d){
+    var s=d.summary, p=d.period, w=d.workshop||{}, typ={opening:'Anfangsbestand',sale:'Bareinnahme',deposit:'Einlage',refund:'Erstattung',withdrawal:'Entnahme/Ausgabe'};
+    var lines=['Unterlagen für die Steuerberatung', 'Werkstatt: '+(w.name||w.brand||''), (w.address||''), 'Steuernummer: '+(w.steuerNr||'-')+'   USt-IdNr.: '+(w.taxId||'-'),
+      'Zeitraum: '+p.label+' ('+deDate(p.from)+' – '+deDate(p.to)+')', 'Erstellt: '+deDate(d.createdAt)+' mit WerkPilot', '',
+      'AUSGANGSRECHNUNGEN ('+s.salesCount+')', '  Netto:            '+de(s.salesNet)+' EUR', '  Umsatzsteuer 19 %: '+de(s.salesVat19)+' EUR', '  Umsatzsteuer 7 %:  '+de(s.salesVat7)+' EUR', '  Brutto:           '+de(s.salesTotal)+' EUR', '',
+      'EINGANGSRECHNUNGEN / WARENEINKAUF ('+s.purCount+')', '  Netto:    '+de(s.purNet)+' EUR', '  Vorsteuer: '+de(s.purVat)+' EUR', '  Brutto:   '+de(s.purTotal)+' EUR', '',
+      'AUSGABEN / SONSTIGES ('+s.expCount+')', '  Netto:    '+de(s.expNet)+' EUR', '  Vorsteuer: '+de(s.expVat)+' EUR', '  Brutto:   '+de(s.expTotal)+' EUR', '',
+      'KASSENBUCH ('+s.cashCount+' Buchungen)', '  Einnahmen: '+de(s.cashIn)+' EUR', '  Ausgaben:  '+de(s.cashOut)+' EUR', '',
+      'VORSCHAU (keine Steuererklärung, zur Prüfung durch die Steuerberatung)', '  Umsatzsteuer:            '+de(s.salesVat)+' EUR', '  abziehbare Vorsteuer:    '+de(s.inputVat)+' EUR', '  Zahllast / Erstattung:   '+de(s.vatDue)+' EUR', '  Überschuss netto (grob): '+de(s.result)+' EUR', '',
+      'HINWEISE UND PRÜFUNG'].concat((d.checks||[]).map(function(c){ return '  ['+(c.level==='bad'?'FEHLT':c.level==='warn'?'PRÜFEN':'INFO')+'] '+c.text; }));
+    return [
+      {name:'00_Uebersicht.txt', data:'﻿'+lines.join('\r\n')+'\r\n'},
+      {name:'01_Ausgangsrechnungen.csv', data:csv(['Datum','Rechnungsnummer','Art','Kunde','Netto','USt 19 %','USt 7 %','USt gesamt','Brutto','Zahlungsart','Bezahlt','Storno','Storno zu'],
+        d.sales.map(function(x){ return [deDate(x.date),x.number,x.type,x.customer,de(x.net),de(x.vat19),de(x.vat7),de(x.vat),de(x.total),x.payment,x.paid?'ja':'nein',x.storno?'ja':'',x.stornoOf]; }))},
+      {name:'02_Eingangsrechnungen.csv', data:csv(['Datum','Lieferant','Rechnungsnummer','Netto','Vorsteuer','Brutto','USt erfasst','Status','Beleg'],
+        d.purchases.map(function(x){ return [deDate(x.date),x.supplier,x.number,de(x.net),de(x.vat),de(x.total),x.vatKnown?'ja':'nein',x.status,x.receipt]; }))},
+      {name:'03_Ausgaben.csv', data:csv(['Datum','Empfänger','Belegnummer','Text','Kategorie','Netto','Vorsteuer','Brutto','USt erfasst','Zahlungsart'],
+        d.expenses.map(function(x){ return [deDate(x.date),x.supplier,x.number,x.text,x.category,de(x.net),de(x.vat),de(x.total),x.vatKnown?'ja':'nein',x.payment]; }))},
+      {name:'04_Kassenbuch.csv', data:csv(['Nr.','Datum','Uhrzeit','Art','Betrag','Rechnung','Text','Storno von Nr.'],
+        d.cash.map(function(x){ return [x.seq,deDate(x.date),x.time,typ[x.type]||x.type,de(x.amount),x.invoice,x.text,x.reverses||'']; }))}
+    ];
+  }
+
+  WP.TaxBook={period:period, inPeriod:inPeriod, recentPeriods:recentPeriods, salesRows:salesRows, purchaseRows:purchaseRows, expenseRows:expenseRows, cashRows:cashRows,
+    summary:summary, numberGaps:numberGaps, checks:checks, csv:csv, de:de, deDate:deDate, zip:zip, crc32:crc32, packageFiles:packageFiles, safeName:safeName, r2:r2};
+  if(typeof module!=='undefined' && module.exports) module.exports=WP.TaxBook;
+  if(typeof document==='undefined') return;
+
+  // ================= Page =================
+  var T=WP.TaxBook, state={kind:'month', key:''};
+  var AR={taxbook:'المحاسبة الضريبية',tbPeriod:'الفترة',tbMonth:'شهر',tbQuarter:'ربع سنة',tbYear:'سنة',tbSales:'فواتير المبيعات',tbPurch:'فواتير المشتريات',tbExp:'المصروفات والمتفرقات',
+    tbCash:'حركة الصندوق',tbNet:'الصافي',tbVat:'ضريبة المبيعات',tbInVat:'ضريبة المشتريات (Vorsteuer)',tbGross:'الإجمالي',tbDue:'المستحق للمالية (تقديري)',tbResult:'الفائض الصافي (تقريبي)',
+    tbCheck:'الفحص: ما ينقص أو يحتاج مراجعة',tbOk:'لا توجد نواقص في هذه الفترة.',tbPack:'ملف المحاسب (ZIP)',tbDownload:'تنزيل الملف',tbSend:'إرسال بالإيميل',tbAdvisor:'بريد المحاسب / Steuerberater',
+    tbHint:'تحضير للمحاسب وليس إقراراً ضريبياً. الأرقام تُحسب تلقائياً من كل ما سُجّل في البرنامج.',tbNone:'لا شيء في هذه الفترة.',tbOpenExp:'افتح المصروفات',tbOpenPur:'افتح المشتريات',
+    tbCount:'العدد',tbIn:'وارد',tbOut:'صادر',tbMailNote:'الملف نُزّل على جهازك؛ أرفقه بالرسالة.',tbDate:'التاريخ',tbNo:'الرقم',tbWho:'الطرف',tbText:'البيان',tbBuilt:'الملف جاهز',tbPreview:'تقديري – يراجعه المحاسب'};
+  var L=function(k,deTxt){ try{ var v=t(k); if(v&&v!==k) return v; if(((db.settings||{}).uiLang)==='ar'&&AR[k]) return AR[k]; }catch(e){} return deTxt; };
+  function custName(x){ var s=x.snapshot&&x.snapshot.customer; if(s&&(s.companyName||s.name)) return s.companyName||s.name;
+    var c=(db.customers||[]).find(function(c){ return c.id===x.customerId; }); if(!c&&typeof customerOfVehicle==='function') c=customerOfVehicle(x.vehicleId); return c?(c.companyName||c.name||''):''; }
+  function collect(key){
+    var p=T.period(key), cid=session.company.id;
+    var book=(typeof cashBook==='function')?cashBook():null;
+    var d={period:p, createdAt:new Date().toISOString(), workshop:(typeof workshopInfo==='function')?workshopInfo():{},
+      sales:T.salesRows(companyRows('invoices'), p, typeof computeInvoiceTotals==='function'?computeInvoiceTotals:null, custName),
+      purchases:T.purchaseRows(companyRows('purchases'), p), expenses:T.expenseRows(companyRows('expenses'), p), cash:T.cashRows(book, p),
+      allInvoices:companyRows('invoices'), cashEnabled:(typeof cashStatus==='function')?!!cashStatus().enabled:false, companyId:cid};
+    d.summary=T.summary(d.sales,d.purchases,d.expenses,d.cash); d.checks=T.checks(d);
+    return d;
+  }
+  // The whole package as one ZIP: overview, four lists, the outgoing invoices as documents (HTML + E-Rechnung XML).
+  function buildPackage(key){
+    var d=collect(key), files=T.packageFiles(d);
+    d.sales.forEach(function(r){
+      try{ if(typeof printDocMarkup==='function') files.push({name:'Ausgangsrechnungen/'+T.safeName(r.number||r.id)+'.html', data:printDocMarkup('invoices', r.id)}); }catch(e){}
+      try{ if(typeof eInvoiceFor==='function'){ var e=eInvoiceFor(r.id); if(e&&e.ok) files.push({name:'Ausgangsrechnungen/E-Rechnung/'+T.safeName(e.fileName||((r.number||r.id)+'.xml')), data:e.xml}); } }catch(e2){}
+    });
+    var name='Steuerberatung_'+T.safeName((d.workshop.brand||d.workshop.name||'Werkstatt'))+'_'+d.period.key+'.zip';
+    return {name:name, bytes:T.zip(files), files:files.map(function(f){ return f.name; }), data:d};
+  }
+  WP.TaxBook.collect=collect; WP.TaxBook.buildPackage=buildPackage;
+  function download(pkg){
+    var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([pkg.bytes],{type:'application/zip'})); a.download=pkg.name; document.body.appendChild(a); a.click();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    if(typeof audit==='function') audit('taxbook.export', pkg.name);
+  }
+  async function send(pkg){
+    var w=workshop(), to=String(w.taxAdvisorEmail||'').trim(), subject='Buchhaltungsunterlagen '+pkg.data.period.label+' – '+(pkg.data.workshop.brand||pkg.data.workshop.name||'');
+    var body='Guten Tag,\n\nanbei die Buchhaltungsunterlagen für '+pkg.data.period.label+' (Ausgangsrechnungen, Eingangsrechnungen, Ausgaben, Kassenbuch) als ZIP-Datei.\n\nMit freundlichen Grüßen\n'+(pkg.data.workshop.name||pkg.data.workshop.brand||'');
+    try{
+      var file=new File([pkg.bytes], pkg.name, {type:'application/zip'});
+      if(navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({files:[file], title:subject, text:body}); if(typeof audit==='function') audit('taxbook.share', pkg.name); return; }
+    }catch(e){ if(e&&e.name==='AbortError') return; }
+    download(pkg);
+    toast(L('tbMailNote','Die Datei wurde heruntergeladen – bitte an die E-Mail anhängen.'));
+    setTimeout(function(){ W.location.href='mailto:'+encodeURIComponent(to)+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body); }, 600);
+  }
+  function tbl(headers, rows){
+    if(!rows.length) return '<div class="muted tb-none">'+L('tbNone','Nichts in diesem Zeitraum.')+'</div>';
+    return '<div class="tb-scroll"><table class="tb-t"><thead><tr>'+headers.map(function(h){ return '<th>'+h+'</th>'; }).join('')+'</tr></thead><tbody>'+
+      rows.map(function(r){ return '<tr>'+r.map(function(c){ return '<td>'+c+'</td>'; }).join('')+'</tr>'; }).join('')+'</tbody></table></div>';
+  }
+  function draw(){
+    var c=$('#content'); if(!c||session.page!=='taxbook') return;
+    var rec=T.recentPeriods(todayISO()); if(!state.key||rec[state.kind].indexOf(state.key)<0) state.key=rec[state.kind][state.kind==='month'?0:0];
+    var d=collect(state.key), s=d.summary, m=function(n){ return money(n); };
+    var kindOpt=[['month',L('tbMonth','Monat')],['quarter',L('tbQuarter','Quartal')],['year',L('tbYear','Jahr')]].map(function(o){ return '<option value="'+o[0]+'" '+(state.kind===o[0]?'selected':'')+'>'+o[1]+'</option>'; }).join('');
+    var keyOpt=rec[state.kind].map(function(k){ return '<option value="'+k+'" '+(k===state.key?'selected':'')+'>'+esc(T.period(k).label)+'</option>'; }).join('');
+    var lv={bad:'bad',warn:'warn',info:''};
+    var real=d.checks.filter(function(x){ return x.level!=='info'; });
+    c.innerHTML=head(L('taxbook','Steuerbuchhaltung'),'<div class="toolbar"><select id="tbKind">'+kindOpt+'</select><select id="tbKey">'+keyOpt+'</select></div>')+
+      '<p class="okbox">'+L('tbHint','Vorbereitung für die Steuerberatung, keine Steuererklärung. Die Zahlen entstehen automatisch aus allem, was im Programm erfasst ist.')+'</p>'+
+      '<div class="grid tb-cards">'+
+        '<div class="card"><div class="muted">'+L('tbSales','Ausgangsrechnungen')+' · '+s.salesCount+'</div><div class="metric">'+m(s.salesNet)+'</div><div class="hint">'+L('tbVat','Umsatzsteuer')+' '+m(s.salesVat)+' · '+L('tbGross','Brutto')+' '+m(s.salesTotal)+'</div></div>'+
+        '<div class="card"><div class="muted">'+L('tbPurch','Eingangsrechnungen')+' · '+s.purCount+'</div><div class="metric">'+m(s.purNet)+'</div><div class="hint">'+L('tbInVat','Vorsteuer')+' '+m(s.purVat)+' · '+L('tbGross','Brutto')+' '+m(s.purTotal)+'</div></div>'+
+        '<div class="card"><div class="muted">'+L('tbExp','Ausgaben & Sonstiges')+' · '+s.expCount+'</div><div class="metric">'+m(s.expNet)+'</div><div class="hint">'+L('tbInVat','Vorsteuer')+' '+m(s.expVat)+' · '+L('tbGross','Brutto')+' '+m(s.expTotal)+'</div></div>'+
+        '<div class="card"><div class="muted">'+L('tbCash','Kassenbuch')+' · '+s.cashCount+'</div><div class="metric">'+m(s.cashIn+s.cashOut)+'</div><div class="hint">'+L('tbIn','Einnahmen')+' '+m(s.cashIn)+' · '+L('tbOut','Ausgaben')+' '+m(s.cashOut)+'</div></div>'+
+        '<div class="card"><div class="muted">'+L('tbDue','Zahllast Umsatzsteuer (Vorschau)')+'</div><div class="metric">'+m(s.vatDue)+'</div><div class="hint">'+m(s.salesVat)+' − '+m(s.inputVat)+' · '+L('tbPreview','Vorschau – prüft die Steuerberatung')+'</div></div>'+
+        '<div class="card"><div class="muted">'+L('tbResult','Überschuss netto (grob)')+'</div><div class="metric">'+m(s.result)+'</div><div class="hint">'+L('tbPreview','Vorschau – prüft die Steuerberatung')+'</div></div>'+
+      '</div>'+
+      '<div class="card"><b>'+L('tbPack','Paket für die Steuerberatung (ZIP)')+'</b><div class="form-grid" style="margin-top:8px"><div class="field span2"><label>'+L('tbAdvisor','E-Mail der Steuerberatung')+'</label><input id="tbMail" type="email" dir="ltr" autocomplete="off" value="'+esc(workshop().taxAdvisorEmail||'')+'" placeholder="kanzlei@example.de"></div></div>'+
+        '<div class="toolbar" style="margin-top:8px"><button class="btn primary" id="tbDl">⬇ '+L('tbDownload','Paket herunterladen')+'</button><button class="btn" id="tbSend">✉ '+L('tbSend','Per E-Mail senden')+'</button></div></div>'+
+      '<div class="card"><b>'+L('tbCheck','Prüfung: was fehlt oder geprüft werden sollte')+'</b>'+(real.length?'':'<div class="okbox" style="margin-top:8px">'+L('tbOk','Keine Lücken in diesem Zeitraum.')+'</div>')+
+        '<ul class="tb-checks">'+d.checks.map(function(x){ return '<li><span class="badge '+lv[x.level]+'">'+(x.level==='bad'?'FEHLT':x.level==='warn'?'PRÜFEN':'INFO')+'</span> '+esc(x.text)+'</li>'; }).join('')+'</ul></div>'+
+      '<div class="card"><div class="tb-h"><b>'+L('tbSales','Ausgangsrechnungen')+'</b><button class="btn small" onclick="goPage(\'invoices\')">'+t('openBtn')+'</button></div>'+
+        tbl([L('tbDate','Datum'),L('tbNo','Nummer'),L('tbWho','Kunde'),L('tbNet','Netto'),'USt 19 %','USt 7 %',L('tbGross','Brutto')], d.sales.map(function(x){ return [esc(T.deDate(x.date)),esc(x.number)+(x.storno?' · STORNO':''),esc(x.customer),m(x.net),m(x.vat19),m(x.vat7),m(x.total)]; }))+'</div>'+
+      '<div class="card"><div class="tb-h"><b>'+L('tbPurch','Eingangsrechnungen')+'</b><button class="btn small" onclick="goPage(\'purchases\')">'+L('tbOpenPur','Einkäufe öffnen')+'</button></div>'+
+        tbl([L('tbDate','Datum'),L('tbWho','Lieferant'),L('tbNo','Nummer'),L('tbNet','Netto'),L('tbInVat','Vorsteuer'),L('tbGross','Brutto')], d.purchases.map(function(x){ return [esc(T.deDate(x.date)),esc(x.supplier),esc(x.number),m(x.net),x.vatKnown?m(x.vat):'<span class="badge warn">?</span>',m(x.total)]; }))+'</div>'+
+      '<div class="card"><div class="tb-h"><b>'+L('tbExp','Ausgaben & Sonstiges')+'</b><button class="btn small" onclick="goPage(\'expenses\')">'+L('tbOpenExp','Ausgaben öffnen')+'</button></div>'+
+        tbl([L('tbDate','Datum'),L('tbText','Text'),t('category'),L('tbNet','Netto'),L('tbInVat','Vorsteuer'),L('tbGross','Brutto')], d.expenses.map(function(x){ return [esc(T.deDate(x.date)),esc([x.supplier,x.text].filter(Boolean).join(' · ')),esc(x.category),m(x.net),x.vatKnown?m(x.vat):'<span class="badge warn">?</span>',m(x.total)]; }))+'</div>'+
+      '<div class="card"><div class="tb-h"><b>'+L('tbCash','Kassenbuch')+'</b><button class="btn small" onclick="goPage(\'cashbook\')">'+t('openBtn')+'</button></div>'+
+        tbl(['Nr.',L('tbDate','Datum'),L('tbText','Text'),t('amount')], d.cash.map(function(x){ return [x.seq,esc(T.deDate(x.date)+' '+x.time),esc([x.invoice,x.text].filter(Boolean).join(' · ')),m(x.amount)]; }))+'</div>';
+    $('#tbKind').onchange=function(){ state.kind=$('#tbKind').value; state.key=''; draw(); };
+    $('#tbKey').onchange=function(){ state.key=$('#tbKey').value; draw(); };
+    var saveMail=function(){ var v=$('#tbMail').value.trim(); if(v!==(workshop().taxAdvisorEmail||'')) patchWorkshop({taxAdvisorEmail:v}); };
+    $('#tbMail').onchange=saveMail;
+    $('#tbDl').onclick=function(){ saveMail(); try{ var p=buildPackage(state.key); download(p); toast(L('tbBuilt','Paket erstellt')+': '+p.name); }catch(e){ console.error(e); toast(t('errorGeneric')); } };
+    $('#tbSend').onclick=function(){ saveMail(); try{ send(buildPackage(state.key)); }catch(e){ console.error(e); toast(t('errorGeneric')); } };
+  }
+  WP.pages=WP.pages||{}; WP.pages.taxbook=function(){ draw(); };
+})(typeof window!=='undefined' ? window : this);
