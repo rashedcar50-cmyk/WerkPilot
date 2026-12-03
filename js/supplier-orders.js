@@ -24,15 +24,35 @@
     Object.keys(m).forEach(k=>{ if(!(m[k]>limit)) delete m[k]; });
     try{ localStorage.setItem(KEY,JSON.stringify(m)); }catch(e){}
   }
+  // Parts of the owner's own workshop: every Teiltool cart written for a car (draft or issued, not discarded,
+  // last four weeks) -- listed with the shop orders under the mark WERKSTATT (owner 04.12.2026).
+  function workshopItems(now){
+    const since=(now||Date.now())-28*864e5, out=[];
+    (typeof companyRows==='function'?companyRows('invoices'):[]).forEach(inv=>{
+      if(inv.source!=='teiltool' || inv.lifecycle==='void' || inv.status==='storno') return;
+      const at=Date.parse(inv.draftAt||inv.date||''); if(!(at>=since)) return;
+      const v=(typeof vehicleOf==='function'&&vehicleOf(inv.vehicleId))||{};
+      (inv.lines||[]).forEach((l,i)=>{
+        const sku=String(l.sku||'').trim(), qty=Math.round(Number(l.qty)||0);
+        if(l.kind==='labor' || !/^[A-Za-z0-9][A-Za-z0-9 ._\/+-]{1,39}$/.test(sku) || !(qty>0&&qty<=999) || !/^[A-Za-z0-9_-]{1,60}$/.test(String(inv.id))) return;
+        out.push({line:'ws:'+inv.id+':'+i, order:String(inv.number||''), date:String(inv.serviceDate||inv.date||'').slice(0,10),
+          plate:String(v.plate||''), sku, qty, title:String(l.name||'')});
+      });
+    });
+    return out.slice(0,300);
+  }
   async function load(){
     state.loading=true; state.error=''; draw();
     let tok='';
     try{ const s=await window.supabaseClient.auth.getSession(); tok=(s.data&&s.data.session&&s.data.session.access_token)||''; }catch(e){}
     if(!tok){ state.loading=false; state.error='login'; return draw(); }
-    const skip=Object.keys(marks()).filter(k=>/^\d{1,20}$/.test(k)).slice(0,400).join(',');
+    const skip=Object.keys(marks()).filter(k=>/^(\d{1,20}|ws:[A-Za-z0-9_-]{1,60}:\d{1,3})$/.test(k)).slice(0,600).join(',');
+    const ws=workshopItems();
     const ctl=new AbortController(); const tm=setTimeout(()=>ctl.abort(),60000);
     try{
-      const r=await fetch(API+'/wp/supplier-orders'+(skip?'?skip='+skip:''),{headers:{Authorization:'Bearer '+tok},signal:ctl.signal});
+      const r=ws.length
+        ? await fetch(API+'/wp/supplier-orders',{method:'POST',headers:{Authorization:'Bearer '+tok,'Content-Type':'application/json'},body:JSON.stringify({skip,workshop:ws}),signal:ctl.signal})
+        : await fetch(API+'/wp/supplier-orders'+(skip?'?skip='+skip:''),{headers:{Authorization:'Bearer '+tok},signal:ctl.signal});
       const j=await r.json().catch(()=>null);
       if(r.ok&&j&&Array.isArray(j.suppliers)){ state.data=j; }
       else state.error=r.status===403?'owner':r.status===401?'login':r.status===503?'setup':'offline';
@@ -41,6 +61,7 @@
   }
 
   function address(p){
+    if(p.workshop) return '<b class="so-ws">WERKSTATT</b>'+(p.customer&&p.customer.name?'<br>'+esc(String(p.customer.name).replace(/^WERKSTATT\s*/,'')):'');
     if(p.pickup) return '<b>ABHOLUNG</b>';
     const c=p.customer||{};
     return [c.name&&'<b>'+esc(c.name)+'</b>',esc(c.company),esc(c.street),esc(c.extra),esc([c.zip,c.city].filter(Boolean).join(' ')),esc(c.country),c.phone&&'Tel. '+esc(c.phone)].filter(Boolean).join('<br>');
@@ -178,5 +199,5 @@
     if(!state.data&&!state.loading) load();
   }
   window.WP=window.WP||{}; WP.pages=WP.pages||{}; WP.pages.supplierOrders=pageFn;
-  WP.SupplierOrders={marks,address,printAllBody,overviewBody};
+  WP.SupplierOrders={marks,address,printAllBody,overviewBody,workshopItems};
 })();
