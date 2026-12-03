@@ -64,7 +64,8 @@
       (o.shippingLines||[]).filter(s=>num(s.total)>0).map(s=>'<tr><td></td><td></td><td>Versand: '+esc(s.title)+'</td><td class="n">1</td><td class="n">'+eur(num(s.total))+'</td><td class="n">'+(Number(s.vat)||DEFAULT_VAT)+' %</td><td class="n">'+eur(num(s.total))+'</td></tr>').join('')+
       (t.discount?'<tr><td></td><td></td><td>Rabatt'+(o.pickup?' (Abholung)':'')+'</td><td class="n">1</td><td class="n">'+eur(t.discount)+'</td><td class="n">'+DEFAULT_VAT+' %</td><td class="n">'+eur(t.discount)+'</td></tr>':'');
     const paid=o.paid==='PAID'||o.paid==='PARTIALLY_REFUNDED';
-    const how=(o.payment||[]).join(', ');
+    const PAYNAME={manual:'manuelle Zahlung',shopify_payments:'Karte / Apple Pay / Google Pay',paypal:'PayPal',klarna:'Klarna',bogus:'Testzahlung'};
+    const how=(o.payment||[]).map(p=>PAYNAME[String(p).toLowerCase()]||p).join(', ');
     return head(w,o,'Rechnung',rows)+'<h1>Rechnung '+esc(inv.nr)+'</h1>'+
       '<table class="it"><thead><tr><th>Pos.</th><th>Art.-Nr.</th><th>Bezeichnung</th><th class="n">Menge</th><th class="n">Einzelpreis</th><th class="n">USt.</th><th class="n">Gesamt</th></tr></thead><tbody>'+items+'</tbody></table>'+
       '<div class="sum">'+t.rates.map(r=>'<div><span>Nettobetrag '+r.rate+' %</span><span>'+eur(r.net)+'</span></div><div><span>Umsatzsteuer '+r.rate+' %</span><span>'+eur(r.vat)+'</span></div>').join('')+

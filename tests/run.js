@@ -2102,9 +2102,9 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.56\.0'/.test(ih) && /supplier-orders\.js\?v=1\.56\.0/.test(ih) && /baymeister-v1\.56\.0/.test(sw) && /supplier-orders\.js\?v=1\.56\.0/.test(sw),'version 1.56.0 in index and service worker');
+  assert(/CUR='1\.56\.1'/.test(ih) && /supplier-orders\.js\?v=1\.56\.1/.test(ih) && /baymeister-v1\.56\.1/.test(sw) && /supplier-orders\.js\?v=1\.56\.1/.test(sw),'version 1.56.1 in index and service worker');
 }
-// ---- Shop control page (1.56.0): owner only, nothing for workshops ----
+// ---- Shop control page (1.56.1): owner only, nothing for workshops ----
 {
   const src=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
   const pages={};
@@ -2122,9 +2122,9 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8'), appS=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
   assert(/if\(section==='shopAdmin'\) return false;/.test(look) && /isDev\(\)\?\[\['shopAdmin'/.test(appS),'only the developer role sees and may open the shop page');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/shop-admin\.js\?v=1\.56\.0/.test(ih) && /shop-admin\.js\?v=1\.56\.0/.test(sw) && /baymeister-v1\.56\.0/.test(sw),'shop page loaded and cached with version 1.56.0');
+  assert(/shop-admin\.js\?v=1\.56\.1/.test(ih) && /shop-admin\.js\?v=1\.56\.1/.test(sw) && /baymeister-v1\.56\.1/.test(sw),'shop page loaded and cached with version 1.56.1');
 }
-// ---- Shop documents (1.56.0): invoice with VAT per rate, delivery note without prices or supplier prefixes ----
+// ---- Shop documents (1.56.1): invoice with VAT per rate, delivery note without prices or supplier prefixes ----
 {
   const src=fs.readFileSync(path.join(root,'js/shop-docs.js'),'utf8');
   const sb={window:{}, console, workshopInfo:()=>({name:'Tabah UG',address:'Hans-Koch-Ring 12, 21493 Schwarzenbek',taxId:'DE123',owner:'R. Tabah'}), Math, Number, String, Object, JSON};
@@ -2137,14 +2137,14 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const t=D.vatTable(o);
   assert(t.discount===-2.87 && t.total===54.62 && t.rates.length===1 && t.rates[0].rate===19 && t.rates[0].net===45.9 && t.rates[0].vat===8.72,'invoice: pickup discount becomes a line, 19 % VAT taken out of the gross total');
   const inv=D.invoiceHtml(o,{nr:'RE-1003',date:'2026-12-04'});
-  assert(/Rechnung RE-1003/.test(inv) && /04\.12\.2026/.test(inv) && /TT-10001/.test(inv) && /KORMORAN-1/.test(inv) && !/IC-KORMORAN/.test(inv) && /Umsatzsteuer 19 %/.test(inv) && /bei Abholung/.test(inv) && /DE123/.test(inv),'invoice has number, date, customer number, VAT and the seller, but no supplier prefix');
+  assert(/Rechnung RE-1003/.test(inv) && /04\.12\.2026/.test(inv) && /TT-10001/.test(inv) && /KORMORAN-1/.test(inv) && !/IC-KORMORAN/.test(inv) && /Umsatzsteuer 19 %/.test(inv) && /bei Abholung/.test(inv) && /DE123/.test(inv) && !/per manual/.test(D.invoiceHtml(Object.assign({},o,{paid:'PAID',payment:['manual']}),{nr:'RE-1',date:'2026-12-04'})),'invoice has number, date, customer number, VAT and the seller, but no supplier prefix');
   const ls=D.deliveryHtml(o);
   assert(/Lieferschein zu Bestellung #1003/.test(ls) && !/57,49|€/.test(ls) && /bitte &lt;anrufen&gt;/.test(ls) && /Ware erhalten/.test(ls) && !/IC-/.test(ls),'delivery note: no prices, escaped customer note, signature for pickup');
   assert(D.artNo('AP-03031N1')==='03031N1' && D.artNo('BGS-3244')==='3244' && D.artNo('GDB1330')==='GDB1330','supplier prefixes are removed from article numbers');
   const adm=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
   assert(/action:'invoice'/.test(adm) && /WP\.ShopDocs\.delivery\(o\)/.test(adm) && /action:'return_open'/.test(adm) && /action:'refund'/.test(adm),'shop page offers invoice, delivery note, return and refund');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('shop-docs.js?v=1.56.0')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.56\.0/.test(sw),'documents module loaded before the shop page, version 1.56.0');
+  assert(ih.indexOf('shop-docs.js?v=1.56.1')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.56\.1/.test(sw),'documents module loaded before the shop page, version 1.56.1');
 }
   // E-Rechnung (EN 16931, CII) -- owner 29.11.2026
   {
@@ -2176,7 +2176,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
     assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
     const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-    assert(/js\/e-invoice\.js\?v=1\.56\.0/.test(ih2) && /js\/e-invoice\.js\?v=1\.56\.0/.test(sw2), 'the e-invoice module is loaded and cached');
+    assert(/js\/e-invoice\.js\?v=1\.56\.1/.test(ih2) && /js\/e-invoice\.js\?v=1\.56\.1/.test(sw2), 'the e-invoice module is loaded and cached');
   }
   // Cash book with TSE connector -- owner 29.11.2026
   {
@@ -2238,7 +2238,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/setInterval\(function\(\)\{ try\{ W\.cashAutoClose\(\)/.test(cashSrc) && /WP\.pages\.cashbook=cashPage/.test(cashSrc) && /\['cashbook', 'Kassenbuch'\]/.test(fs.readFileSync(path.join(root,'js/app.js'),'utf8')), 'the app checks the 23:00 closing every minute and has a cash book page');
     assert(/\.from\('cash_entries'\)\.insert/.test(cashSrc) && !/\.from\('cash_entries'\)\.(update|delete|upsert)/.test(cashSrc) && !/\.from\('cash_closings'\)\.(update|delete|upsert)/.test(cashSrc), 'the cloud copy of the cash book is insert only');
     const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
-    assert(/js\/cash\.js\?v=1\.56\.0/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
+    assert(/js\/cash\.js\?v=1\.56\.1/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
   }
   {
     const appSrcT=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
