@@ -36,6 +36,23 @@ function nav(){
 // because it IS the one real account, checked against the one real
 // database, every time.
 // The owner's own workshop keeps its TABAH AUTO logo; every other workshop sees the program's logo.
+// Owner 03.12.2026: an eye button in the account password fields shows or hides what was typed.
+// Only the login and "new password" fields -- never the key fields of the developer pages.
+const PW_EYE_FIELDS='#lp,#rp1,#rp2,#newpass';
+function pwEyeEnhance(){
+  document.querySelectorAll(PW_EYE_FIELDS).forEach(inp=>{
+    if(inp.dataset.eye) return; inp.dataset.eye='1';
+    const wrap=document.createElement('span'); wrap.className='pw-wrap';
+    inp.parentNode.insertBefore(wrap,inp); wrap.appendChild(inp);
+    const b=document.createElement('button'); b.type='button'; b.className='pw-eye'; b.textContent='👁';
+    const label=()=>{ const shown=inp.type==='text'; b.setAttribute('aria-label',shown?'Passwort verbergen':'Passwort anzeigen'); b.title=b.getAttribute('aria-label'); b.classList.toggle('on',shown); };
+    b.onclick=()=>{ inp.type=inp.type==='password'?'text':'password'; label(); try{ inp.focus(); }catch(e){} };
+    label(); wrap.appendChild(b);
+  });
+}
+if(typeof document!=='undefined' && typeof MutationObserver!=='undefined'){
+  try{ new MutationObserver(()=>pwEyeEnhance()).observe(document.documentElement,{childList:true,subtree:true}); }catch(e){}
+}
 function appLogo(){
   const own=(typeof session!=='undefined'&&session&&session.company&&session.company.id)==='de';
   // A workshop that uploaded its own logo (settings) sees it in the menu and on its invoices.
@@ -1727,7 +1744,7 @@ function settings(){
  <div class="field"><label>${t('invEmail')}</label><input id="wmail" value="${esc(w.workshopEmail||'')}"></div>
  <div class="field"><label>Amtsgericht</label><input id="wcourt" value="${esc(w.workshopCourt||'')}"></div>
  <div class="field"><label>${t('ownerGf')}</label><input id="wowner" value="${esc(w.workshopOwner||'')}"></div>
- <div class="field"><label>${t('newPass')}</label><input id="newpass" type="password" placeholder="${t('passUnchanged')}"></div>
+ <div class="field"><label>${t('newPass')}</label><input id="newpass" type="password" autocomplete="new-password" placeholder="${t('passUnchanged')}"></div>
  </div>
  <p class="okbox">${t('invoiceNote')}</p>
  <div class="toolbar" style="margin-top:12px">
