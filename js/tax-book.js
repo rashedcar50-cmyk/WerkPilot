@@ -230,7 +230,9 @@
   function collect(key){
     var p=T.period(key), cid=session.company.id;
     var book=(typeof cashBook==='function')?cashBook():null;
-    var d={period:p, createdAt:new Date().toISOString(), workshop:(typeof workshopInfo==='function')?workshopInfo():{},
+    var prof=(typeof workshop==='function')?workshop():{};
+    var wi=Object.assign({}, (typeof workshopInfo==='function')?workshopInfo():{}, {taxLegalForm:prof.taxLegalForm||'', taxVaPeriod:prof.taxVaPeriod||'', taxMethod:prof.taxMethod||''});
+    var d={period:p, createdAt:new Date().toISOString(), workshop:wi,
       sales:T.salesRows(companyRows('invoices'), p, typeof computeInvoiceTotals==='function'?computeInvoiceTotals:null, custName),
       purchases:T.purchaseRows(companyRows('purchases'), p), expenses:T.expenseRows(companyRows('expenses'), p), cash:T.cashRows(book, p),
       allInvoices:companyRows('invoices'), cashEnabled:(typeof cashStatus==='function')?!!cashStatus().enabled:false, companyId:cid};
