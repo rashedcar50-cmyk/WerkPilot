@@ -90,6 +90,17 @@
     var other=r2((s.salesNet||0)-(s.salesNet19||0)-(s.salesNet7||0));
     return {kz81:kz81, kz86:kz86, kz66:kz66, ust:ust, kz83:r2(ust-kz66), other:other};
   }
+  // ---- Each workshop's own tax set-up (owner 03.12.2026: every workshop decides for itself) ----
+  // legalForm: 'einzel' (Einzelunternehmen), 'person' (GbR/OHG/KG), 'kapital' (UG/GmbH), '' = not chosen.
+  // vaPeriod: 'month' | 'quarter' | 'year' (how often the Voranmeldung is filed). method: 'soll' | 'ist'.
+  var FORMS={einzel:'Einzelunternehmen', person:'Personengesellschaft (GbR, OHG, KG)', kapital:'Kapitalgesellschaft (UG, GmbH)'};
+  function taxSetup(w){
+    w=w||{};
+    var f=FORMS[w.taxLegalForm]?w.taxLegalForm:'', v=['month','quarter','year'].indexOf(w.taxVaPeriod)>=0?w.taxVaPeriod:'month', m=w.taxMethod==='ist'?'ist':'soll';
+    // Yearly profit statement: a company (UG/GmbH) always draws up annual accounts; others may use the EÜR
+    // (unless they are obliged to keep double-entry books -- the workshop knows that, the program does not).
+    return {legalForm:f, legalLabel:FORMS[f]||'', vaPeriod:v, method:m, yearly:f==='kapital'?'bilanz':(f?'euer':'')};
+  }
   // ---- Checks: what is missing or would raise a question at the tax office ----
   // Returns [{level:'bad'|'warn'|'info', code, text}] (German; the page translates the fixed ones).
   function numberGaps(invoices){
@@ -124,6 +135,10 @@
       var cashSales=(d.sales||[]).filter(function(x){ return x.payment==='cash'; }).length;
       out.push({level:cashSales?'bad':'info', code:'cash', text:'Das Kassenbuch ist nicht aktiv (keine zertifizierte TSE verbunden)'+(cashSales?': '+cashSales+' Rechnung(en) sind als Barzahlung markiert, aber nicht im Kassenbuch aufgezeichnet.':'. Bareinnahmen werden derzeit nicht aufgezeichnet.')});
     }
+    var ts=taxSetup(w);
+    if(!ts.legalForm) out.push({level:'warn', code:'form', text:'Rechtsform der Werkstatt ist nicht gewählt (oben auf dieser Seite).'});
+    if(ts.method==='ist') out.push({level:'warn', code:'ist', text:'Istversteuerung gewählt: das Programm ordnet Rechnungen nach Rechnungsdatum, nicht nach Zahlungseingang. Unbezahlte Rechnungen vor der Voranmeldung abziehen.'});
+    if(ts.yearly==='bilanz') out.push({level:'info', code:'bilanz', text:'UG/GmbH: Jahresabschluss (Bilanz und GuV) mit E-Bilanz und Offenlegung ist Pflicht; eine EÜR ist nicht zulässig. Diese Seite liefert nur die Vorbereitung.'});
     out.push({level:'info', code:'bank', text:'Kontoauszüge sind nicht im Programm – bitte der Steuerberatung zusätzlich senden.'});
     out.push({level:'info', code:'keep', text:'Rechnungen und Buchungsbelege 8 Jahre aufbewahren (§ 147 AO, § 14b UStG).'});
     return out;
@@ -169,6 +184,7 @@
   function packageFiles(d){
     var s=d.summary, p=d.period, w=d.workshop||{}, typ={opening:'Anfangsbestand',sale:'Bareinnahme',deposit:'Einlage',refund:'Erstattung',withdrawal:'Entnahme/Ausgabe'};
     var lines=['Unterlagen für die Steuerberatung', 'Werkstatt: '+(w.name||w.brand||''), (w.address||''), 'Steuernummer: '+(w.steuerNr||'-')+'   USt-IdNr.: '+(w.taxId||'-'),
+      'Rechtsform: '+(taxSetup(w).legalLabel||'nicht angegeben')+'   Voranmeldung: '+({month:'monatlich',quarter:'vierteljährlich',year:'jährlich'})[taxSetup(w).vaPeriod]+'   Versteuerung: '+(taxSetup(w).method==='ist'?'Ist':'Soll'),
       'Zeitraum: '+p.label+' ('+deDate(p.from)+' – '+deDate(p.to)+')', 'Erstellt: '+deDate(d.createdAt)+' mit WerkPilot', '',
       'AUSGANGSRECHNUNGEN ('+s.salesCount+')', '  Netto:            '+de(s.salesNet)+' EUR', '  Umsatzsteuer 19 %: '+de(s.salesVat19)+' EUR', '  Umsatzsteuer 7 %:  '+de(s.salesVat7)+' EUR', '  Brutto:           '+de(s.salesTotal)+' EUR', '',
       'EINGANGSRECHNUNGEN / WARENEINKAUF ('+s.purCount+')', '  Netto:    '+de(s.purNet)+' EUR', '  Vorsteuer: '+de(s.purVat)+' EUR', '  Brutto:   '+de(s.purTotal)+' EUR', '',
@@ -192,7 +208,7 @@
   }
 
   WP.TaxBook={period:period, inPeriod:inPeriod, recentPeriods:recentPeriods, salesRows:salesRows, purchaseRows:purchaseRows, expenseRows:expenseRows, cashRows:cashRows,
-    summary:summary, elster:elster, numberGaps:numberGaps, checks:checks, csv:csv, de:de, deDate:deDate, zip:zip, crc32:crc32, packageFiles:packageFiles, safeName:safeName, r2:r2};
+    summary:summary, elster:elster, taxSetup:taxSetup, FORMS:FORMS, numberGaps:numberGaps, checks:checks, csv:csv, de:de, deDate:deDate, zip:zip, crc32:crc32, packageFiles:packageFiles, safeName:safeName, r2:r2};
   if(typeof module!=='undefined' && module.exports) module.exports=WP.TaxBook;
   if(typeof document==='undefined') return;
 
@@ -202,7 +218,10 @@
     tbCash:'حركة الصندوق',tbNet:'الصافي',tbVat:'ضريبة المبيعات',tbInVat:'ضريبة المشتريات (Vorsteuer)',tbGross:'الإجمالي',tbDue:'المستحق للمالية (تقديري)',tbResult:'الفائض الصافي (تقريبي)',
     tbCheck:'الفحص: ما ينقص أو يحتاج مراجعة',tbOk:'لا توجد نواقص في هذه الفترة.',tbPack:'ملف المحاسب (ZIP)',tbDownload:'تنزيل الملف',tbSend:'إرسال بالإيميل',tbAdvisor:'بريد المحاسب / Steuerberater',
     tbHint:'تحضير للمحاسب وليس إقراراً ضريبياً. الأرقام تُحسب تلقائياً من كل ما سُجّل في البرنامج.',tbNone:'لا شيء في هذه الفترة.',tbOpenExp:'افتح المصروفات',tbOpenPur:'افتح المشتريات',
-    tbCount:'العدد',tbElster:'قيم ELSTER – الإقرار الضريبي الشهري (Umsatzsteuer-Voranmeldung)',tbKz81:'المبيعات بنسبة 19 % (صافي، يورو كامل)',tbKz86:'المبيعات بنسبة 7 % (صافي، يورو كامل)',
+    tbCount:'العدد',tbSetup:'البيانات الضريبية لهذه الورشة',tbForm:'الشكل القانوني',tbChoose:'اختر',tbEinzel:'مؤسسة فردية (Einzelunternehmen)',tbPerson:'شركة أشخاص (GbR, OHG, KG)',tbKapital:'شركة أموال (UG, GmbH)',
+    tbVa:'الإقرار الضريبي الدوري',tbMonthly:'شهرياً',tbQuarterly:'كل ربع سنة',tbYearly:'سنوياً فقط',tbMethod:'طريقة احتساب الضريبة',tbSoll:'Soll (حسب تاريخ الفاتورة)',tbIst:'Ist (حسب تاريخ الدفع)',
+    tbSetupHint:'كل ورشة تختار بياناتها بنفسها، وتسري على كل أجهزتها.',tbEuer:'السنة: كشف الإيرادات والمصروفات (Anlage EÜR) – تقديري',tbEuerIn:'الإيرادات الصافية',tbEuerOut:'المصروفات الصافية (مشتريات + مصروفات)',tbEuerRes:'الفائض',
+    tbEuerHint:'تقدير حسب تاريخ الفاتورة؛ الـ EÜR تحسب الدفعات الفعلية، والإهلاك غير محسوب هنا.',tbBilanz:'السنة: الميزانية الختامية (UG/GmbH)',tbBilanzHint:'شركات UG/GmbH ملزمة بميزانية وحساب أرباح وخسائر مع E-Bilanz ونشر؛ الـ EÜR غير مسموح بها. الأرقام هنا تحضير فقط.',tbElster:'قيم ELSTER – الإقرار الضريبي الشهري (Umsatzsteuer-Voranmeldung)',tbKz81:'المبيعات بنسبة 19 % (صافي، يورو كامل)',tbKz86:'المبيعات بنسبة 7 % (صافي، يورو كامل)',
     tbKz66:'ضريبة المشتريات القابلة للخصم (يورو وسنت)',tbKz83:'المبلغ المستحق (+) أو الفائض (−) – يحسبه ELSTER، للمقارنة فقط',tbCopy:'نسخ',tbCopied:'نُسخ',
     tbElsterHint:'الفواتير تُحسب في شهر تاريخها (Sollversteuerung). اكتب في ELSTER الخانات 81 و86 و66 فقط؛ الضريبة والخانة 83 يحسبها ELSTER.',tbIn:'وارد',tbOut:'صادر',tbMailNote:'الملف نُزّل على جهازك؛ أرفقه بالرسالة.',tbDate:'التاريخ',tbNo:'الرقم',tbWho:'الطرف',tbText:'البيان',tbBuilt:'الملف جاهز',tbPreview:'تقديري – يراجعه المحاسب'};
   var L=function(k,deTxt){ try{ var v=t(k); if(v&&v!==k) return v; if(((db.settings||{}).uiLang)==='ar'&&AR[k]) return AR[k]; }catch(e){} return deTxt; };
@@ -252,14 +271,27 @@
   }
   function draw(){
     var c=$('#content'); if(!c||session.page!=='taxbook') return;
+    var ts=T.taxSetup(workshop());
+    if(!state.kindSet){ state.kind=ts.vaPeriod; state.kindSet=true; }
     var rec=T.recentPeriods(todayISO()); if(!state.key||rec[state.kind].indexOf(state.key)<0) state.key=rec[state.kind][state.kind==='month'?0:0];
     var d=collect(state.key), s=d.summary, m=function(n){ return money(n); };
     var kindOpt=[['month',L('tbMonth','Monat')],['quarter',L('tbQuarter','Quartal')],['year',L('tbYear','Jahr')]].map(function(o){ return '<option value="'+o[0]+'" '+(state.kind===o[0]?'selected':'')+'>'+o[1]+'</option>'; }).join('');
     var keyOpt=rec[state.kind].map(function(k){ return '<option value="'+k+'" '+(k===state.key?'selected':'')+'>'+esc(T.period(k).label)+'</option>'; }).join('');
     var lv={bad:'bad',warn:'warn',info:''};
     var real=d.checks.filter(function(x){ return x.level!=='info'; });
+    var sel=function(id, cur, opts){ return '<select id="'+id+'">'+opts.map(function(o){ return '<option value="'+o[0]+'" '+(cur===o[0]?'selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select>'; };
+    var setupCard='<div class="card"><b>'+L('tbSetup','Steuerliche Angaben dieser Werkstatt')+'</b><div class="form-grid" style="margin-top:8px">'+
+      '<div class="field"><label>'+L('tbForm','Rechtsform')+'</label>'+sel('tbForm',ts.legalForm,[['','— '+L('tbChoose','bitte wählen')+' —'],['einzel',L('tbEinzel','Einzelunternehmen')],['person',L('tbPerson','GbR, OHG, KG')],['kapital',L('tbKapital','UG, GmbH')]])+'</div>'+
+      '<div class="field"><label>'+L('tbVa','Umsatzsteuer-Voranmeldung')+'</label>'+sel('tbVa',ts.vaPeriod,[['month',L('tbMonthly','monatlich')],['quarter',L('tbQuarterly','vierteljährlich')],['year',L('tbYearly','nur jährlich')]])+'</div>'+
+      '<div class="field"><label>'+L('tbMethod','Versteuerung')+'</label>'+sel('tbMethod',ts.method,[['soll',L('tbSoll','Soll (nach Rechnungsdatum)')],['ist',L('tbIst','Ist (nach Zahlungseingang)')]])+'</div>'+
+      '</div><div class="hint">'+L('tbSetupHint','Jede Werkstatt wählt ihre eigenen Angaben; sie gelten auf allen Geräten dieser Werkstatt.')+'</div></div>';
+    var yearCard='';
+    if(state.kind==='year' && ts.yearly==='euer') yearCard='<div class="card"><b>'+L('tbEuer','Jahr: Einnahmenüberschussrechnung (Anlage EÜR) – Vorschau')+'</b><table class="tb-t" style="margin-top:6px"><tbody>'+
+      '<tr><td>'+L('tbEuerIn','Betriebseinnahmen netto')+'</td><td class="tb-kz">'+m(s.salesNet)+'</td></tr><tr><td>'+L('tbEuerOut','Betriebsausgaben netto (Einkauf + Ausgaben)')+'</td><td class="tb-kz">'+m(r2(s.purNet+s.expNet))+'</td></tr>'+
+      '<tr><td><b>'+L('tbEuerRes','Überschuss')+'</b></td><td class="tb-kz"><b>'+m(s.result)+'</b></td></tr></tbody></table><div class="hint">'+L('tbEuerHint','Grobe Vorschau nach Rechnungsdatum; die EÜR zählt Zahlungen (Zufluss/Abfluss), Abschreibungen fehlen hier.')+'</div></div>';
+    if(state.kind==='year' && ts.yearly==='bilanz') yearCard='<div class="card"><b>'+L('tbBilanz','Jahr: Jahresabschluss (UG/GmbH)')+'</b><div class="hint" style="margin-top:6px">'+L('tbBilanzHint','Für UG/GmbH sind Bilanz und GuV mit E-Bilanz und Offenlegung Pflicht; eine EÜR ist nicht zulässig. Die Zahlen hier sind die Vorbereitung dafür, nicht der Abschluss.')+'</div></div>';
     c.innerHTML=head(L('taxbook','Steuerbuchhaltung'),'<div class="toolbar"><select id="tbKind">'+kindOpt+'</select><select id="tbKey">'+keyOpt+'</select></div>')+
-      '<p class="okbox">'+L('tbHint','Vorbereitung für die Steuerberatung, keine Steuererklärung. Die Zahlen entstehen automatisch aus allem, was im Programm erfasst ist.')+'</p>'+
+      setupCard+'<p class="okbox">'+L('tbHint','Vorbereitung für die Steuerberatung, keine Steuererklärung. Die Zahlen entstehen automatisch aus allem, was im Programm erfasst ist.')+'</p>'+
       '<div class="grid tb-cards">'+
         '<div class="card"><div class="muted">'+L('tbSales','Ausgangsrechnungen')+' · '+s.salesCount+'</div><div class="metric">'+m(s.salesNet)+'</div><div class="hint">'+L('tbVat','Umsatzsteuer')+' '+m(s.salesVat)+' · '+L('tbGross','Brutto')+' '+m(s.salesTotal)+'</div></div>'+
         '<div class="card"><div class="muted">'+L('tbPurch','Eingangsrechnungen')+' · '+s.purCount+'</div><div class="metric">'+m(s.purNet)+'</div><div class="hint">'+L('tbInVat','Vorsteuer')+' '+m(s.purVat)+' · '+L('tbGross','Brutto')+' '+m(s.purTotal)+'</div></div>'+
@@ -268,7 +300,7 @@
         '<div class="card"><div class="muted">'+L('tbDue','Zahllast Umsatzsteuer (Vorschau)')+'</div><div class="metric">'+m(s.vatDue)+'</div><div class="hint">'+m(s.salesVat)+' − '+m(s.inputVat)+' · '+L('tbPreview','Vorschau – prüft die Steuerberatung')+'</div></div>'+
         '<div class="card"><div class="muted">'+L('tbResult','Überschuss netto (grob)')+'</div><div class="metric">'+m(s.result)+'</div><div class="hint">'+L('tbPreview','Vorschau – prüft die Steuerberatung')+'</div></div>'+
       '</div>'+
-      '<div class="card tb-elster"><div class="tb-h"><b>'+L('tbElster','Werte für ELSTER – Umsatzsteuer-Voranmeldung')+' · '+esc(d.period.label)+'</b><a class="btn small" href="https://www.elster.de/eportal/formulare-leistungen/alleformulare/ustvaeru" target="_blank" rel="noopener">ELSTER ↗</a></div>'+
+      yearCard+'<div class="card tb-elster"><div class="tb-h"><b>'+L('tbElster','Werte für ELSTER – Umsatzsteuer-Voranmeldung')+' · '+esc(d.period.label)+'</b><a class="btn small" href="https://www.elster.de/eportal/formulare-leistungen/alleformulare/ustvaeru" target="_blank" rel="noopener">ELSTER ↗</a></div>'+
         '<table class="tb-t"><tbody>'+
         [['81',L('tbKz81','Steuerpflichtige Umsätze 19 % (netto, volle Euro)'),String(d.elster.kz81)],['86',L('tbKz86','Steuerpflichtige Umsätze 7 % (netto, volle Euro)'),String(d.elster.kz86)],
          ['66',L('tbKz66','Abziehbare Vorsteuer aus Rechnungen (Euro, Cent)'),T.de(d.elster.kz66)],['83',L('tbKz83','Verbleibende Vorauszahlung (+) / Überschuss (−) – rechnet ELSTER, zum Abgleich'),T.de(d.elster.kz83)]]
@@ -287,6 +319,10 @@
       '<div class="card"><div class="tb-h"><b>'+L('tbCash','Kassenbuch')+'</b><button class="btn small" onclick="goPage(\'cashbook\')">'+t('openBtn')+'</button></div>'+
         tbl(['Nr.',L('tbDate','Datum'),L('tbText','Text'),t('amount')], d.cash.map(function(x){ return [x.seq,esc(T.deDate(x.date)+' '+x.time),esc([x.invoice,x.text].filter(Boolean).join(' · ')),m(x.amount)]; }))+'</div>';
     c.querySelectorAll('[data-copy]').forEach(function(b){ b.onclick=function(){ var v=b.getAttribute('data-copy'); try{ navigator.clipboard.writeText(v).then(function(){ toast(L('tbCopied','Kopiert')+': '+v); }); }catch(e){ toast(v); } }; });
+    var saveSetup=function(){ patchWorkshop({taxLegalForm:$('#tbForm').value, taxVaPeriod:$('#tbVa').value, taxMethod:$('#tbMethod').value}); if(typeof audit==='function') audit('taxbook.setup',$('#tbForm').value+'/'+$('#tbVa').value+'/'+$('#tbMethod').value); };
+    $('#tbForm').onchange=function(){ saveSetup(); draw(); };
+    $('#tbVa').onchange=function(){ saveSetup(); state.kind=$('#tbVa').value; state.key=''; draw(); };
+    $('#tbMethod').onchange=function(){ saveSetup(); draw(); };
     $('#tbKind').onchange=function(){ state.kind=$('#tbKind').value; state.key=''; draw(); };
     $('#tbKey').onchange=function(){ state.key=$('#tbKey').value; draw(); };
     var saveMail=function(){ var v=$('#tbMail').value.trim(); if(v!==(workshop().taxAdvisorEmail||'')) patchWorkshop({taxAdvisorEmail:v}); };
