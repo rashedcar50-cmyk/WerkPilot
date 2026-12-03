@@ -515,6 +515,7 @@ function roleCan(section){
  if(r==='developer') return true;
  if(section==='supplierOrders') return false;
  if(section==='shopAdmin') return false;
+ if(section==='workshops') return false;
  if(r==='manager') return section!=='studio';
  if(r==='accountant') return !['settings','studio'].includes(section);
  if(r==='mechanic') return ['dashboard','customers','vehicles','repairs','estimates','appointments','help'].includes(section);

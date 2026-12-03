@@ -1,0 +1,94 @@
+// Owner page "Werkstätten": the workshops that use WerkPilot and their own details.
+// Answered by the cloud function `workshop-admin` for the platform owner only. It never returns
+// customers, vehicles, orders or invoices of a workshop, no bank data and no password -- only what a
+// workshop prints on its letterhead, its login e-mail, its last sign-in and the date of its last backup.
+(function(){
+  const AR={workshops:'الورش',wsaHint:'تفاصيل كل ورشة فقط. لا يظهر هنا زبائن الورش ولا فواتيرها ولا بياناتها البنكية.',wsaReload:'تحديث',wsaLoading:'جارٍ التحميل …',
+    wsaNone:'لا توجد ورش بعد.',wsaLogin:'بريد الدخول',wsaCreated:'أُنشئت',wsaLast:'آخر دخول',wsaNever:'لم يدخل بعد',wsaActive:'فعّالة',wsaInactive:'موقوفة',
+    wsaOwn:'ورشتك',wsaDetails:'التفاصيل',wsaLegal:'الاسم القانوني',wsaAddr:'العنوان',wsaPhone:'الهاتف',wsaMail:'بريد الفواتير',wsaTax:'USt-IdNr.',wsaStnr:'الرقم الضريبي',
+    wsaOwner:'المالك / المدير',wsaCourt:'المحكمة',wsaHrb:'HRB',wsaSitz:'المقر',wsaLogo:'الشعار',wsaYes:'مرفوع',wsaNo:'غير مرفوع',wsaBackup:'آخر نسخة احتياطية',
+    wsaNoBackup:'لا توجد بعد',wsaRows:'سجلات',wsaReset:'أرسل بريد «كلمة سر جديدة»',wsaResetAsk:'إرسال بريد تعيين كلمة سر جديدة إلى الورشة؟',wsaSent:'أُرسل البريد إلى',
+    wsaNotSent:'تعذّر إرسال البريد.',wsaNewMail:'تغيير بريد الدخول',wsaNewMailHint:'فقط إذا فقدت الورشة الوصول إلى بريدها. يُرسل بريد تعيين كلمة السر إلى العنوان الجديد.',
+    wsaNewMailLbl:'بريد الدخول الجديد',wsaBadMail:'البريد غير صحيح.',wsaUsed:'هذا البريد مستخدم لحساب آخر.',wsaFail:'تعذّر التنفيذ. حاول مرة أخرى.',wsaForbidden:'هذه الصفحة لمالك المنصة فقط.',
+    wsaEmpty:'لم تُدخل الورشة تفاصيلها بعد.',wsaSend:'إرسال',wsaNoPass:'لا أحد غير الورشة يعرف كلمة سرها أو يضعها.'};
+  const L=(k,de)=>{ try{ const v=t(k); if(v&&v!==k) return v; if(((db.settings||{}).uiLang)==='ar'&&AR[k]) return AR[k]; }catch(e){} return de; };
+  const state={list:null,loading:false,error:'',open:{}};
+  const dt=s=>{ if(!s) return ''; try{ return new Date(s).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); }catch(e){ return String(s); } };
+  const total=c=>Object.values(c||{}).reduce((a,b)=>a+Number(b||0),0);
+  async function call(body){
+    try{
+      const r=await window.supabaseClient.functions.invoke('workshop-admin',{body});
+      if(r.error){ let err='offline'; try{ const j=await r.error.context.json(); err=j.error||err; }catch(e){} return {error:err}; }
+      return r.data||{error:'offline'};
+    }catch(e){ return {error:'offline'}; }
+  }
+  async function load(){
+    state.loading=true; state.error=''; draw();
+    const r=await call({action:'list'});
+    state.loading=false;
+    if(r.error){ state.error=r.error; state.list=null; } else state.list=(r.workshops||[]).sort((a,b)=>(a.own?0:1)-(b.own?0:1)||String(a.name).localeCompare(String(b.name)));
+    draw();
+  }
+  function card(w){
+    const p=w.profile||{}, lg=(w.logins||[])[0]||{}, open=!!state.open[w.id];
+    const row=(k,v)=>v?`<tr><td class="muted">${esc(k)}</td><td>${esc(v)}</td></tr>`:'';
+    const details=Object.keys(p).length?`<table class="wsa-t">
+      ${row(L('wsaLegal','Rechtsname'),p.workshopName)}${row(L('wsaAddr','Adresse'),p.workshopAddress)}${row(L('wsaPhone','Telefon'),p.workshopPhone)}
+      ${row(L('wsaMail','Rechnungs-E-Mail'),p.workshopEmail)}${row(L('wsaTax','USt-IdNr.'),p.workshopTaxId)}${row(L('wsaStnr','Steuernummer'),p.workshopSteuerNr)}
+      ${row(L('wsaOwner','Inhaber / Geschäftsführer'),p.workshopOwner)}${row(L('wsaCourt','Amtsgericht'),p.workshopCourt)}${row(L('wsaHrb','HRB'),p.workshopHrb)}${row(L('wsaSitz','Sitz'),p.workshopSitz)}
+      ${row(L('wsaLogo','Logo'),w.hasLogo?L('wsaYes','hochgeladen'):L('wsaNo','nicht hochgeladen'))}</table>`:`<div class="muted">${L('wsaEmpty','Die Werkstatt hat ihre Angaben noch nicht eingetragen.')}</div>`;
+    return `<div class="card wsa-card">
+      <div class="wsa-head"><div><b>${esc(w.name||w.id)}</b> ${w.own?`<span class="badge">${L('wsaOwn','Ihre Werkstatt')}</span>`:''}
+        <span class="badge ${w.active?'ok':'bad'}">${w.active?L('wsaActive','aktiv'):L('wsaInactive','gesperrt')}</span></div>
+        <button type="button" class="btn small" data-wsa-open="${esc(w.id)}">${L('wsaDetails','Details')} ${open?'▴':'▾'}</button></div>
+      <table class="wsa-t">
+        ${(w.logins||[]).map(l=>`<tr><td class="muted">${L('wsaLogin','Anmelde-E-Mail')}</td><td dir="ltr">${esc(l.email)}</td></tr>
+        <tr><td class="muted">${L('wsaCreated','Angelegt')}</td><td>${esc(dt(l.createdAt))}</td></tr>
+        <tr><td class="muted">${L('wsaLast','Letzte Anmeldung')}</td><td>${l.lastSignInAt?esc(dt(l.lastSignInAt)):L('wsaNever','noch nie')}</td></tr>`).join('')}
+        <tr><td class="muted">${L('wsaBackup','Letzte Cloud-Sicherung')}</td><td>${w.backup?esc(dt(w.backup.takenAt))+' · '+total(w.backup.counts)+' '+L('wsaRows','Datensätze'):L('wsaNoBackup','noch keine')}</td></tr>
+      </table>
+      ${open?`<div class="wsa-more">${details}
+        ${w.own?'':`<div class="toolbar" style="margin-top:10px"><button type="button" class="btn small" data-wsa-reset="${esc(w.id)}">${L('wsaReset','Mail «Neues Passwort» senden')}</button>
+        <button type="button" class="btn small" data-wsa-mail="${esc(w.id)}">${L('wsaNewMail','Anmelde-E-Mail ändern')}</button></div>
+        <div class="hint">${L('wsaNoPass','Niemand außer der Werkstatt kennt oder setzt ihr Passwort.')}</div>`}</div>`:''}
+    </div>`;
+  }
+  function draw(){
+    const c=$('#content'); if(!c||session.page!=='workshops') return;
+    let body='';
+    if(state.loading) body=`<div class="card muted">${L('wsaLoading','Lädt …')}</div>`;
+    else if(state.error) body=`<div class="card"><div class="alert">${state.error==='forbidden'?L('wsaForbidden','Diese Seite ist nur für den Betreiber.'):L('wsaFail','Das hat nicht geklappt. Bitte erneut versuchen.')}</div></div>`;
+    else if(state.list&&!state.list.length) body=`<div class="card muted">${L('wsaNone','Noch keine Werkstätten.')}</div>`;
+    else if(state.list) body=`<div class="wsa-grid">${state.list.map(card).join('')}</div>`;
+    c.innerHTML=head(L('workshops','Werkstätten'),`<div class="toolbar"><button class="btn small" id="wsaReload">${L('wsaReload','Aktualisieren')}</button><button class="btn primary small" id="wsaNew">＋ ${t('newWorkshop')}</button></div>`)
+      +`<p class="okbox">${L('wsaHint','Nur die Angaben der Werkstatt. Kunden, Rechnungen und Bankdaten der Werkstätten erscheinen hier nicht.')}</p>`+body;
+    if($('#wsaReload')) $('#wsaReload').onclick=load;
+    if($('#wsaNew')) $('#wsaNew').onclick=()=>{ if(typeof newWorkshopModal==='function') newWorkshopModal(); };
+    c.querySelectorAll('[data-wsa-open]').forEach(b=>b.onclick=()=>{ const k=b.dataset.wsaOpen; state.open[k]=!state.open[k]; draw(); });
+    c.querySelectorAll('[data-wsa-reset]').forEach(b=>b.onclick=()=>resetMail(b.dataset.wsaReset));
+    c.querySelectorAll('[data-wsa-mail]').forEach(b=>b.onclick=()=>newMail(b.dataset.wsaMail));
+  }
+  function resetMail(cid){
+    const w=(state.list||[]).find(x=>x.id===cid)||{};
+    modal(L('wsaReset','Mail «Neues Passwort» senden'),`<p>${L('wsaResetAsk','Der Werkstatt eine Mail zum Festlegen eines neuen Passworts senden?')}</p><p><b>${esc(w.name||cid)}</b><br><span dir="ltr">${esc(((w.logins||[])[0]||{}).email||'')}</span></p>`,async()=>{
+      const r=await call({action:'reset_mail',companyId:cid}); closeModal();
+      toast(r.error||!r.mailed?L('wsaNotSent','Die Mail konnte nicht gesendet werden.'):L('wsaSent','Mail gesendet an')+' '+r.email);
+      if(!r.error) audit('workshop.resetmail',w.name||cid);
+    },L('wsaSend','Senden'));
+  }
+  function newMail(cid){
+    const w=(state.list||[]).find(x=>x.id===cid)||{};
+    modal(L('wsaNewMail','Anmelde-E-Mail ändern'),`<div class="form-grid"><div class="field span2"><b>${esc(w.name||cid)}</b><div class="hint">${L('wsaNewMailHint','Nur wenn die Werkstatt keinen Zugriff mehr auf ihr Postfach hat. Die Passwort-Mail geht an die neue Adresse.')}</div></div>
+      <div class="field span2"><label>${L('wsaNewMailLbl','Neue Anmelde-E-Mail')}</label><input id="wsaMailIn" type="email" dir="ltr" autocomplete="off"></div></div>`,async()=>{
+      const email=$('#wsaMailIn').value.trim();
+      if(!/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(email)) return toast(L('wsaBadMail','Die E-Mail-Adresse ist nicht gültig.'));
+      const r=await call({action:'set_email',companyId:cid,email});
+      if(r.error) return toast(r.error==='email_in_use'?L('wsaUsed','Diese Adresse gehört schon zu einem anderen Konto.'):L('wsaFail','Das hat nicht geklappt. Bitte erneut versuchen.'));
+      closeModal(); audit('workshop.newmail',w.name||cid);
+      toast(r.mailed?L('wsaSent','Mail gesendet an')+' '+r.email:L('wsaNotSent','Die Mail konnte nicht gesendet werden.')); load();
+    },t('save'));
+  }
+  function pageFn(){ draw(); if(!state.list&&!state.loading) load(); }
+  window.WP=window.WP||{}; WP.pages=WP.pages||{}; WP.pages.workshops=pageFn;
+  WP.WorkshopsAdmin={AR,total};
+})();
