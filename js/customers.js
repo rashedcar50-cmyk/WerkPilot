@@ -244,7 +244,7 @@ function vehicleModal(prefill={}){
    <div class="field"><label>${t('km')}</label><input id="vkm" class="latnum" inputmode="decimal" lang="de" value="${esc(prefill.km||'')}"></div>
    <div class="field vf-newc" ${newCust?'':'hidden'}><label>${t('salutation')}</label><select id="cuNewSal">${salutationOptions('')}</select></div>
    <div class="field vf-2 vf-newc" id="cuNewBox" ${newCust?'':'hidden'}><label>${t('vfNewCustName')} *</label><input id="cuNewName" autocomplete="off"></div>
-   <div class="field vf-newc" id="cuNewBox2" ${newCust?'':'hidden'}><label>${t('phone')}</label><input id="cuNewPhone" dir="ltr" inputmode="tel" autocomplete="off"></div>
+   <div class="field vf-newc" id="cuNewBox2" ${newCust?'':'hidden'}><label>${t('vfPhone')}</label><input id="cuNewPhone" dir="ltr" inputmode="tel" autocomplete="off"></div>
    <div class="field vf-2 vf-newc" ${newCust?'':'hidden'}><label>${t('vfStreet')}</label><input id="cuNewStreet" autocomplete="off"></div>
    <div class="field vf-newc" ${newCust?'':'hidden'}><label>${t('vfZip')}</label><input id="cuNewZip" dir="ltr" inputmode="numeric" maxlength="5" autocomplete="off"></div>
    <div class="field vf-newc" ${newCust?'':'hidden'}><label>${t('vfCity')}</label><input id="cuNewCity" autocomplete="off"></div>
