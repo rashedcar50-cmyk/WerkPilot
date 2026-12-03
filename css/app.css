@@ -487,3 +487,56 @@ select.lang-sel{box-shadow:inset 0 0 0 0 transparent}
 .sa-table{width:100%;border-collapse:collapse;font-size:13px}.sa-table th,.sa-table td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:start;vertical-align:top}.sa-row{cursor:pointer}.sa-row:hover{background:#f3f6fa}.sa-cancel{opacity:.55}
 .sa-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:12px;font-size:13px}.sa-grid h3{margin:0 0 4px;font-size:13px;text-transform:uppercase;color:#555}.sa-sum{font-size:14px}
 .wp-pitch{margin-top:16px;padding:12px;border-radius:12px;background:#f6f1e6;font-size:.85rem;line-height:1.45}.wp-seo{max-width:640px;margin:40px auto;padding:0 20px;font-family:Arial,sans-serif;color:#1c212b}
+/* ===== Design 2026 (.wp26): navy sidebar with icons, light ground, white cards, orange actions ===== */
+.wp26{--bg:#f2f5f9;--panel:#fff;--panel2:#f2f5f9;--line:#dbe2ea;--text:#0f1b2a;--muted:#4b5b6e;--pri:#a84c0c;--navy:#0a2038;--henry:#0a2038;background:#f2f5f9;color:#0f1b2a;font-variant-numeric:tabular-nums;grid-template-rows:auto 1fr;grid-template-columns:232px 1fr}
+.wp26 .henry-top{display:none}
+.wp26 .sidebar{background:#0a2038;border:0;padding:16px 12px;display:flex;flex-direction:column;gap:4px;color:#fff}
+.wp26 .sidebrand{margin:0 0 12px;padding:8px;background:#fff;border-radius:10px}
+.wp26 .sidebrand .app-logo{max-width:100%;height:auto;display:block}
+.wp26 .nav{gap:2px}
+.wp26 .nav button{display:flex;align-items:center;gap:12px;background:transparent;border:0;border-radius:8px;margin:0;padding:10px;color:#b9c6d6;font-size:14px;font-weight:500;text-align:start;min-height:42px}
+.wp26 .nav button:hover{background:#12304f;color:#fff}
+.wp26 .nav button.active{background:#17385c;color:#fff;font-weight:600;border:0}
+.wp26 .nav-ico{flex:0 0 18px}
+.wp26 .side-foot{margin-top:auto;padding:14px 10px 4px;border-top:1px solid #1d3a5a;font-size:13px;color:#b9c6d6;line-height:1.5;display:flex;flex-direction:column;gap:2px}
+.wp26 .side-foot strong{color:#fff}
+.wp26 .side-logout{margin-top:8px;align-self:flex-start;background:transparent;border:1px solid #3a5676;color:#fff;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:600}
+.wp26 .side-logout:hover{background:#17385c}
+.wp26 .topbar{background:#fff;border:0;border-bottom:1px solid #dbe2ea;padding:12px 24px;gap:10px;backdrop-filter:none}
+.wp26 .topbar select,.wp26 .topbar .searchbox{height:44px;border:1px solid #b8c5d6;border-radius:8px;background:#fff;font-weight:500}
+.wp26 .ico-btn,.wp26 #menu,.wp26 #addWorkshop{background:#fff;color:#0f1b2a;border:1px solid #b8c5d6;border-radius:8px;min-width:44px;min-height:44px}
+.wp26 .top-new{height:44px;white-space:nowrap;border-radius:8px;padding:0 18px}
+.wp26 .content{padding:22px 24px 40px}
+.wp26 .page-title h1{font-size:24px;font-weight:650;letter-spacing:-.3px}
+.wp26 .card,.wp26 .table-wrap,.wp26 .modal{background:#fff;border:1px solid #dbe2ea;border-radius:12px}
+.wp26 th{background:#f2f5f9;color:#4b5b6e;font-size:12px;letter-spacing:.5px;text-transform:uppercase}
+.wp26 .btn{border-radius:8px;background:#0a2038}
+.wp26 .btn.primary{background:#a84c0c}.wp26 .btn.ok{background:#1f6b42}.wp26 .btn.warn{background:#a65b12}.wp26 .btn.bad{background:#9b2c24}
+.wp26 .btn.ghost,.wp26 .btn.ghost.small{background:#fff;color:#0f1b2a;border:1px solid #b8c5d6}
+.wp26 input,.wp26 select,.wp26 textarea{border-radius:8px;border-color:#b8c5d6}
+.wp26 .alert{border-radius:10px}
+.d26-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:14px;margin-bottom:18px}
+.d26-kpi{background:#fff;border:1px solid #dbe2ea;border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:5px;text-align:start;color:#0f1b2a;cursor:pointer}
+.d26-kpi:hover{border-color:#8fa1b6}.d26-kpi .k-l{font-size:13px;color:#4b5b6e;font-weight:500}.d26-kpi .k-v{font-size:30px;font-weight:650;letter-spacing:-.5px;line-height:1.15}.d26-kpi .k-s{font-size:13px;color:#33465a}
+.d26-kpi.dark{background:#0a2038;border-color:#0a2038;color:#fff}.d26-kpi.dark .k-l,.d26-kpi.dark .k-s{color:#c6d2df}
+.d26-cols{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start;margin-bottom:14px}
+.d26-main{flex:999 1 520px;min-width:0;padding:0!important;overflow:hidden}.d26-side{flex:1 1 300px;min-width:0;display:flex;flex-direction:column;gap:14px}
+.d26-panel{background:#fff;border:1px solid #dbe2ea;border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:10px}
+.d26-ph{display:flex;align-items:center;gap:10px;padding:14px 16px}.d26-ph h2{margin:0;font-size:18px;font-weight:650}.d26-ph a{margin-inline-start:auto;font-size:14px;font-weight:600;color:#0b2a4a}
+.d26-scroll{overflow-x:auto}.d26-table{width:100%;min-width:560px;border-collapse:collapse;font-size:14px}
+.d26-table th{padding:10px 16px;text-align:start}.d26-table td{padding:13px 16px;border-top:1px solid #e6ebf1;vertical-align:top}.d26-table tr.tap:hover{background:#f7f9fc;cursor:pointer}
+.d26-empty{padding:0 16px 16px;margin:0}
+.d26-cap{margin:0;font-size:12px;letter-spacing:1px;color:#4b5b6e;font-weight:600}
+.d26-q{min-height:46px;border:1px solid #b8c5d6;border-radius:8px;background:#fff;color:#0f1b2a;font-weight:600;font-size:14px;text-align:start;padding:8px 14px}
+.d26-q:hover{background:#f2f5f9}.d26-q.dark{background:#0a2038;color:#fff;border-color:#0a2038}
+.d26-inv{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #e6ebf1;text-decoration:none;color:#0f1b2a;font-size:14px}
+.wp26 .status{border-radius:999px;padding:4px 10px;font-size:13px;font-weight:600;white-space:nowrap}
+@media (max-width:900px){
+  .wp26{grid-template-columns:1fr}
+  .wp26 .topbar{padding:8px 10px;padding-top:calc(8px + env(safe-area-inset-top,0px))}
+  .wp26 .content{padding:14px 12px 90px}
+  .wp26 .top-new{display:none}
+  .wp26 .bottom-nav button.active{background:#e3ecf7;color:#0a2038}
+  .d26-kpi .k-v{font-size:24px}
+}
+@media print{.wp26 .side-foot,.wp26 .top-new{display:none!important}}

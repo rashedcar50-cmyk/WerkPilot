@@ -40,6 +40,19 @@ function appLogo(){
   const own=(typeof session!=='undefined'&&session&&session.company&&session.company.id)==='de';
   return own?{src:'logo-app.jpg',alt:'TABAH AUTO'}:{src:'logo-werkpilot.png',alt:'WerkPilot'};
 }
+// Design 2026 (owner 29.11./03.12.2026): navy sidebar with icons, white cards, orange actions.
+const NAV_ICONS={dashboard:'M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z',customers:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.6-6 8-6s8 2 8 6',
+ vehicles:'M5 16l1.5-5.5A2 2 0 0 1 8.4 9h7.2a2 2 0 0 1 1.9 1.500L19 16M4 16h16v3H4zM7.5 19v1.500M16.5 19v1.500',repairs:'M4 5h16v14H4zM4 10h16M9 5v14',
+ appointments:'M5 5h14v15H5zM5 10h14M9 3v4M15 3v4',estimates:'M6 3h9l4 4v14H6zM9 12h7M9 16h4',invoices:'M6 3h9l4 4v14H6zM9 12h7M9 16h7M9 8h3',
+ purchases:'M3 4h2l2.5 11h10L20 7H6.5M9 19.500h.01M17 19.500h.01',inventory:'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8',employees:'M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM2.500 20c0-3.500 3-5 6.500-5s6.500 1.500 6.500 5M17 11a3 3 0 1 0-1-5.800M18 15c2.200.4 3.500 1.800 3.500 4.500',
+ expenses:'M4 7h16v11H4zM4 11h16M8 15h3',journal:'M5 4h13v16H5zM9 4v16M12 9h3M12 13h3',cashbook:'M3 6h18v13H3zM3 10h18M7 15h3',reports:'M4 20V10M10 20V4M16 20v-7M21 20H3',
+ integrations:'M9 7H6a4 4 0 0 0 0 8h3M15 7h3a4 4 0 0 1 0 8h-3M8 11h8',audit:'M12 3l8 3v6c0 4.500-3.200 7.800-8 9-4.800-1.200-8-4.500-8-9V6zM9 12l2 2 4-4',help:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.700.400-1 1-1 1.700M12 17h.01',
+ settings:'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12l2-1-2-3.500-2 .700-1.700-1L15 5h-4l-.300 2.200-1.700 1-2-.700L5 11l2 1v2l-2 1 2 3.500 2-.700 1.700 1L11 21h4l.300-2.200 1.700-1 2 .700 2-3.500-2-1z',
+ studio:'M8 8l-4 4 4 4M16 8l4 4-4 4M13 5l-2 14',shopAdmin:'M4 9l1.500-5h13L20 9M4 9v11h16V9M4 9h16M9 20v-6h6v6',supplierOrders:'M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19.500h.01M17 19.500h.01',shop:'M14 6l4 4-9 9H5v-4zM13 7l4 4'};
+function navIcon(k){ const d=NAV_ICONS[k]||'M5 12h14'; return '<svg class="nav-ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>'; }
+const D26_TEXT={de:{newJob:'Neuer Auftrag',dueToday:'heute angenommen',waitParts:'wartet auf Teile',openInv:'Offene Rechnungen',unpaidN:'Rechnungen unbezahlt',jobsToday:'Fahrzeuge in der Werkstatt',allJobs:'Alle Aufträge',veh:'FAHRZEUG',cust:'KUNDE',work:'ARBEIT',status:'STATUS',quick:'SCHNELL STARTEN',qInv:'Neue Rechnung',qCust:'Kunde anlegen',qVeh:'Fahrzeug anlegen / Fahrzeugschein scannen',qShop:'Teile bei Teiltool bestellen',unpaid:'UNBEZAHLTE RECHNUNGEN',noUnpaid:'Keine offenen Rechnungen.',allInv:'Alle Rechnungen'},
+ ar:{newJob:'أمر جديد',dueToday:'استُلمت اليوم',waitParts:'بانتظار القطع',openInv:'فواتير مفتوحة',unpaidN:'فواتير غير مدفوعة',jobsToday:'السيارات في الورشة',allJobs:'كل الأوامر',veh:'السيارة',cust:'الزبون',work:'العمل',status:'الحالة',quick:'بدء سريع',qInv:'فاتورة جديدة',qCust:'إضافة زبون',qVeh:'إضافة سيارة / مسح الرخصة',qShop:'طلب قطع من Teiltool',unpaid:'فواتير غير مدفوعة',noUnpaid:'لا توجد فواتير مفتوحة.',allInv:'كل الفواتير'}};
+function D26(k){ const l=(db&&db.settings&&db.settings.uiLang)||'de'; return (D26_TEXT[l]&&D26_TEXT[l][k])||D26_TEXT.de[k]||k; }
 function login(){
  applyUiLang();
  $('#app').innerHTML=`<div class="login-screen"><div class="login-card">
@@ -337,14 +350,16 @@ function render(force){
  }
  WP._uiLang=lang; WP._uid=uid; WP._cid=cid;
  const allowed=nav().filter(([k])=>roleCan(k));
- $('#app').innerHTML=`<div class="shell henry-skin">
+ $('#app').innerHTML=`<div class="shell henry-skin wp26">
  <div class="henry-top"><span class="ver">v${esc((location.search.match(/[?&]v=([^&]*)/)||[])[1]||'')}</span> ${t('loggedInAs')}: ${esc(session.user.name||'')} · ${esc(companyLabel(session.company))}
   <span class="henry-top-right"><button class="btn ghost small" id="logout">${t('logout')}</button></span>
  </div>
  <aside class="sidebar" id="side"><div class="sidebrand"><div class="brand-mark"><img class="app-logo" src="${appLogo().src}" alt="${appLogo().alt}"></div></div><div class="nav">
- ${allowed.map(([k,l])=>`<button data-page="${k}" class="${session.page===k?'active':''}">${l}</button>`).join('')}
- <button type="button" id="shopBtn" class="shop-link">🛒 Handwerkzeuge</button>
- </div></aside>
+ ${allowed.map(([k,l])=>`<button data-page="${k}" class="${session.page===k?'active':''}">${navIcon(k)}<span>${l}</span></button>`).join('')}
+ <button type="button" id="shopBtn" class="shop-link">${navIcon('shop')}<span>Handwerkzeuge</span></button>
+ </div>
+ <div class="side-foot"><strong>${esc(companyLabel(session.company))}</strong><span>${t('loggedInAs')}: ${esc(session.user.name||'')}</span>
+  <button type="button" class="side-logout" onclick="document.getElementById('logout').click()">${t('logout')}</button></div></aside>
  <div class="nav-scrim" id="navScrim"></div>
  <main class="main">
   <div class="topbar">
@@ -357,6 +372,7 @@ function render(force){
     <select id="uiLangTop" class="lang-sel" data-lang="${esc(db.settings.uiLang||'de')}" title="${t('language')}">${langOptions(db.settings.uiLang||'de')}</select>
     ${isDev()?`<button class="ico-btn" id="addWorkshop" type="button" title="${t('newWorkshop')}">＋</button>`:''}
    </div>
+   ${roleCan('repairs')?`<button class="btn primary top-new" id="topNewJob" type="button" onclick="goPage('repairs')">+ ${esc(D26('newJob'))}</button>`:''}
    <button class="ico-btn" id="shopBtnTop" type="button" title="Handwerkzeuge">🛒</button>
    <button class="ico-btn mob-only" id="moreBtn" type="button" aria-label="More">⋯</button>
   </div>
@@ -726,14 +742,38 @@ function dashboard(){
  const low=lowStock(), due=maintenanceDue();
  const todayAp=companyRows('appointments').filter(a=>a.date===todayISO());
  const inside=rep.filter(r=>isOpenStatus(r.status));
+ const unpaid=inv.filter(x=>x.status!=='storno' && !x.stornoOf && !x.paid && !['cash','card'].includes(x.payment));
+ const unpaidSum=unpaid.reduce((a,x)=>a+Number(x.total||0),0);
+ const waitParts=inside.filter(r=>normStatus(r.status)==='wait_parts').length, newToday=rep.filter(r=>r.date===todayISO()).length;
+ const kpi=(page,label,value,sub,dark)=>`<button type="button" class="d26-kpi${dark?' dark':''}" onclick="goPage('${page}')"><span class="k-l">${label}</span><span class="k-v">${value}</span><span class="k-s">${sub}</span></button>`;
  $('#content').innerHTML=head(t('todayBoard'))+`
- <div class="grid">
-  <div class="card tap" onclick="goPage('repairs')"><div class="muted">${t('carsInShop')}</div><div class="metric">${inside.length}</div><div class="hint">${t('openBtn')}</div></div>
-  <div class="card tap" onclick="goPage('repairs')"><div class="muted">${t('openJobs')}</div><div class="metric">${rep.length}</div><div class="hint">${t('openBtn')}</div></div>
-  <div class="card tap" onclick="goPage('appointments')"><div class="muted">${t('todayAppts')}</div><div class="metric">${todayAp.length}</div><div class="hint">${t('openBtn')}</div></div>
-  <div class="card tap" onclick="goPage('inventory')"><div class="muted">${t('lowStock')}</div><div class="metric">${low.length}</div><div class="hint">${t('openBtn')}</div></div>
-  <div class="card tap" onclick="goPage('invoices')"><div class="muted">${t('sales')}</div><div class="metric">${money(sales)}</div><div class="hint">${t('openBtn')}</div></div>
-  ${session.user.role==='manager'?`<div class="card tap" onclick="goPage('reports')"><div class="muted">${t('netApprox')}</div><div class="metric">${money(sales-costs)}</div><div class="hint">${t('openBtn')}</div></div>`:''}
+ <div class="d26-kpis">
+  ${kpi('repairs',t('openJobs'),rep.length,newToday+' '+D26('dueToday'))}
+  ${kpi('repairs',t('carsInShop'),inside.length,waitParts+' '+D26('waitParts'))}
+  ${kpi('invoices',D26('openInv'),money(unpaidSum),unpaid.length+' '+D26('unpaidN'))}
+  ${kpi('appointments',t('todayAppts'),todayAp.length,t('openBtn'))}
+  ${kpi('inventory',t('lowStock'),low.length,t('openBtn'))}
+  ${kpi('invoices',t('sales'),money(sales),session.user.role==='manager'?t('netApprox')+': '+money(sales-costs):t('openBtn'),true)}
+ </div>
+ <div class="d26-cols">
+  <section class="d26-panel d26-main">
+   <div class="d26-ph"><h2>${D26('jobsToday')}</h2><a href="#" onclick="goPage('repairs');return false">${D26('allJobs')}</a></div>
+   ${inside.length?`<div class="d26-scroll"><table class="d26-table"><thead><tr><th>${D26('veh')}</th><th>${D26('cust')}</th><th>${D26('work')}</th><th>${D26('status')}</th></tr></thead><tbody>
+   ${inside.map(r=>`<tr class="tap" onclick="openRepair('${r.id}')"><td><strong>${esc(vehicleName(r.vehicleId))}</strong></td><td>${esc((typeof customerOfVehicle==='function'&&customerOfVehicle(r.vehicleId)||{}).name||'–')}</td><td>${esc(dLabel(r.description||r.complaint||''))}${r.tech?`<div class="muted">${esc(dLabel(r.tech))}</div>`:''}</td><td><span class="status ${repairStatusClass(r.status)}">${esc(stLabel(r.status))}</span></td></tr>`).join('')}
+   </tbody></table></div>`:`<p class="muted d26-empty">${t('noCarsInShop')}</p>`}
+  </section>
+  <div class="d26-side">
+   <section class="d26-panel"><h2 class="d26-cap">${D26('quick')}</h2>
+    <button type="button" class="d26-q" onclick="goPage('invoices')">${D26('qInv')}</button>
+    <button type="button" class="d26-q" onclick="goPage('customers')">${D26('qCust')}</button>
+    <button type="button" class="d26-q" onclick="goPage('vehicles')">${D26('qVeh')}</button>
+    <button type="button" class="d26-q dark" onclick="openTeiltool('')">${D26('qShop')}</button>
+   </section>
+   <section class="d26-panel"><h2 class="d26-cap">${D26('unpaid')}</h2>
+    ${unpaid.length?unpaid.slice(0,6).map(x=>`<a href="#" class="d26-inv" onclick="goPage('invoices');return false"><span>${esc(x.number||'')} · ${esc((typeof customerOfVehicle==='function'&&customerOfVehicle(x.vehicleId)||{}).name||'')}</span><strong>${money(x.total)}</strong></a>`).join(''):`<p class="muted">${D26('noUnpaid')}</p>`}
+    ${unpaid.length>6?`<a href="#" onclick="goPage('invoices');return false">${D26('allInv')}</a>`:''}
+   </section>
+  </div>
  </div>
  ${low.length?`<div class="alert tap" onclick="goPage('inventory')"><b>${t('stockAlert')}:</b> ${low.map(x=>esc(dLabel(x.name))+' ('+x.qty+')').join(' · ')}</div>`:''}
  ${due.length?`<div class="alert tap" onclick="goPage('vehicles')"><b>${t('maintDue')}:</b> ${due.map(v=>esc(v.plate||v.vin)+' '+Number(v.km)+' km').join(' · ')}</div>`:''}
@@ -747,10 +787,6 @@ function dashboard(){
   <div class="card tap" onclick="goPage('invoices')"><div class="muted">${t('vat19')}</div><div class="metric">${money(vat)}</div></div>
  </div></div>`+(stale?`<div class="alert tap" onclick="goPage('settings')">${t('backupWarn')}</div>`:'');
  })()}
- <div class="card" style="margin-top:12px"><b>${t('todayCars')}</b>
- ${inside.length?inside.map(r=>`<div class="today-item tap" onclick="openRepair('${r.id}')"><div>${esc(vehicleName(r.vehicleId))}<div class="muted">${esc(dLabel(r.description||''))} · ${esc(dLabel(r.tech||''))}</div></div><div><span class="status ${repairStatusClass(r.status)}">${esc(stLabel(r.status))}</span>
- <button class="btn small" onclick="event.stopPropagation();openRepair('${r.id}')">${t('openBtn')}</button></div></div>`).join(''):`<p class="muted">${t('noCarsInShop')}</p>`}
- </div>
  <div class="card" style="margin-top:12px"><b>${t('todayApptsTitle')}</b>
  ${todayAp.length?todayAp.map(a=>`<div class="today-item tap" onclick="goPage('appointments')"><div>${esc(a.time||'')} · ${esc(vehicleName(a.vehicleId))}<div class="muted">${esc(dLabel(a.note||''))} · ${esc(dLabel(a.tech||''))}</div></div><span class="status info">${esc(stLabel(a.status))}</span></div>`).join(''):`<p class="muted">${t('noApptsToday')}</p>`}
  </div>`;
