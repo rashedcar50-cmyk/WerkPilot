@@ -289,6 +289,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       <label class="hy-f hy-f-w"><span>${t('customer')}</span><select id="fcust"><option value="walkin" ${!customerId?'selected':''}>${t('walkIn')||t('cashSale')}</option>${companyRows('customers').map(c=>`<option value="${c.id}" ${c.id===customerId?'selected':''}>${esc(c.kdNr||'')} · ${esc(c.companyName||c.name)}</option>`).join('')}</select></label>
       <label class="hy-f hy-f-w"><span>${t('vehicle')}</span><select id="fv"><option value="">${t('noVehicle')}</option>${companyRows('vehicles').filter(v=>!customerId||v.customerId===customerId|| (existing&&v.id===existing.vehicleId)||v.id===vehicleId).map(v=>`<option value="${v.id}" ${(existing&&v.id===existing.vehicleId)||v.id===vehicleId?'selected':''}>${esc(v.plate||v.vin)} · ${esc(v.make)} ${esc(v.model)}</option>`).join('')}</select></label>
       <div class="hy-f"><span>${t('invDate')}</span><output>${new Date().toLocaleDateString('de-DE')}</output></div>
+      ${existing&&existing.lifecycle==='draft'?`<div class="hy-f"><span>${t('serviceDate')}</span><output>${esc(deDate(existing.serviceDate||existing.date))}</output></div>`:''}
       ${existing?'':`<label class="hy-f"><span>${t('serviceDate')}</span><input id="fsd" type="date" value="${esc(String((template&&template.serviceDate)||todayISO()).slice(0,10))}"></label>`}
       <label class="hy-f"><span>${t('payMethod')}</span><select id="pay">${[['open',t('payOpen')],['cash',t('payCash')],['card',t('payCard')],['bank',t('payBank')]].map(([v,p])=>`<option value="${v}" ${((existing&&existing.payment)|| (kind==='bar'?'cash':'open'))===v?'selected':''}>${p}</option>`).join('')}</select></label>
       <div class="hy-scan">
@@ -369,22 +370,40 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     const totals=computeInvoiceTotals(lines, discount);
     const parts=totals.teile, labor=totals.leist, net=totals.net, total=totals.total;
     const custIdFinal=custId||veh.customerId||'';
+    // Drafts (js/invoice-drafts.js): "save as draft" keeps number and Leistungsdatum; issuing needs working time.
+    const draftMode=!!window.__invDraftMode; window.__invDraftMode=false;
+    const wasDraft=!!(existing && existing.lifecycle==='draft');
     const obj={id:existing?existing.id:id('i'),cloudId:existing&&existing.cloudId,companyId:session.company.id,vehicleId:$('#fv').value,km:veh.km||existing&&existing.km||'',customerId:custIdFinal,parts,labor,discount,tax,net,total,date:existing?existing.date:new Date().toISOString(),
       type:kind==='bar'?'Barverkauf':'Rechnung', payment:payCode($('#pay')&&$('#pay').value), paid:['cash','card'].includes(payCode($('#pay')&&$('#pay').value)),
       number:existing?existing.number:'', lines, repairId:existing?existing.repairId:(template&&template.repairId)||undefined, auftrag:existing?existing.auftrag:(template&&template.auftrag)||undefined, updatedAt:new Date().toISOString()};
     if(!existing){ const sd=$('#fsd')&&$('#fsd').value; if(sd) obj.serviceDate=sd; if(template&&template.km) obj.km=template.km; }
+    if(wasDraft){ obj.serviceDate=existing.serviceDate; obj.draftAt=existing.draftAt; if(existing.source) obj.source=existing.source; }
+    const arUi=db.settings.uiLang==='ar';
+    if(draftMode){
+      if(!obj.number) obj.number=nextInvoiceNumber();
+      obj.lifecycle='draft'; obj.draftAt=obj.draftAt||new Date().toISOString(); obj.date=obj.draftAt; obj.serviceDate=obj.serviceDate||todayISO();
+      const di=db.invoices.findIndex(x=>x.id===obj.id); if(di>=0) db.invoices[di]=obj; else db.invoices.push(obj);
+      upsertInvoiceCloud(obj); audit(wasDraft?'invoice.draft.update':'invoice.draft', obj.number);
+      save(); closeModal(); render(); toast((arUi?'حُفظت المسودة · ':'Entwurf gespeichert · ')+obj.number);
+      return;
+    }
+    if(WP.InvoiceDrafts && WP.InvoiceDrafts.needsLabor(obj, kind)){
+      const b=$('#addLabor'); if(b){ b.classList.add('vf-bad'); try{ b.scrollIntoView({block:'center'}); }catch(e){} }
+      return toast(arUi?'⚠ أضف وقت العمل (Arbeitswert) قبل حفظ الفاتورة، أو احفظها كمسودة.':'⚠ Bitte zuerst die Arbeitszeit (Arbeitswert) eintragen – oder als Entwurf speichern.');
+    }
+    if(wasDraft){ delete obj.lifecycle; obj.date=new Date().toISOString(); }
     const issue=()=>{
       lines.forEach(rememberKatyArticle);
       // Customer numbers are assigned only when an invoice is actually saved
       // for that customer -- never as a side effect of preview (see
       // js/invoice-print.js's ensureKd/assignKdNr).
       if(custIdFinal) assignKdNr(custIdFinal);
-      if(existing){
+      if(existing && !wasDraft){
         const i=db.invoices.findIndex(x=>x.id===existing.id);
         if(i>=0) db.invoices[i]=obj; else db.invoices.push(obj);
         upsertInvoiceCloud(obj); audit('invoice.update',obj.number);
       } else {
-        obj.number=nextInvoiceNumber();
+        if(!obj.number) obj.number=nextInvoiceNumber();
         if(typeof freezeInvoiceParties==='function') freezeInvoiceParties(obj);
         // A new invoice written from a cancelled one replaces it: link both ways.
         const LC=window.WP&&WP.InvoiceLifecycle;
@@ -396,25 +415,33 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
           try{ upsertInvoiceCloud(orig); }catch(e){}
           audit('invoice.replace', orig.number+' → '+obj.number);
         }
-        db.invoices.push(obj); upsertInvoiceCloud(obj);
+        if(wasDraft){ const di=db.invoices.findIndex(x=>x.id===obj.id); if(di>=0) db.invoices[di]=obj; else db.invoices.push(obj); } else db.invoices.push(obj);
+        upsertInvoiceCloud(obj);
         db.journal.push({id:id('j'),companyId:session.company.id,date:todayISO(),account:t('sales'),debit:0,credit:total,note:obj.number});
-        audit('invoice.create',obj.number);
+        audit(wasDraft?'invoice.issue':'invoice.create',obj.number);
       }
       // Issued from a repair order: link it and book the parts out of stock
       // (once -- consumePartsFromRepair skips parts already booked).
-      if(!existing && obj.repairId){ const rr=db.repairs.find(x=>x.id===obj.repairId); if(rr){ rr.invoiceId=obj.id; delete rr.noInvoiceReason; try{ consumePartsFromRepair(rr); }catch(e){} } }
+      if((!existing||wasDraft) && obj.repairId){ const rr=db.repairs.find(x=>x.id===obj.repairId); if(rr){ rr.invoiceId=obj.id; delete rr.noInvoiceReason; try{ consumePartsFromRepair(rr); }catch(e){} } }
       archiveBeleg(obj);
       save(); closeModal(); render();
       setTimeout(()=>previewInvoice(obj.id), 200);
     };
-    if(existing) return issue();
+    if(existing && !wasDraft) return issue();
     // Nothing gets a number before this confirmation: an issued invoice can
     // no longer be changed, only cancelled.
     const cName=(()=>{ const c=db.customers.find(x=>x.id===custIdFinal); return c?(c.companyName||c.name||''):(t('walkIn')||''); })();
     askConfirm(t('reviewIssue'),
       [cName, t('serviceDate')+': '+(obj.serviceDate?deDate(obj.serviceDate):'-'), t('netTotal')+': '+money(net), t('tax')+': '+money(total-net), t('total')+': '+money(total), '', t('issueHint')].filter((x,i)=>x||i===5).join('\n'),
       issue);
-  }, existing?t('saveEdit'):t('reviewIssue'));
+  }, existing&&existing.lifecycle!=='draft'?t('saveEdit'):t('reviewIssue'));
+  // "Save as draft": next to the issue button for a new invoice or a draft.
+  if((!existing || existing.lifecycle==='draft') && $('#msave')){
+    const b=document.createElement('button'); b.type='button'; b.className='btn'; b.id='mdraft';
+    b.textContent=db.settings.uiLang==='ar'?'حفظ كمسودة (بدون إصدار)':'Als Entwurf speichern';
+    b.onclick=()=>{ window.__invDraftMode=true; $('#msave').click(); };
+    $('#msave').insertAdjacentElement('afterend', b);
+  }
   if(existing && existing.lines && existing.lines.length){
     existing.lines.forEach(l=>addInvoiceRow(l));
   } else if(!existing && template && template.lines && template.lines.length){

@@ -337,7 +337,7 @@ function openRepairs(){
   return companyRows('repairs').filter(r=>typeof isOpenStatus==='function'?isOpenStatus(r.status):!['ready','delivered','done','closed'].includes(normStatus(r.status)));
 }
 function unpaidInvoices(){
-  return companyRows('invoices').filter(x=>x.paid===false || (!x.paid && (!x.payment || x.payment==='غير محدد' || x.payment==='offen' || x.payment===t('payOpen'))));
+  return companyRows('invoices').filter(x=>x.lifecycle!=='draft'&&x.lifecycle!=='void').filter(x=>x.paid===false || (!x.paid && (!x.payment || x.payment==='غير محدد' || x.payment==='offen' || x.payment===t('payOpen'))));
 }
 function repairPartsTotal(r){
   return (r.parts||[]).reduce((s,p)=>s+Number(p.qty||0)*Number(p.price||0),0);

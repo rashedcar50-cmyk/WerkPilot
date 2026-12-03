@@ -394,6 +394,7 @@ function render(force){
     ${isDev()?`<button class="ico-btn" id="addWorkshop" type="button" title="${t('newWorkshop')}">＋</button>`:''}
    </div>
    ${roleCan('repairs')?`<button class="btn primary top-new" id="topNewJob" type="button" onclick="goPage('repairs')">+ ${esc(D26('newJob'))}</button>`:''}
+   ${roleCan('invoices')&&pendingDrafts().length?`<button class="ico-btn drafts-btn" id="topDrafts" type="button" onclick="draftsModal()" title="${db.settings.uiLang==='ar'?'فواتير بانتظار الحفظ':'Rechnungen zum Ausstellen'}">🧾<span class="drafts-n">${pendingDrafts().length}</span></button>`:''}
    <button class="ico-btn" id="shopBtnTop" type="button" title="Handwerkzeuge">🛒</button>
    <button class="ico-btn mob-only" id="moreBtn" type="button" aria-label="More">⋯</button>
   </div>
@@ -758,7 +759,7 @@ function cloudDiagModal(){
 }
 window.cloudDiagModal=cloudDiagModal;
 function dashboard(){
- const inv=companyRows('invoices'),exp=companyRows('expenses'),rep=openRepairs(),veh=companyRows('vehicles');
+ const inv=issuedInvoices(),exp=companyRows('expenses'),rep=openRepairs(),veh=companyRows('vehicles');
  const sales=inv.reduce((a,x)=>a+Number(x.total||0),0),costs=exp.reduce((a,x)=>a+Number(x.amount||0),0);
  const low=lowStock(), due=maintenanceDue();
  const todayAp=companyRows('appointments').filter(a=>a.date===todayISO());
@@ -800,7 +801,7 @@ function dashboard(){
  ${due.length?`<div class="alert tap" onclick="goPage('vehicles')"><b>${t('maintDue')}:</b> ${due.map(v=>esc(v.plate||v.vin)+' '+Number(v.km)+' km').join(' · ')}</div>`:''}
  ${cloudSyncBannerHtml()}
  ${(window.WP&&WP.Quality&&WP.Quality.workshopLegalGaps().length)?`<div class="alert tap" onclick="goPage('settings')"><b>${t('legalGaps')}:</b> ${esc(WP.Quality.workshopLegalGaps().join(', '))}</div>`:''}
- ${(()=>{const list=companyRows('invoices'); const teile=list.reduce((s,x)=>s+Number(x.parts||0),0); const leist=list.reduce((s,x)=>s+Number(x.labor||0),0); const vat=list.reduce((s,x)=>s+(Number(x.total||0)-Number(x.net||0)),0); const last=db.settings.lastBackup; const stale=!last||(Date.now()-new Date(last).getTime()>86400000);
+ ${(()=>{const list=issuedInvoices(); const teile=list.reduce((s,x)=>s+Number(x.parts||0),0); const leist=list.reduce((s,x)=>s+Number(x.labor||0),0); const vat=list.reduce((s,x)=>s+(Number(x.total||0)-Number(x.net||0)),0); const last=db.settings.lastBackup; const stale=!last||(Date.now()-new Date(last).getTime()>86400000);
  return `<div class="card" style="margin-top:12px"><b>${t('vatReport')}</b>
  <div class="grid" style="margin-top:8px">
   <div class="card tap" onclick="goPage('invoices')"><div class="muted">${t('netParts')}</div><div class="metric">${money(teile)}</div></div>
@@ -882,8 +883,9 @@ function invoices(){
  $('#content').innerHTML=head(title,`<div class="toolbar"><button class="btn ok" id="scanInv">📷 ${t('scanSchein')}</button><button class="btn primary" id="inv">${t('createInvoice')}</button><button class="btn" id="bar">${t('cashSale')}</button>${filter||payFilter?`<button class="btn" id="clrCust">${t('allInvoices')}</button>`:''}</div>`)+
  listShareBar('invoices')+
  table([t('invoiceNo'),t('type'),t('vehicle'),t('total'),t('payment'),t('design')],rows.map(x=>[
-  esc(x.number||x.id)+(x.status==='storno'?' · STORNO'+(x.stornoBy?' ('+esc(x.stornoBy)+')':''):'')+(x.stornoOfNumber?' → '+esc(x.stornoOfNumber):'')+(x.replacedBy?' · ersetzt durch '+esc(x.replacedBy):'')+(x.replacesNumber?' · ersetzt '+esc(x.replacesNumber):''), esc(x.type||''), esc(vehicleName(x.vehicleId))||'—', money(x.total), esc(payLabel(x.payment||'-')),
+  esc(x.number||x.id)+(x.lifecycle==='draft'?' <span class="badge bad">'+(db.settings.uiLang==='ar'?'مسودة':'ENTWURF')+'</span>':'')+(x.lifecycle==='void'?' <span class="badge">'+(db.settings.uiLang==='ar'?'ملغاة':'VERWORFEN')+'</span>':'')+(x.status==='storno'?' · STORNO'+(x.stornoBy?' ('+esc(x.stornoBy)+')':''):'')+(x.stornoOfNumber?' → '+esc(x.stornoOfNumber):'')+(x.replacedBy?' · ersetzt durch '+esc(x.replacedBy):'')+(x.replacesNumber?' · ersetzt '+esc(x.replacesNumber):''), esc(x.type||''), esc(vehicleName(x.vehicleId))||'—', money(x.total), esc(payLabel(x.payment||'-')),
   `<button class="btn small primary" onclick="previewInvoice('${x.id}')">${t('preview')}</button>
+   ${x.lifecycle==='draft'?`<button class="btn small primary" onclick="openDraft('${x.id}')">${db.settings.uiLang==='ar'?'إكمال وحفظ':'Fertigstellen'}</button>`:''}
    ${(window.WP&&WP.InvoiceLifecycle&&!WP.InvoiceLifecycle.canCancel(x))?'':`<button class="btn small" onclick="editInvoice('${x.id}')">${t('stornoNew')}</button>
    <button class="btn small bad" onclick="deleteInvoice('${x.id}')">Storno</button>`}
    <button class="btn small" onclick="exportPrint('invoices','${x.id}')">${t('print')}</button>
@@ -1590,7 +1592,7 @@ function journal(){
  $('#add').onclick=()=>simpleModal(t('newEntry'),[['date',t('date'),'date'],['account',t('account')],['debit',t('debit'),'number'],['credit',t('credit'),'number'],['note',t('statement')]],o=>{o.companyId=session.company.id;o.id=id('j');db.journal.push(o);save();audit('journal.create',o.account);render()});
 }
 function reports(){
- const inv=companyRows('invoices'),exp=companyRows('expenses'),pur=companyRows('purchases');
+ const inv=issuedInvoices(),exp=companyRows('expenses'),pur=companyRows('purchases');
  const sales=inv.reduce((a,x)=>a+Number(x.total||0),0);
  const purCost=pur.reduce((a,x)=>a+Number(x.total_amount||(x.qty||0)*(x.price||0)||0),0);
  const costs=exp.reduce((a,x)=>a+Number(x.amount||0),0)+purCost;

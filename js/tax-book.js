@@ -30,7 +30,8 @@
   // ---- Rows ----
   // totalsOf(lines, discount) -> {net, vat, vat19s, vat7s, total}: the invoice calculation of the app.
   function salesRows(invoices, p, totalsOf, customerName){
-    return (invoices||[]).filter(function(x){ return inPeriod(x.date, p); }).map(function(x){
+    // Drafts and discarded drafts are not issued; an invoice counts in the period of its Leistungsdatum.
+    return (invoices||[]).filter(function(x){ return x.lifecycle!=='draft' && x.lifecycle!=='void' && inPeriod(x.serviceDate||x.date, p); }).map(function(x){
       var net, vat19=0, vat7=0, vat, total, net19=0, net7=0;
       if(x.lines && x.lines.length && typeof totalsOf==='function'){
         var c=totalsOf(x.lines, x.discount); net=c.net; vat19=c.vat19s||0; vat7=c.vat7s||0; vat=c.vat; total=c.total;
@@ -42,7 +43,7 @@
         total=Number(x.total||0); var rate=Number(x.tax==null?19:x.tax);
         net=r2(total/(1+rate/100)); vat=r2(total-net); if(rate===19){ vat19=vat; net19=net; } else if(rate===7){ vat7=vat; net7=net; }
       }
-      return {id:x.id, date:String(x.date||'').slice(0,10), number:x.number||'', type:x.type||'', customer:customerName?customerName(x):'',
+      return {id:x.id, date:String(x.date||'').slice(0,10), service:String(x.serviceDate||x.date||'').slice(0,10), number:x.number||'', type:x.type||'', customer:customerName?customerName(x):'',
         net:r2(net), net19:r2(net19), net7:r2(net7), vat19:r2(vat19), vat7:r2(vat7), vat:r2(vat), total:r2(total), payment:x.payment||'', paid:!!x.paid||['cash','card'].indexOf(x.payment)>=0,
         storno:x.status==='storno'||!!x.stornoOf, stornoOf:x.stornoOfNumber||''};
     }).sort(function(a,b){ return (a.date+a.number).localeCompare(b.date+b.number); });
@@ -119,6 +120,8 @@
     if(gaps.length) out.push({level:'bad', code:'gaps', text:'Lücke in den Rechnungsnummern: '+gaps.slice(0,8).join(', ')+(gaps.length>8?' …':'')+'. Rechnungsnummern müssen fortlaufend und einmalig sein.'});
     var dup={}, dups=[]; (d.allInvoices||[]).forEach(function(x){ var n=String(x.number||''); if(!n) return; if(dup[n]&&dups.indexOf(n)<0) dups.push(n); dup[n]=1; });
     if(dups.length) out.push({level:'bad', code:'dups', text:'Rechnungsnummer doppelt vergeben: '+dups.slice(0,8).join(', ')+'.'});
+    var drafts=(d.allInvoices||[]).filter(function(x){ return x.lifecycle==='draft'; }).length;
+    if(drafts) out.push({level:'warn', code:'drafts', text:drafts+' Rechnung(en) noch als Entwurf (nicht ausgestellt) – vor der Voranmeldung ausstellen oder verwerfen.'});
     var noNum=(d.sales||[]).filter(function(x){ return !x.number; }).length;
     if(noNum) out.push({level:'bad', code:'nonum', text:noNum+' Ausgangsrechnung(en) ohne Rechnungsnummer.'});
     var pNoNum=(d.purchases||[]).filter(function(x){ return !x.number; }).length;
@@ -204,8 +207,8 @@
       'HINWEISE UND PRÜFUNG'].concat((d.checks||[]).map(function(c){ return '  ['+(c.level==='bad'?'FEHLT':c.level==='warn'?'PRÜFEN':'INFO')+'] '+c.text; }));
     return [
       {name:'00_Uebersicht.txt', data:'﻿'+lines.join('\r\n')+'\r\n'},
-      {name:'01_Ausgangsrechnungen.csv', data:csv(['Datum','Rechnungsnummer','Art','Kunde','Netto','USt 19 %','USt 7 %','USt gesamt','Brutto','Zahlungsart','Bezahlt','Storno','Storno zu'],
-        d.sales.map(function(x){ return [deDate(x.date),x.number,x.type,x.customer,de(x.net),de(x.vat19),de(x.vat7),de(x.vat),de(x.total),x.payment,x.paid?'ja':'nein',x.storno?'ja':'',x.stornoOf]; }))},
+      {name:'01_Ausgangsrechnungen.csv', data:csv(['Rechnungsdatum','Leistungsdatum','Rechnungsnummer','Art','Kunde','Netto','USt 19 %','USt 7 %','USt gesamt','Brutto','Zahlungsart','Bezahlt','Storno','Storno zu'],
+        d.sales.map(function(x){ return [deDate(x.date),deDate(x.service),x.number,x.type,x.customer,de(x.net),de(x.vat19),de(x.vat7),de(x.vat),de(x.total),x.payment,x.paid?'ja':'nein',x.storno?'ja':'',x.stornoOf]; }))},
       {name:'02_Eingangsrechnungen.csv', data:csv(['Datum','Lieferant','Rechnungsnummer','Netto','Vorsteuer','Brutto','USt erfasst','Status','Beleg'],
         d.purchases.map(function(x){ return [deDate(x.date),x.supplier,x.number,de(x.net),de(x.vat),de(x.total),x.vatKnown?'ja':'nein',x.status,x.receipt]; }))},
       {name:'03_Ausgaben.csv', data:csv(['Datum','Empfänger','Belegnummer','Text','Kategorie','Netto','Vorsteuer','Brutto','USt erfasst','Zahlungsart'],
