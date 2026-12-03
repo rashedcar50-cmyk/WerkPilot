@@ -564,11 +564,13 @@ select.lang-sel{box-shadow:inset 0 0 0 0 transparent}
 .pw-eye{position:absolute;inset-inline-end:6px;top:50%;transform:translateY(-50%);width:36px;height:36px;border:0;background:transparent;border-radius:8px;cursor:pointer;font-size:18px;line-height:1;opacity:.55}
 .pw-eye:hover,.pw-eye.on{opacity:1;background:rgba(10,32,56,.08)}
 
-/* owner page Werkstätten + backup list (1.63.0) */
-.wsa-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px}
-.wsa-card{margin:0}
-.wsa-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
-.wsa-t{width:100%;border-collapse:collapse;font-size:.92rem}
-.wsa-t td{padding:4px 6px;vertical-align:top;border-bottom:1px solid #eef2f6}
-.wsa-t td:first-child{white-space:nowrap}
+/* owner page Werkstätten + backup list (1.63.0, layout 1.63.1) */
+.wsa-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr));gap:14px;align-items:start}
+.wsa-grid>.wsa-card{margin:0;min-width:0;width:auto;max-width:none;overflow:hidden;box-sizing:border-box}
+.wsa-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+.wsa-head>div{min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.wsa-t{width:100%;border-collapse:collapse;font-size:.92rem;table-layout:fixed}
+.wsa-t td{padding:5px 6px;vertical-align:top;border-bottom:1px solid #eef2f6;overflow-wrap:anywhere;word-break:break-word;text-align:start}
+.wsa-t td:first-child{width:42%}
 .wsa-more{margin-top:10px;padding-top:10px;border-top:1px dashed #dbe2ea}
+.wsa-more .toolbar{flex-wrap:wrap}
