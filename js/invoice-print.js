@@ -62,7 +62,7 @@ function customerBlock(cust){
     ${(typeof workshopInfo==='function')?(w=>`<div class="rh-sender" style="font-size:9.5px;color:#555;text-decoration:none;border-bottom:1px solid #999;display:inline-block;margin-bottom:6px;padding-bottom:1px">${esc(w.name)} · ${esc(w.address)}</div>`)(workshopInfo()):''}
     <div class="muted">Rechnungsempfänger</div>
     ${firma?`<div><b>${esc(firma)}</b></div>`:''}
-    ${person?`<div>${esc(person)}</div>`:''}
+    ${person?`<div>${esc(((typeof salutationText==='function'&&salutationText(cust))?salutationText(cust)+' ':'')+person)}</div>`:''}
     ${cust.address?`<div>${esc(cust.address)}</div>`:''}
     ${tax?`<div>USt-IdNr. Empfänger: ${esc(tax)}</div>`:''}
   </div>`;
