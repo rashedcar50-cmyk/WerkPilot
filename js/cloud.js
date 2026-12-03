@@ -602,6 +602,69 @@ let _cloudSyncInFlight=null;
 // retries records stuck on a company/auth error -- the automatic
 // triggers below never pass it, so they can never hammer a persistently
 // -rejected request (see retryPendingCloud's own comment).
+// ---- The workshop's own details live in the cloud (owner 03.12.2026) ----
+// Name, address, tax and bank details, logo and invoice settings of a workshop
+// are one row in `workshop_profiles` (supabase/workshop-profile), readable and
+// writable only by that workshop's members. Every device of the workshop gets
+// them at sign-in and sends each change at once -- nothing is typed twice.
+// The newer side wins as a whole; the invoice/order counters never go back.
+const WP_PROFILE_SEQ=['invoiceSeq','auftragSeq'];
+function mergeWorkshopProfile(local, remote){
+  local=local||{}; remote=remote||null;
+  if(!remote) return {profile:local, from:'local'};
+  const lt=String(local._updatedAt||''), rt=String(remote._updatedAt||'');
+  const fromRemote=!lt || rt>lt;
+  const profile=fromRemote?Object.assign({},local,remote):Object.assign({},local);
+  WP_PROFILE_SEQ.forEach(k=>{ const m=Math.max(Number(local[k]||0),Number(remote[k]||0)); if(m||profile[k]!==undefined) profile[k]=m; });
+  return {profile, from:fromRemote?'remote':'local'};
+}
+const _wpProf={snap:{}, ready:{}, timer:null};
+function wpProfileSnap(p){ const o=Object.assign({},p||{}); delete o._updatedAt; return JSON.stringify(o); }
+async function pushWorkshopProfile(cid){
+  try{
+    const sb=window.supabaseClient, co=(db.companies||[]).find(c=>c.id===cid); if(!sb||!co||!co.profile) return false;
+    if(!co.profile._updatedAt) co.profile._updatedAt=new Date().toISOString();
+    const {error}=await sb.from('workshop_profiles').upsert({company_id:cid, profile:co.profile, updated_at:new Date().toISOString()},{onConflict:'company_id'});
+    if(error){ console.warn('workshopProfile push',error.message); return false; }
+    return true;
+  }catch(e){ console.warn(e); return false; }
+}
+async function syncWorkshopProfile(){
+  const sb=window.supabaseClient, co=(typeof session!=='undefined'&&session)?session.company:null;
+  if(!sb||!co) return false;
+  if(!co.profile) workshop();
+  const cid=co.id;
+  if(_wpProf.snap[cid]===undefined) _wpProf.snap[cid]=wpProfileSnap(co.profile);
+  const {data,error}=await sb.from('workshop_profiles').select('profile').eq('company_id',cid).maybeSingle();
+  if(error){ console.warn('workshopProfile pull',error.message); return false; }
+  const before=wpProfileSnap(co.profile);
+  const m=mergeWorkshopProfile(co.profile, data&&data.profile&&typeof data.profile==='object'?data.profile:null);
+  co.profile=m.profile;
+  const after=wpProfileSnap(co.profile);
+  _wpProf.snap[cid]=after; _wpProf.ready[cid]=true;
+  if(after!==before){
+    save();
+    // Show the fresh details, but never while somebody is typing or a dialog is open.
+    try{ const a=document.activeElement, busy=document.querySelector('.modal-back')||(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)); if(!busy&&typeof render==='function') render(); }catch(e){}
+  }
+  if(m.from==='local' && (!data || wpProfileSnap(data.profile)!==after)) await pushWorkshopProfile(cid);
+  return true;
+}
+// Called on every save(): a changed profile is stamped and sent a moment later.
+function noteWorkshopProfileChange(){
+  try{
+    const co=(typeof session!=='undefined'&&session)?session.company:null;
+    if(!co||!co.profile||!window.supabaseClient) return;
+    const cid=co.id;
+    if(_wpProf.snap[cid]===undefined) return;                       // not compared with the cloud yet
+    if(!_wpProf.ready[cid] && !co.profile._updatedAt) return;       // a device that never synced must not overwrite the cloud
+    const snap=wpProfileSnap(co.profile);
+    if(snap===_wpProf.snap[cid]) return;
+    _wpProf.snap[cid]=snap; co.profile._updatedAt=new Date().toISOString();
+    if(_wpProf.timer) clearTimeout(_wpProf.timer);
+    _wpProf.timer=setTimeout(()=>{ _wpProf.timer=null; pushWorkshopProfile(cid); }, 700);
+  }catch(e){}
+}
 function syncAllCloud(manual){
   // Never run two full sync passes at once (e.g. the 'online' handler
   // and a visibility-change refresh firing close together) -- share the
@@ -612,6 +675,7 @@ function syncAllCloud(manual){
      db.vehicles while loading, so those two load sequentially before
      everything else (which has no inter-dependencies among itself). */
   _cloudSyncInFlight = retryPendingCloud(manual)
+    .then(()=>syncWorkshopProfile().catch(()=>false))
     .then(()=>loadCustomersFromCloud())
     .then(()=>loadVehiclesFromCloud())
     .then(()=>Promise.all([
