@@ -2102,7 +2102,27 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.54\.2'/.test(ih) && /supplier-orders\.js\?v=1\.54\.2/.test(ih) && /baymeister-v1\.54\.2/.test(sw) && /supplier-orders\.js\?v=1\.54\.2/.test(sw),'version 1.54.2 in index and service worker');
+  assert(/CUR='1\.55\.0'/.test(ih) && /supplier-orders\.js\?v=1\.55\.0/.test(ih) && /baymeister-v1\.55\.0/.test(sw) && /supplier-orders\.js\?v=1\.55\.0/.test(sw),'version 1.55.0 in index and service worker');
+}
+// ---- Shop control page (1.55.0): owner only, nothing for workshops ----
+{
+  const src=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
+  const pages={};
+  const sb={window:{WP:{pages}}, console, document:{getElementById(){return null;}}, session:{page:'shopAdmin'}, t:k=>k,
+    esc:s=>String(s==null?'':s), toast(){}, render(){}, isDev:()=>false, db:{settings:{uiLang:'ar'}}, Date, JSON, Object, Number, String};
+  vm.createContext(sb); vm.runInContext('var WP=window.WP;'+src, sb);
+  assert(typeof pages.shopAdmin==='function','shop control page is registered');
+  pages.shopAdmin();
+  assert(sb.session.page==='dashboard','a non-owner is sent away from the shop page');
+  const S=sb.window.WP.ShopAdmin;
+  assert(S.lab(S.PAY,'PENDING')==='بانتظار الدفع' && S.lab(S.FUL,'READY_FOR_PICKUP')==='جاهز للاستلام','statuses are shown in the owner language');
+  assert(S.eur({amount:'54.62',currency:'EUR'}).indexOf('54,62')===0,'amounts in German format');
+  assert(!/Auto Partner|Inter Cars|TOYA|BGS|client_secret|shpat_/.test(src),'no supplier names or keys in the public app code');
+  assert(/'\/wp\/shop\/action'/.test(src) && /Authorization:'Bearer '\+tok/.test(src),'actions go to our server with the cloud login');
+  const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8'), appS=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
+  assert(/if\(section==='shopAdmin'\) return false;/.test(look) && /isDev\(\)\?\[\['shopAdmin'/.test(appS),'only the developer role sees and may open the shop page');
+  const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
+  assert(/shop-admin\.js\?v=1\.55\.0/.test(ih) && /shop-admin\.js\?v=1\.55\.0/.test(sw) && /baymeister-v1\.55\.0/.test(sw),'shop page loaded and cached with version 1.55.0');
 }
   // E-Rechnung (EN 16931, CII) -- owner 29.11.2026
   {
@@ -2134,7 +2154,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
     assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
     const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-    assert(/js\/e-invoice\.js\?v=1\.54\.2/.test(ih2) && /js\/e-invoice\.js\?v=1\.54\.2/.test(sw2), 'the e-invoice module is loaded and cached');
+    assert(/js\/e-invoice\.js\?v=1\.55\.0/.test(ih2) && /js\/e-invoice\.js\?v=1\.55\.0/.test(sw2), 'the e-invoice module is loaded and cached');
   }
   // Cash book with TSE connector -- owner 29.11.2026
   {
@@ -2196,7 +2216,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/setInterval\(function\(\)\{ try\{ W\.cashAutoClose\(\)/.test(cashSrc) && /WP\.pages\.cashbook=cashPage/.test(cashSrc) && /\['cashbook', 'Kassenbuch'\]/.test(fs.readFileSync(path.join(root,'js/app.js'),'utf8')), 'the app checks the 23:00 closing every minute and has a cash book page');
     assert(/\.from\('cash_entries'\)\.insert/.test(cashSrc) && !/\.from\('cash_entries'\)\.(update|delete|upsert)/.test(cashSrc) && !/\.from\('cash_closings'\)\.(update|delete|upsert)/.test(cashSrc), 'the cloud copy of the cash book is insert only');
     const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
-    assert(/js\/cash\.js\?v=1\.54\.2/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
+    assert(/js\/cash\.js\?v=1\.55\.0/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
   }
   {
     const appSrcT=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
