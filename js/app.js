@@ -1022,7 +1022,7 @@ function purchases(){
         money(total),
         `<span class="status ${statusClass}">${esc(statusLabel)}</span>`,
         x.receipt_url
-          ? `<button class="btn small primary" onclick="viewReceipt(${JSON.stringify(x.receipt_url)})">📄 ${t('viewDoc')}</button>`
+          ? `<button class="btn small primary" onclick="viewReceipt('${esc(x.receipt_url)}')">📄 ${t('viewDoc')}</button>`
           : '<span class="muted">—</span>',
         `<button class="btn small" onclick="exportPrint('purchases','${x.id}')">🖨️</button>
          <button class="btn small" onclick="exportPDF('purchases','${x.id}')">📄</button>
@@ -1038,6 +1038,7 @@ function purchases(){
 }
 
 function purchaseManualModal(){
+  let getPurchaseReceipt=null;
   modal(t('manualBuyTitle'), `
     <div class="form-grid">
       <div class="field"><label>${t('supplier')}</label><input id="p_supplier" placeholder="z.B. carparts-cat.com"></div>
@@ -1053,8 +1054,9 @@ function purchaseManualModal(){
         </select>
       </div>
       <div class="field span2"><label>${t('notesItems')}</label><textarea id="p_notes" placeholder="${t('notesItems')}"></textarea></div>
+      ${receiptField('pRc')}
     </div>
-  `, ()=>{
+  `, async ()=>{
     const supplier = $('#p_supplier').value.trim();
     const total = Number($('#p_total').value)||0;
     if(!supplier) return toast(t('needName'));
@@ -1074,6 +1076,8 @@ function purchaseManualModal(){
       notes: $('#p_notes').value.trim(),
       receipt_url: ''
     };
+    const rf=getPurchaseReceipt&&getPurchaseReceipt();
+    if(rf){ try{ $('#msave').disabled=true; purchase.receipt_url=await uploadReceipt(rf,'purchase'); }catch(e){ $('#msave').disabled=false; return toast((t('errorGeneric')||'Fehler')+': '+(e.message||'')); } }
     db.purchases.push(purchase);
     applyPurchaseToInventory(purchase);
     save();
@@ -1083,6 +1087,7 @@ function purchaseManualModal(){
     render();
     toast(t('purchaseAdded'));
   });
+  getPurchaseReceipt=bindReceiptField('pRc');
 }
 
 function deletePurchase(pid){
@@ -1097,11 +1102,28 @@ function deletePurchaseDo(pid){
   toast(t('deleted'));
 }
 
-async function viewReceipt(url){
-  if(!url) return toast(t('noReceipt'));
-  // افتح الرابط مباشرة (صورة أو ملف من Supabase)
-  const w = window.open(url, '_blank');
-  if(!w) toast(t('preview'));
+async function viewReceipt(ref){
+  if(!ref) return toast(t('noReceipt'));
+  const w = window.open('', '_blank');
+  const url = await receiptLink(ref);
+  if(!url){ if(w) w.close(); return toast(t('noReceipt')); }
+  if(w) w.location.href = url; else window.location.href = url;
+}
+window.viewReceipt=viewReceipt;
+// A small "Beleg" picker for forms: file or camera; returns the chosen file.
+function receiptField(idp){
+  const ar=db.settings.uiLang==='ar';
+  return `<div class="field span2"><label>${ar?'الإيصال / الفاتورة (صورة أو PDF)':'Beleg (Foto oder PDF)'}</label>
+    <input id="${idp}File" type="file" accept="image/*,application/pdf" class="hidden"><input id="${idp}Cam" type="file" accept="image/*" capture="environment" class="hidden">
+    <div class="toolbar"><button type="button" class="btn small" id="${idp}Pick">📎 ${ar?'اختيار ملف':'Datei wählen'}</button><button type="button" class="btn small" id="${idp}Shot">📷 ${ar?'تصوير':'Fotografieren'}</button><span class="hint" id="${idp}Name"></span></div></div>`;
+}
+function bindReceiptField(idp){
+  let chosen=null;
+  const show=f=>{ chosen=f||null; const n=$('#'+idp+'Name'); if(n) n.textContent=f?f.name:''; };
+  if($('#'+idp+'Pick')) $('#'+idp+'Pick').onclick=()=>$('#'+idp+'File').click();
+  if($('#'+idp+'Shot')) $('#'+idp+'Shot').onclick=()=>$('#'+idp+'Cam').click();
+  ['File','Cam'].forEach(k=>{ const el=$('#'+idp+k); if(el) el.onchange=()=>show(el.files&&el.files[0]); });
+  return ()=>chosen;
 }
 
 async function viewReceiptPDF(url){
@@ -1202,17 +1224,7 @@ async function scanPurchaseDocument(){
 
       // ارفع الملف الآن فقط عند التأكيد (أسرع في مرحلة القراءة)
       let receiptUrl = pendingReceiptUrl;
-      if(!receiptUrl && pendingFile){
-        const sb = window.supabaseClient;
-        if(!sb) throw new Error('Supabase');
-        const fileName = `${Date.now()}-${(pendingFile.name||'receipt.jpg').replace(/[^a-zA-Z0-9._-]/g,'_')}`;
-        const { error: uploadError } = await sb.storage
-          .from('purchase-receipts')
-          .upload(fileName, pendingFile, { contentType: pendingFile.type || 'image/jpeg', upsert: false });
-        if(uploadError) throw uploadError;
-        const { data: urlData } = sb.storage.from('purchase-receipts').getPublicUrl(fileName);
-        receiptUrl = urlData.publicUrl;
-      }
+      if(!receiptUrl && pendingFile) receiptUrl = await uploadReceipt(pendingFile, 'purchase');
 
       const purchase = {
         id: id('p'),
@@ -1424,7 +1436,7 @@ $('#content').innerHTML=head(t('expensesTitle'),`<button class="btn primary" id=
    <div class="card"><div class="muted">${T('Vorsteuer','ضريبة المشتريات')}</div><div class="metric">${money(sum('tax'))}</div></div>
    <div class="card"><div class="muted">${T('Brutto','الإجمالي')}</div><div class="metric">${money(sum('total'))}</div></div>
  </div>`+
- table([t('date'),T('Empfänger','المستلم'),t('statement'),t('category'),T('Netto','الصافي'),T('USt','الضريبة'),T('Brutto','الإجمالي'),t('action')],rows.map(x=>{ const a=expenseAmounts(x); return [esc(x.date),esc(x.supplier_name||'—'),esc(x.note)+(x.receipt_number?' · '+esc(x.receipt_number):''),esc(x.category),money(a.net),(x.taxRate===undefined&&!a.tax)?'<span class="badge warn">?</span>':money(a.tax),money(a.total),
+ table([t('date'),T('Empfänger','المستلم'),t('statement'),t('category'),T('Netto','الصافي'),T('USt','الضريبة'),T('Brutto','الإجمالي'),t('action')],rows.map(x=>{ const a=expenseAmounts(x); return [esc(x.date),esc(x.supplier_name||'—'),esc(x.note)+(x.receipt_number?' · '+esc(x.receipt_number):'')+(x.receipt_url?` <button class="btn small" onclick="viewReceipt('${esc(x.receipt_url)}')">📄</button>`:''),esc(x.category),money(a.net),(x.taxRate===undefined&&!a.tax)?'<span class="badge warn">?</span>':money(a.tax),money(a.total),
    canEdit()?`<button class="btn small" onclick="editExpense('${x.id}')">${t('edit')}</button> <button class="btn small bad" onclick="deleteExpense('${x.id}')">${t('deleteBtn')}</button>`:'']; }),'expenses');
  $('#add').onclick=()=>expenseModal();
 $('#scanExpense').onclick=scanExpenseDocument;
@@ -1456,7 +1468,9 @@ function expenseModal(existing){
     <div class="field"><label>${T('Umsatzsteuer','ضريبة القيمة المضافة')}</label><select id="xRate"><option value="19" ${rate===19?'selected':''}>19 %</option><option value="7" ${rate===7?'selected':''}>7 %</option><option value="0" ${rate===0?'selected':''}>0 % / ${T('keine','بدون')}</option></select></div>
     <div class="field"><label>${T('Zahlungsart','طريقة الدفع')}</label><select id="xPay">${[['bank',T('Überweisung / Lastschrift','تحويل بنكي')],['card',T('Karte','بطاقة')],['cash',T('Bar','نقداً')]].map(o=>`<option value="${o[0]}" ${(x.payment_method||'bank')===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select></div>
     <div class="field"><label>${T('Netto / Vorsteuer','الصافي / الضريبة')}</label><div class="hint" id="xSplit" style="padding-top:10px">—</div></div>
-  </div>`,()=>{
+    ${x.receipt_url?`<div class="field span2"><button type="button" class="btn small" onclick="viewReceipt('${esc(x.receipt_url)}')">📄 ${T('Beleg ansehen','عرض الإيصال')}</button></div>`:''}
+    ${receiptField('xRc')}
+  </div>`,async ()=>{
     const total=parseAmount($('#xTotal').value);
     const note=$('#xNote').value.trim()||$('#xSupp').value.trim();
     if(!note) return toast(t('needName'));
@@ -1464,10 +1478,13 @@ function expenseModal(existing){
     const sp=splitGross(total, Number($('#xRate').value));
     const o=Object.assign({}, x, {id:x.id||id('x'), companyId:x.companyId||session.company.id, date:$('#xDate').value.trim()||todayISO(), note, category:$('#xCat').value,
       supplier_name:$('#xSupp').value.trim(), receipt_number:$('#xNo').value.trim(), taxRate:Number($('#xRate').value), amount:sp.total, total_amount:sp.total, net_amount:sp.net, tax_amount:sp.tax, payment_method:$('#xPay').value});
+    const rf=getExpReceipt&&getExpReceipt();
+    if(rf){ try{ $('#msave').disabled=true; o.receipt_url=await uploadReceipt(rf,'expense'); }catch(e){ $('#msave').disabled=false; return toast((t('errorGeneric')||'Fehler')+': '+(e.message||'')); } }
     if(existing){ const i=db.expenses.findIndex(e=>e.id===x.id); if(i>=0) db.expenses[i]=o; audit('expense.update',o.note+' '+o.total_amount); }
     else { db.expenses.push(o); db.journal.push({id:id('j'),companyId:session.company.id,date:o.date,account:t('expenses'),debit:sp.total,credit:0,note:o.note}); audit('expense.create',o.note); }
     save(); if(typeof upsertExpenseCloud==='function') upsertExpenseCloud(o); closeModal(); render();
   });
+  const getExpReceipt=bindReceiptField('xRc');
   const show=()=>{ const v=parseAmount($('#xTotal').value), sp=splitGross(v, Number($('#xRate').value)); if($('#xSplit')) $('#xSplit').textContent=money(sp.net)+' / '+money(sp.tax); };
   $('#xTotal').oninput=show; $('#xRate').onchange=show; show();
 }
@@ -1546,6 +1563,7 @@ receipt_number:ai.receipt_number||'',
 notes:ai.notes||''
 };
 
+try{ expense.receipt_url=await uploadReceipt(f,'expense'); }catch(e){ console.warn('receipt',e); toast((db.settings.uiLang==='ar'?'لم يُحفظ الإيصال: ':'Beleg nicht gespeichert: ')+(e.message||'')); }
 db.expenses.push(expense);
 save();
 if(typeof upsertExpenseCloud==='function')upsertExpenseCloud(expense);

@@ -59,7 +59,7 @@
     return (expenses||[]).filter(function(x){ return inPeriod(x.date, p); }).map(function(x){
       var total=Number(x.total_amount||x.amount||0), vat=Number(x.tax_amount||0), net=x.net_amount!==undefined&&x.net_amount!==''?Number(x.net_amount):r2(total-vat);
       return {id:x.id, date:String(x.date||'').slice(0,10), supplier:x.supplier_name||'', number:x.receipt_number||'', text:x.note||'', category:x.category||'',
-        net:r2(net), vat:r2(vat), total:r2(total), vatKnown:vat>0||x.taxRate===0, payment:x.payment_method||''};
+        net:r2(net), vat:r2(vat), total:r2(total), vatKnown:vat>0||x.taxRate===0, payment:x.payment_method||'', receipt:x.receipt_url||''};
     }).sort(function(a,b){ return a.date.localeCompare(b.date); });
   }
   function cashRows(book, p){
@@ -129,6 +129,8 @@
     if(pNoVat) out.push({level:'warn', code:'pnovat', text:pNoVat+' Eingangsrechnung(en) ohne erfasste Umsatzsteuer – die Vorsteuer ist dort mit 0 gerechnet.'});
     var eNoVat=(d.expenses||[]).filter(function(x){ return !x.vatKnown; }).length;
     if(eNoVat) out.push({level:'warn', code:'enovat', text:eNoVat+' Ausgabe(n) ohne erfasste Umsatzsteuer – die Vorsteuer ist dort mit 0 gerechnet.'});
+    var eNoDoc=(d.expenses||[]).filter(function(x){ return !x.receipt; }).length;
+    if(eNoDoc) out.push({level:'warn', code:'enodoc', text:eNoDoc+' Ausgabe(n) ohne hinterlegten Beleg (Foto/Scan).'});
     var eNoNum=(d.expenses||[]).filter(function(x){ return !x.number; }).length;
     if(eNoNum) out.push({level:'info', code:'enonum', text:eNoNum+' Ausgabe(n) ohne Belegnummer.'});
     if(!d.cashEnabled){
@@ -178,6 +180,12 @@
     parts.forEach(function(p){ out.set(p,pos); pos+=p.length; });
     return out;
   }
+  // File name of a receipt in the package: date_who_number.ext, unique within the package.
+  function receiptName(r, type, used){
+    var ext=/pdf/.test(type||'')?'pdf':/png/.test(type||'')?'png':/webp/.test(type||'')?'webp':'jpg';
+    var base=[r.date, r.supplier||r.text, r.number].filter(Boolean).join('_'), n=safeName(base).slice(0,80), name=n+'.'+ext, i=2;
+    while(used[name]){ name=n+'_'+(i++)+'.'+ext; } used[name]=1; return name;
+  }
   function safeName(s){ return String(s||'').replace(/[^\w.\-]+/g,'_').replace(/^_+|_+$/g,'')||'Beleg'; }
 
   // The text files of the package (documents of the invoices are added by the page).
@@ -208,7 +216,7 @@
   }
 
   WP.TaxBook={period:period, inPeriod:inPeriod, recentPeriods:recentPeriods, salesRows:salesRows, purchaseRows:purchaseRows, expenseRows:expenseRows, cashRows:cashRows,
-    summary:summary, elster:elster, taxSetup:taxSetup, FORMS:FORMS, numberGaps:numberGaps, checks:checks, csv:csv, de:de, deDate:deDate, zip:zip, crc32:crc32, packageFiles:packageFiles, safeName:safeName, r2:r2};
+    summary:summary, receiptName:receiptName, elster:elster, taxSetup:taxSetup, FORMS:FORMS, numberGaps:numberGaps, checks:checks, csv:csv, de:de, deDate:deDate, zip:zip, crc32:crc32, packageFiles:packageFiles, safeName:safeName, r2:r2};
   if(typeof module!=='undefined' && module.exports) module.exports=WP.TaxBook;
   if(typeof document==='undefined') return;
 
@@ -218,7 +226,7 @@
     tbCash:'حركة الصندوق',tbNet:'الصافي',tbVat:'ضريبة المبيعات',tbInVat:'ضريبة المشتريات (Vorsteuer)',tbGross:'الإجمالي',tbDue:'المستحق للمالية (تقديري)',tbResult:'الفائض الصافي (تقريبي)',
     tbCheck:'الفحص: ما ينقص أو يحتاج مراجعة',tbOk:'لا توجد نواقص في هذه الفترة.',tbPack:'ملف المحاسب (ZIP)',tbDownload:'تنزيل الملف',tbSend:'إرسال بالإيميل',tbAdvisor:'بريد المحاسب / Steuerberater',
     tbHint:'تحضير للمحاسب وليس إقراراً ضريبياً. الأرقام تُحسب تلقائياً من كل ما سُجّل في البرنامج.',tbNone:'لا شيء في هذه الفترة.',tbOpenExp:'افتح المصروفات',tbOpenPur:'افتح المشتريات',
-    tbCount:'العدد',tbSetup:'البيانات الضريبية لهذه الورشة',tbForm:'الشكل القانوني',tbChoose:'اختر',tbEinzel:'مؤسسة فردية (Einzelunternehmen)',tbPerson:'شركة أشخاص (GbR, OHG, KG)',tbKapital:'شركة أموال (UG, GmbH)',
+    tbCount:'العدد',tbBuilding:'جارٍ تجهيز الملف …',tbPackHint:'يحتوي تلقائياً على: كل فواتير المبيعات في الفترة (الفاتورة + E-Rechnung)، كل فواتير المشتريات والمصروفات مع صور إيصالاتها، حركة الصندوق والملخص.',tbSetup:'البيانات الضريبية لهذه الورشة',tbForm:'الشكل القانوني',tbChoose:'اختر',tbEinzel:'مؤسسة فردية (Einzelunternehmen)',tbPerson:'شركة أشخاص (GbR, OHG, KG)',tbKapital:'شركة أموال (UG, GmbH)',
     tbVa:'الإقرار الضريبي الدوري',tbMonthly:'شهرياً',tbQuarterly:'كل ربع سنة',tbYearly:'سنوياً فقط',tbMethod:'طريقة احتساب الضريبة',tbSoll:'Soll (حسب تاريخ الفاتورة)',tbIst:'Ist (حسب تاريخ الدفع)',
     tbSetupHint:'كل ورشة تختار بياناتها بنفسها، وتسري على كل أجهزتها.',tbEuer:'السنة: كشف الإيرادات والمصروفات (Anlage EÜR) – تقديري',tbEuerIn:'الإيرادات الصافية',tbEuerOut:'المصروفات الصافية (مشتريات + مصروفات)',tbEuerRes:'الفائض',
     tbEuerHint:'تقدير حسب تاريخ الفاتورة؛ الـ EÜR تحسب الدفعات الفعلية، والإهلاك غير محسوب هنا.',tbBilanz:'السنة: الميزانية الختامية (UG/GmbH)',tbBilanzHint:'شركات UG/GmbH ملزمة بميزانية وحساب أرباح وخسائر مع E-Bilanz ونشر؛ الـ EÜR غير مسموح بها. الأرقام هنا تحضير فقط.',tbElster:'قيم ELSTER – الإقرار الضريبي الشهري (Umsatzsteuer-Voranmeldung)',tbKz81:'المبيعات بنسبة 19 % (صافي، يورو كامل)',tbKz86:'المبيعات بنسبة 7 % (صافي، يورو كامل)',
@@ -240,8 +248,23 @@
     return d;
   }
   // The whole package as one ZIP: overview, four lists, the outgoing invoices as documents (HTML + E-Rechnung XML).
-  function buildPackage(key){
+  // Receipts (photos/PDF) of incoming invoices and expenses are fetched and put into the package too.
+  async function addReceipts(d, files){
+    var used={}, missing=0, groups=[['Eingangsrechnungen/Belege/',d.purchases],['Ausgaben/Belege/',d.expenses]];
+    for(var g=0; g<groups.length; g++){
+      for(var i=0;i<groups[g][1].length;i++){
+        var r=groups[g][1][i]; if(!r.receipt) continue;
+        var blob=(typeof receiptFile==='function')?await receiptFile(r.receipt):null;
+        if(!blob){ missing++; continue; }
+        files.push({name:groups[g][0]+T.receiptName(r, blob.type, used), data:new Uint8Array(await blob.arrayBuffer())});
+      }
+    }
+    return missing;
+  }
+  async function buildPackage(key){
     var d=collect(key), files=T.packageFiles(d);
+    var missing=await addReceipts(d, files);
+    if(missing) files[0].data=files[0].data.replace(/\r\n$/,'\r\n  [PRÜFEN] '+missing+' Beleg(e) konnten nicht geladen werden (keine Verbindung oder gelöscht).\r\n');
     d.sales.forEach(function(r){
       try{ if(typeof printDocMarkup==='function') files.push({name:'Ausgangsrechnungen/'+T.safeName(r.number||r.id)+'.html', data:printDocMarkup('invoices', r.id)}); }catch(e){}
       try{ if(typeof eInvoiceFor==='function'){ var e=eInvoiceFor(r.id); if(e&&e.ok) files.push({name:'Ausgangsrechnungen/E-Rechnung/'+T.safeName(e.fileName||((r.number||r.id)+'.xml')), data:e.xml}); } }catch(e2){}
@@ -309,6 +332,7 @@
           .map(function(r){ return '<tr><td><b>Kz '+r[0]+'</b></td><td>'+r[1]+'</td><td class="tb-kz" dir="ltr"><span>'+r[2]+'</span> <button type="button" class="btn small" data-copy="'+r[2]+'">'+L('tbCopy','Kopieren')+'</button></td></tr>'; }).join('')+
         '</tbody></table><div class="hint" style="margin-top:6px">'+L('tbElsterHint','Rechnungen zählen im Monat ihres Datums (Sollversteuerung). Nur Kz 81, 86 und 66 eintragen; die Steuer und Kz 83 rechnet ELSTER.')+(d.elster.other?' '+esc('Umsätze zu anderen Sätzen: '+T.de(d.elster.other)+' € – nicht in Kz 81/86 enthalten.'):'')+'</div></div>'+
       '<div class="card"><b>'+L('tbPack','Paket für die Steuerberatung (ZIP)')+'</b><div class="form-grid" style="margin-top:8px"><div class="field span2"><label>'+L('tbAdvisor','E-Mail der Steuerberatung')+'</label><input id="tbMail" type="email" dir="ltr" autocomplete="off" value="'+esc(workshop().taxAdvisorEmail||'')+'" placeholder="kanzlei@example.de"></div></div>'+
+        '<div class="hint" style="margin-top:6px">'+L('tbPackHint','Enthält automatisch: alle Ausgangsrechnungen des Zeitraums (Dokument + E-Rechnung), alle Eingangsrechnungen und Ausgaben mit ihren Belegfotos, das Kassenbuch und die Übersicht.')+'</div>'+
         '<div class="toolbar" style="margin-top:8px"><button class="btn primary" id="tbDl">⬇ '+L('tbDownload','Paket herunterladen')+'</button><button class="btn" id="tbSend">✉ '+L('tbSend','Per E-Mail senden')+'</button></div></div>'+
       '<div class="card"><b>'+L('tbCheck','Prüfung: was fehlt oder geprüft werden sollte')+'</b>'+(real.length?'':'<div class="okbox" style="margin-top:8px">'+L('tbOk','Keine Lücken in diesem Zeitraum.')+'</div>')+
         '<ul class="tb-checks">'+d.checks.map(function(x){ return '<li><span class="badge '+lv[x.level]+'">'+(x.level==='bad'?'FEHLT':x.level==='warn'?'PRÜFEN':'INFO')+'</span> '+esc(x.text)+'</li>'; }).join('')+'</ul></div>'+
@@ -329,8 +353,9 @@
     $('#tbKey').onchange=function(){ state.key=$('#tbKey').value; draw(); };
     var saveMail=function(){ var v=$('#tbMail').value.trim(); if(v!==(workshop().taxAdvisorEmail||'')) patchWorkshop({taxAdvisorEmail:v}); };
     $('#tbMail').onchange=saveMail;
-    $('#tbDl').onclick=function(){ saveMail(); try{ var p=buildPackage(state.key); download(p); toast(L('tbBuilt','Paket erstellt')+': '+p.name); }catch(e){ console.error(e); toast(t('errorGeneric')); } };
-    $('#tbSend').onclick=function(){ saveMail(); try{ send(buildPackage(state.key)); }catch(e){ console.error(e); toast(t('errorGeneric')); } };
+    var busy=function(on){ ['#tbDl','#tbSend'].forEach(function(q){ var b=$(q); if(b) b.disabled=on; }); if(on) toast(L('tbBuilding','Paket wird erstellt …')); };
+    $('#tbDl').onclick=async function(){ saveMail(); busy(true); try{ var p=await buildPackage(state.key); download(p); toast(L('tbBuilt','Paket erstellt')+': '+p.name); }catch(e){ console.error(e); toast(t('errorGeneric')); } busy(false); };
+    $('#tbSend').onclick=async function(){ saveMail(); busy(true); try{ await send(await buildPackage(state.key)); }catch(e){ console.error(e); toast(t('errorGeneric')); } busy(false); };
   }
   WP.pages=WP.pages||{}; WP.pages.taxbook=function(){ draw(); };
 })(typeof window!=='undefined' ? window : this);

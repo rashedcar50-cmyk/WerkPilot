@@ -469,6 +469,56 @@ async function upsertInvoiceCloud(inv){
     }
   }catch(e){console.warn(e); markSyncError(inv,e.message)}
 }
+// ---- Receipts (photos/PDF of purchase invoices and expenses), owner 03.12.2026 ----
+// Private bucket `workshop-receipts`, one folder per workshop: <company id>/<kind>/<file>. Only members of
+// the workshop can read or add (supabase/workshop-receipts). A record keeps the reference "storage:<path>";
+// older records keep their former public link.
+const RECEIPT_BUCKET='workshop-receipts';
+function receiptPath(companyId, kind, fileName, now){
+  const safe=String(fileName||'beleg').toLowerCase().replace(/[^a-z0-9._-]+/g,'_').replace(/^_+/,'').slice(-60)||'beleg';
+  const k=kind==='expense'?'ausgaben':'einkauf';
+  return String(companyId)+'/'+k+'/'+String(now||Date.now())+'-'+Math.random().toString(36).slice(2,8)+'-'+safe;
+}
+function isStorageReceipt(ref){ return /^storage:[A-Za-z0-9_-]+\/(einkauf|ausgaben)\/[A-Za-z0-9._-]+$/.test(String(ref||'')); }
+// Photos are scaled down before upload (long side 2000 px, JPEG); PDF stays as it is. Max. 10 MB.
+function shrinkReceipt(file){
+  return new Promise(res=>{
+    if(!file || !/^image\/(jpeg|png|webp)$/.test(file.type||'')) return res(file);
+    const img=new Image(), u=URL.createObjectURL(file);
+    img.onload=()=>{ try{
+      const k=Math.min(1,2000/Math.max(img.naturalWidth,img.naturalHeight)), c=document.createElement('canvas');
+      c.width=Math.round(img.naturalWidth*k); c.height=Math.round(img.naturalHeight*k);
+      const g=c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height); g.drawImage(img,0,0,c.width,c.height);
+      c.toBlob(b=>{ URL.revokeObjectURL(u); res(b&&b.size<file.size?new File([b],(file.name||'beleg').replace(/\.\w+$/,'')+'.jpg',{type:'image/jpeg'}):file); },'image/jpeg',0.85);
+    }catch(e){ URL.revokeObjectURL(u); res(file); } };
+    img.onerror=()=>{ URL.revokeObjectURL(u); res(file); };
+    img.src=u;
+  });
+}
+async function uploadReceipt(file, kind){
+  const sb=window.supabaseClient; if(!sb) throw new Error('offline');
+  if(!file) throw new Error('file');
+  if(!/^(image\/(jpeg|png|webp|heic|heif)|application\/pdf)$/.test(file.type||'')) throw new Error(t('receiptType')||'Nur Foto (JPG/PNG) oder PDF');
+  const f=await shrinkReceipt(file);
+  if(f.size>10*1024*1024) throw new Error(t('receiptBig')||'Datei größer als 10 MB');
+  const path=receiptPath(session.company.id, kind, f.name);
+  const {error}=await sb.storage.from(RECEIPT_BUCKET).upload(path, f, {contentType:f.type||'image/jpeg', upsert:false});
+  if(error) throw error;
+  return 'storage:'+path;
+}
+async function receiptLink(ref){
+  if(!ref) return '';
+  if(!isStorageReceipt(ref)) return /^https:\/\//.test(ref)?ref:'';
+  const {data,error}=await window.supabaseClient.storage.from(RECEIPT_BUCKET).createSignedUrl(ref.slice(8), 600);
+  return error?'':data.signedUrl;
+}
+async function receiptFile(ref){
+  try{
+    if(isStorageReceipt(ref)){ const {data,error}=await window.supabaseClient.storage.from(RECEIPT_BUCKET).download(ref.slice(8)); return error?null:data; }
+    if(/^https:\/\/[a-z0-9]+\.supabase\.co\/storage\/v1\/object\/public\//.test(String(ref||''))){ const r=await fetch(ref); return r.ok?await r.blob():null; }
+  }catch(e){}
+  return null;
+}
 // Gross, net and VAT of an expense (older entries only have the gross amount: VAT 0 until someone enters the rate).
 function expenseAmounts(x){
   const total=Number(x.total_amount||x.amount||0), tax=Number(x.tax_amount||0);
@@ -488,7 +538,7 @@ async function upsertExpenseCloud(x){
   try{
     const sb=window.supabaseClient; if(!sb) return;
     const syncedAt = syncTimestamp(x);
-    const row={company_id:x.companyId||'de',category:x.category||'',description:x.note||x.description||'',expense_date:x.date||new Date().toISOString().slice(0,10),net_amount:expenseAmounts(x).net,tax_amount:expenseAmounts(x).tax,total_amount:expenseAmounts(x).total,payment_method:x.payment_method||'',receipt_number:x.receipt_number||'',metadata:{supplier_name:x.supplier_name||'',taxRate:x.taxRate===undefined?null:x.taxRate},notes:x.note||'',updated_at:syncedAt};
+    const row={company_id:x.companyId||'de',category:x.category||'',description:x.note||x.description||'',expense_date:x.date||new Date().toISOString().slice(0,10),net_amount:expenseAmounts(x).net,tax_amount:expenseAmounts(x).tax,total_amount:expenseAmounts(x).total,payment_method:x.payment_method||'',receipt_number:x.receipt_number||'',metadata:{supplier_name:x.supplier_name||'',taxRate:x.taxRate===undefined?null:x.taxRate,receipt_url:x.receipt_url||''},notes:x.note||'',updated_at:syncedAt};
     if(x.cloudId){
       const {error}=await sb.from('expenses').update(row).eq('id',x.cloudId);
       if(error){ console.warn('upsertExpense',error.message); markSyncError(x,error.message); } else { x.updatedAt=syncedAt; markSyncOk(x); }
@@ -508,7 +558,7 @@ async function loadExpensesFromCloud(){
       id:'ex_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
       category:r.category||'', note:r.notes||r.description||'', date:r.expense_date||'',
       amount:Number(r.total_amount||0), total_amount:Number(r.total_amount||0), net_amount:Number(r.net_amount||0), tax_amount:Number(r.tax_amount||0),
-      payment_method:r.payment_method||'', receipt_number:r.receipt_number||'', supplier_name:(r.metadata&&r.metadata.supplier_name)||'',
+      payment_method:r.payment_method||'', receipt_number:r.receipt_number||'', supplier_name:(r.metadata&&r.metadata.supplier_name)||'', receipt_url:(r.metadata&&r.metadata.receipt_url)||'',
       taxRate:(r.metadata&&r.metadata.taxRate!=null)?Number(r.metadata.taxRate):undefined, updatedAt:r.updated_at||''
     })));
     repushLocalWinners(localWon, upsertExpenseCloud);
