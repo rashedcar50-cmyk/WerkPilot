@@ -38,6 +38,9 @@ function nav(){
 // The owner's own workshop keeps its TABAH AUTO logo; every other workshop sees the program's logo.
 function appLogo(){
   const own=(typeof session!=='undefined'&&session&&session.company&&session.company.id)==='de';
+  // A workshop that uploaded its own logo (settings) sees it in the menu and on its invoices.
+  let mine=''; try{ if(typeof workshop==='function'&&session&&session.company) mine=workshop().workshopLogo||''; }catch(e){}
+  if(mine) return {src:mine,alt:(session.company.name||'Logo')};
   return own?{src:'logo-app.jpg',alt:'TABAH AUTO'}:{src:'logo-werkpilot.png',alt:'WerkPilot'};
 }
 // Design 2026 (owner 29.11./03.12.2026): navy sidebar with icons, white cards, orange actions.
@@ -1647,6 +1650,28 @@ function newWorkshopModal(){
   });
 }
 window.newWorkshopModal=newWorkshopModal;
+// Logo files are scaled down in the browser (never uploaded anywhere): at most 900 x 360 px,
+// PNG keeps its transparent background, everything else becomes JPEG.
+function logoFit(w,h,maxW,maxH){ const k=Math.min(1,maxW/w,maxH/h); return {w:Math.max(1,Math.round(w*k)),h:Math.max(1,Math.round(h*k))}; }
+function shrinkLogo(file){
+  return new Promise((res,rej)=>{
+    if(!file||!/^image\/(png|jpeg|webp)$/.test(file.type)||file.size>8*1024*1024) return rej(new Error('type'));
+    const img=new Image(), u=URL.createObjectURL(file);
+    img.onload=()=>{ try{
+      let out='', max=900;
+      for(let i=0;i<4;i++){
+        const d=logoFit(img.naturalWidth,img.naturalHeight,max,max*0.4), c=document.createElement('canvas'); c.width=d.w; c.height=d.h;
+        const g=c.getContext('2d'); if(file.type!=='image/png'){ g.fillStyle='#fff'; g.fillRect(0,0,d.w,d.h); }
+        g.drawImage(img,0,0,d.w,d.h);
+        out=file.type==='image/png'?c.toDataURL('image/png'):c.toDataURL('image/jpeg',0.9);
+        if(out.length<400000) break; max=Math.round(max*0.7);
+      }
+      URL.revokeObjectURL(u); out.length<400000?res(out):rej(new Error('size'));
+    }catch(e){ URL.revokeObjectURL(u); rej(e); } };
+    img.onerror=()=>{ URL.revokeObjectURL(u); rej(new Error('image')); };
+    img.src=u;
+  });
+}
 function settings(){
  const w=workshop();
  const conf=(db.conflicts||[]).slice(0,8).map(c=>`${esc(c.ts)} · ${esc(c.key)} · ${esc(c.winner)}`).join('<br>')||'—';
@@ -1665,6 +1690,16 @@ function settings(){
   <option value="classic" ${w.invoiceTpl==='classic'?'selected':''}>${t('tplClassic')}</option>
   <option value="atelier" ${w.invoiceTpl==='atelier'?'selected':''}>${t('tplAtelier')}</option>
  </select></div>
+ <div class="field span2"><label>${t('wsLogo')}</label>
+  <div class="ws-logo-row">
+   <div class="ws-logo-prev" id="wlogoPrev">${w.workshopLogo?`<img src="${w.workshopLogo}" alt="Logo">`:`<span class="muted">${t('wsLogoNone')}</span>`}</div>
+   <div class="ws-logo-btns">
+    <button type="button" class="btn small" id="wlogoPick">${t('wsLogoPick')}</button>
+    ${w.workshopLogo?`<button type="button" class="btn small bad" id="wlogoDel">${t('wsLogoDel')}</button>`:''}
+    <input type="file" id="wlogoFile" accept="image/png,image/jpeg,image/webp" hidden>
+   </div>
+  </div>
+  <div class="hint">${t('wsLogoHint')}</div></div>
  <div class="field span2"><label>${t('brandName')}</label><input id="wbrand" value="${esc(w.workshopBrand||'TABAH AUTO')}"></div>
  <div class="field span2"><label>Shop-URL (Handwerkzeuge)</label><input id="wshop" placeholder="https://…" value="${esc(w.shopUrl||'')}"></div>
  <div class="field span2"><label>${t('legalName')}</label><input id="wname" value="${esc(w.workshopName||'')}"></div>
@@ -1705,6 +1740,14 @@ function settings(){
  </div>
  </div>`;
  if($('#lang')) $('#lang').onchange=()=>{db.settings.uiLang=$('#lang').value;save();applyUiLang();render();};
+ // Own logo of the workshop (owner 03.12.2026): stored with the workshop's profile, shown in the menu and on its invoices.
+ if($('#wlogoPick')) $('#wlogoPick').onclick=()=>$('#wlogoFile').click();
+ if($('#wlogoFile')) $('#wlogoFile').onchange=async e=>{
+   const f=e.target.files&&e.target.files[0]; if(!f) return;
+   try{ const url=await shrinkLogo(f); patchWorkshop({workshopLogo:url}); audit('workshop.logo','set'); toast(t('saved')); render(); }
+   catch(x){ toast(t('wsLogoBad')); }
+ };
+ if($('#wlogoDel')) $('#wlogoDel').onclick=()=>{ patchWorkshop({workshopLogo:''}); audit('workshop.logo','removed'); toast(t('saved')); render(); };
  $('#saveset').onclick=()=>{
   try{
    db.settings.font=+$('#font').value||16;

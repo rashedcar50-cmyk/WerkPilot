@@ -17,7 +17,8 @@ function workshopInfo(){
     hrb: s.workshopHrb || '',
     bic: s.workshopBic || '',
     sitz: s.workshopSitz || '',
-    paymentDays: Number(s.paymentDays||0)
+    paymentDays: Number(s.paymentDays||0),
+    logo: /^data:image\/(png|jpeg);base64,/.test(String(s.workshopLogo||'')) ? s.workshopLogo : ''
   };
 }
 function dePrintName(s){
@@ -250,7 +251,9 @@ function buildWorkshopRechnung(x){
   // another company's logo on its invoices.
   const brand=String(w.brand||w.name||'').trim();
   const ownBrand=/tabah/i.test(brand+' '+String(w.name||''));
-  const head=(ownBrand?`<div class="ta-head"><img class="ta-logo" src="${logo}" alt="TABAH AUTO"></div>`
+  // A workshop's own uploaded logo (settings) is its letterhead; without one it prints its name.
+  const head=(w.logo?`<div class="ta-head"><img class="ta-logo" src="${w.logo}" alt="${esc(brand)}"></div>`
+      :ownBrand?`<div class="ta-head"><img class="ta-logo" src="${logo}" alt="TABAH AUTO"></div>`
       :`<div class="ta-head ta-head-text"><div class="ta-brand-text">${esc(brand)}</div></div>`)+`
       <div class="ta-rule"></div>`;
   const thanks=`<p class="rh-thanks">Vielen Dank für Ihr Vertrauen. Wir sind gerne für Sie da.<br><em>Mit freundlichen Grüßen<br>${ownBrand?'Ihr Tabah Auto Service Team':'Ihr Team von '+esc(brand)}</em></p>`;
