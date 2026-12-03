@@ -35,10 +35,15 @@ function nav(){
 // same email+password genuinely has to work the same way everywhere,
 // because it IS the one real account, checked against the one real
 // database, every time.
+// The owner's own workshop keeps its TABAH AUTO logo; every other workshop sees the program's logo.
+function appLogo(){
+  const own=(typeof session!=='undefined'&&session&&session.company&&session.company.id)==='de';
+  return own?{src:'logo-app.jpg',alt:'TABAH AUTO'}:{src:'logo-werkpilot.png',alt:'WerkPilot'};
+}
 function login(){
  applyUiLang();
  $('#app').innerHTML=`<div class="login-screen"><div class="login-card">
- <div class="brand-mark"><img class="app-logo login-logo" src="logo-app.jpg" alt="TABAH AUTO"></div>
+ <div class="brand-mark"><img class="app-logo login-logo" src="logo-werkpilot.png" alt="WerkPilot – Werkstattsoftware"></div>
  <div class="field"><label>${t('resetPasswordEmailLabel')}</label><input id="lu" type="email" autocomplete="username" autocapitalize="off" spellcheck="false"></div>
  <div class="field"><label>${t('pass')}</label><input id="lp" type="password" autocomplete="current-password"></div>
  <div class="field"><label>${t('language')}</label><select id="loginLang" class="lang-sel" data-lang="${esc(db.settings.uiLang||'de')}">${langOptions(db.settings.uiLang||'de')}</select></div>
@@ -163,7 +168,7 @@ window.forgotPasswordModal=forgotPasswordModal;
 function passwordResetScreen(){
   applyUiLang();
   $('#app').innerHTML=`<div class="login-screen"><div class="login-card">
-   <div class="brand-mark"><img class="app-logo login-logo" src="logo-app.jpg" alt="TABAH AUTO"></div>
+   <div class="brand-mark"><img class="app-logo login-logo" src="logo-werkpilot.png" alt="WerkPilot – Werkstattsoftware"></div>
    <h2>${t('resetPasswordSetTitle')}</h2>
    <p class="muted" style="margin:0 0 12px">${t('resetPasswordSetHint')}</p>
    <div class="field"><label>${t('newPassword')}</label><input id="rp1" type="password" autocomplete="new-password"></div>
@@ -336,7 +341,7 @@ function render(force){
  <div class="henry-top"><span class="ver">v${esc((location.search.match(/[?&]v=([^&]*)/)||[])[1]||'')}</span> ${t('loggedInAs')}: ${esc(session.user.name||'')} · ${esc(companyLabel(session.company))}
   <span class="henry-top-right"><button class="btn ghost small" id="logout">${t('logout')}</button></span>
  </div>
- <aside class="sidebar" id="side"><div class="sidebrand"><div class="brand-mark"><img class="app-logo" src="logo-app.jpg" alt="TABAH AUTO"></div></div><div class="nav">
+ <aside class="sidebar" id="side"><div class="sidebrand"><div class="brand-mark"><img class="app-logo" src="${appLogo().src}" alt="${appLogo().alt}"></div></div><div class="nav">
  ${allowed.map(([k,l])=>`<button data-page="${k}" class="${session.page===k?'active':''}">${l}</button>`).join('')}
  <button type="button" id="shopBtn" class="shop-link">🛒 Handwerkzeuge</button>
  </div></aside>
@@ -345,7 +350,7 @@ function render(force){
   <div class="topbar">
    <button class="ico-btn mobile-menu" id="menu" type="button" aria-label="Menu">☰</button>
    <button class="ico-btn" id="backBtn" type="button" aria-label="${t('prev')}">←</button>
-   <div class="mob-title"><img class="app-logo" src="logo-app.jpg" alt="TABAH AUTO"></div>
+   <div class="mob-title"><img class="app-logo" src="${appLogo().src}" alt="${appLogo().alt}"></div>
    <div class="tools-slot" id="toolsSlot">
     <select id="company">${visibleCompanies().map(c=>`<option value="${c.id}" ${c.id===session.company.id?'selected':''}>${esc(typeof companyLabel==='function'?companyLabel(c):(c.name||'TABAH AUTO'))} · ${c.country}</option>`).join('')}</select>
     <input class="searchbox" id="qsearch" placeholder="${t('search')}">
