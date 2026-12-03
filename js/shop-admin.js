@@ -17,7 +17,10 @@
     saDeleteAsk:'حذف هذا الزبون نهائياً؟ ممكن فقط إذا لم يكن له طلبات.',saEraseAsk:'طلب حذف البيانات الشخصية لهذا الزبون؟ ينفّذه Shopify خلال أيام ولا يمكن التراجع.',
     saScope:'يجب أولاً منح تطبيق «Teiltool WerkPilot» صلاحية الطلبات في Shopify. الأزرار تعمل بعد ذلك.',saLogin:'سجّل الدخول بحساب السحابة أولاً.',
     saSetup:'الاتصال بالمتجر غير مُعدّ بعد.',saOffline:'الخادم لا يرد. حاول بعد دقيقة.',saTest:'تجريبي',saOpenShopify:'افتح في Shopify',
-    saCustomers2:'عدد الزبائن',saHint:'كل البيانات مباشرة من المتجر. هذه الصفحة تظهر لك فقط.'};
+    saCustomers2:'عدد الزبائن',saWeek:'هذا الأسبوع',saMonth:'هذا الشهر',saReturns:'مرتجعات',saInvoice:'الفاتورة',saDelivery2:'ليفرشاين',
+    saDeliveries:'طباعة ليفرشاين للطلبات المفتوحة',saReturnOpen:'فتح مرتجع',saReturnClose:'إغلاق المرتجع (البضاعة وصلت)',saRefund2:'إعادة المبلغ',
+    saShippingCost:'أعد تكلفة الشحن أيضاً',saChoose:'اختر القطع والعدد',saNoPay:'لا يوجد دفع إلكتروني: سجّل الإرجاع فقط وأعد المبلغ نقداً.',
+    saReturnsTitle:'المرتجعات',saInvoiceAsk:'إنشاء رقم فاتورة لهذا الطلب؟ يبقى ثابتاً بعد ذلك.',saHint:'كل البيانات مباشرة من المتجر. هذه الصفحة تظهر لك فقط.'};
   const L=(k,de)=>{ try{ const v=t(k); if(v&&v!==k) return v; if(((db.settings||{}).uiLang)==='ar'&&AR[k]) return AR[k]; }catch(e){} return de; };
   const isAr=()=>{ try{ return ((db.settings||{}).uiLang)==='ar'; }catch(e){ return false; } };
   const PAY={PENDING:['offen','بانتظار الدفع'],AUTHORIZED:['autorisiert','مُفوَّض'],PAID:['bezahlt','مدفوع'],PARTIALLY_PAID:['teilweise bezahlt','مدفوع جزئياً'],
@@ -78,7 +81,7 @@
   function stats(){
     const o=state.overview; if(!o) return '';
     const box=(n,l)=>`<div class="sa-stat"><b>${esc(String(n))}</b><span>${esc(l)}</span></div>`;
-    return `<div class="sa-stats">${box(o.todayOrders,L('saToday','Bestellungen heute'))}${box(eur({amount:o.todayTotal}),L('saTodaySum','Umsatz heute'))}${box(o.open,L('saOpen','offen'))}${box(o.unpaid,L('saUnpaid','unbezahlt'))}${box(o.customers,L('saCustomers2','Kunden'))}</div>`;
+    return `<div class="sa-stats">${box(o.todayOrders,L('saToday','Bestellungen heute'))}${box(eur({amount:o.todayTotal}),L('saTodaySum','Umsatz heute'))}${box(eur({amount:o.weekTotal})+' · '+o.weekOrders,L('saWeek','diese Woche'))}${box(eur({amount:o.monthTotal})+' · '+o.monthOrders,L('saMonth','dieser Monat'))}${box(o.open,L('saOpen','offen'))}${box(o.unpaid,L('saUnpaid','unbezahlt'))}${box(o.returns||0,L('saReturns','Rücksendungen'))}${box(o.customers,L('saCustomers2','Kunden'))}</div>`;
   }
   function orderTable(list){
     if(!list.length) return `<div class="card muted">${L('saNone','Keine Einträge.')}</div>`;
@@ -100,7 +103,8 @@
     let body='';
     if(state.tab==='orders'){
       body=`<div class="toolbar">${flt('open',L('saOpen','Offen'))}${flt('unpaid',L('saUnpaid','Unbezahlt'))}${flt('done',L('saDone','Erledigt'))}${flt('cancelled',L('saCancelled','Storniert'))}${flt('all',L('saAll','Alle'))}
-        <input id="saQ" placeholder="${esc(L('saSearch','Suche (Bestellnr., Name, E-Mail)'))}" value="${esc(state.q)}" style="min-width:220px"></div>`+
+        <input id="saQ" placeholder="${esc(L('saSearch','Suche (Bestellnr., Name, E-Mail)'))}" value="${esc(state.q)}" style="min-width:220px">
+        ${state.filter==='open'&&state.orders&&state.orders.some(o=>!o.cancelled)?`<button class="btn" id="saSlips">🖨 ${L('saDeliveries','Lieferscheine aller offenen Bestellungen')}</button>`:''}</div>`+
         (state.orders?orderTable(state.orders):'')+(state.next&&!state.loading?`<button class="btn" id="saMore">${L('saMore','Mehr laden')}</button>`:'');
     } else {
       body=`<div class="toolbar"><input id="saCQ" placeholder="${esc(L('saCSearch','Suche (Name, E-Mail, Telefon, TT-…)'))}" value="${esc(state.cq)}" style="min-width:260px"></div>`+
@@ -115,6 +119,7 @@
     const q=document.getElementById('saQ'); if(q) q.onkeydown=e=>{ if(e.key==='Enter'){ state.q=q.value.trim(); loadOrders(); } };
     const cq=document.getElementById('saCQ'); if(cq) cq.onkeydown=e=>{ if(e.key==='Enter'){ state.cq=cq.value.trim(); loadCustomers(); } };
     const mo=document.getElementById('saMore'); if(mo) mo.onclick=()=>loadOrders(true);
+    const sl=document.getElementById('saSlips'); if(sl) sl.onclick=printSlips;
     const cm=document.getElementById('saCMore'); if(cm) cm.onclick=()=>loadCustomers(true);
     host.querySelectorAll('[data-order]').forEach(r=>r.onclick=()=>openOrder(r.dataset.order));
     host.querySelectorAll('[data-customer]').forEach(r=>r.onclick=()=>openCustomer(r.dataset.customer));
@@ -136,6 +141,13 @@
        open&&!o.pickup?btn('ship','🚚 '+L('saShipped','Versendet'),'primary'):'',
        !o.cancelled&&o.paid!=='PAID'&&o.paid!=='REFUNDED'?btn('paid','💶 '+L('saPaid','Als bezahlt markieren (bar)')):'',
        !o.cancelled&&o.fulfilled!=='FULFILLED'?btn('cancel','✕ '+L('saCancel','Stornieren'),'bad'):''].join('');
+    const docs=(o.cancelled?'':btn('invoice','🧾 '+L('saInvoice','Rechnung')+(o.invoice?' '+o.invoice.nr:'')))+btn('slip','📄 '+L('saDelivery2','Lieferschein'));
+    const fulfilledLines=[].concat(...(o.fulfillments||[]).map(f=>f.lines||[]));
+    const retBtns=o.returnsScopeMissing?'':[
+      fulfilledLines.length&&!o.cancelled?btn('retopen','↩ '+L('saReturnOpen','Rücksendung anlegen')):'',
+      !o.cancelled&&['PAID','PARTIALLY_PAID','PARTIALLY_REFUNDED'].indexOf(o.paid)>=0?btn('refund','💶 '+L('saRefund2','Erstatten')):''].join('');
+    const rets=(o.returns||[]).length?`<h3>${L('saReturnsTitle','Rücksendungen')}</h3>`+(o.returns||[]).map(r=>`<p><b>${esc(r.name)}</b> · ${esc(String(r.status||'').toLowerCase())} · ${esc((r.lines||[]).map(x=>x.qty+'× '+x.name).join(', '))}
+      ${r.status==='OPEN'?`<button class="btn small" data-retclose="${esc(r.id)}">${L('saReturnClose','Abschließen (Ware erhalten)')}</button>`:''}</p>`).join(''):'';
     modal(esc(o.name)+' · '+esc(day(o.date)),`
       <div class="sa-grid">
         <div><h3>${L('saCustomer','Kunde')}</h3>${c.name?`<b>${esc(c.name)}</b>${c.nr?` · ${esc(c.nr)}`:''}<br>`:''}${esc(c.email||o.email||'')}${(c.phone||o.phone)?'<br>'+esc(c.phone||o.phone):''}</div>
@@ -148,6 +160,8 @@
       <p class="sa-sum">${L('saTotal','Summe')}: <b>${esc(eur(o.total))}</b>${Number((o.discount||{}).amount)>0?` · Rabatt ${esc(eur(o.discount))}`:''}${Number((o.refunded||{}).amount)>0?` · erstattet ${esc(eur(o.refunded))}`:''}${Number((o.outstanding||{}).amount)>0?` · offen ${esc(eur(o.outstanding))}`:''}</p>
       ${(o.fulfillments||[]).map(f=>(f.tracking||[]).map(tk=>`<p>${L('saTracking','Sendungsnummer')}: ${tk.url?`<a href="${esc(tk.url)}" target="_blank" rel="noopener">${esc(tk.number)}</a>`:esc(tk.number)} ${esc(tk.company)}</p>`).join('')).join('')}
       ${o.note?`<p><b>${L('saNote','Notiz')}:</b> ${esc(o.note)}</p>`:''}
+      ${rets}
+      <div class="toolbar">${docs}${retBtns}</div>
       <div class="toolbar">${buttons}<a class="btn ghost" href="https://admin.shopify.com/store/kfcjjs-ri/orders/${esc(num(o.id))}" target="_blank" rel="noopener">${L('saOpenShopify','In Shopify öffnen')}</a></div>`);
     const after=()=>loadOrders();
     document.querySelectorAll('#modalRoot [data-act]').forEach(b=>b.onclick=()=>{
@@ -157,7 +171,55 @@
       if(k==='pickedup') return askConfirm(L('saPickedUp','Abgeholt')+' – '+o.name,'',()=>act({action:'fulfill',id:o.id,notify:true},after));
       if(k==='ship') return shipForm(o,after);
       if(k==='cancel') return cancelForm(o,after);
+      if(k==='slip') return WP.ShopDocs.delivery(o);
+      if(k==='invoice') return invoiceFor(o);
+      if(k==='retopen') return returnForm(o,fulfilledLines);
+      if(k==='refund') return refundForm(o);
     });
+    document.querySelectorAll('#modalRoot [data-retclose]').forEach(b=>b.onclick=()=>askConfirm(L('saReturnClose','Rücksendung abschließen'),o.name,
+      ()=>act({action:'return_close',id:b.dataset.retclose},()=>openOrder(o.id))));
+  }
+  async function invoiceFor(o){
+    const go=async()=>{
+      const r=await api('/wp/shop/action',{action:'invoice',id:o.id});
+      if(!r.ok||!r.data||!r.data.invoice) return toast(errText(r));
+      o.invoice=r.data.invoice; WP.ShopDocs.invoice(o,o.invoice);
+    };
+    if(o.invoice) return WP.ShopDocs.invoice(o,o.invoice);
+    askConfirm(L('saInvoice','Rechnung')+' – '+o.name,L('saInvoiceAsk','Rechnungsnummer für diese Bestellung festlegen? Sie bleibt danach gleich.'),go);
+  }
+  function qtyRows(list){
+    return `<p class="muted">${L('saChoose','Positionen und Menge wählen')}</p><table class="sa-table">`+list.map((l,i)=>`<tr><td>${esc(l.name)}</td>
+      <td><input type="number" min="0" max="${Number(l.qty)||0}" value="0" data-q="${i}" style="width:70px"> / ${esc(String(l.qty))}</td></tr>`).join('')+'</table>';
+  }
+  function picked(list){
+    return list.map((l,i)=>({id:l.id,qty:Math.min(Number(l.qty)||0,Math.max(0,parseInt(($(`#modalRoot [data-q="${i}"]`)||{}).value,10)||0))})).filter(x=>x.qty>0);
+  }
+  function returnForm(o,lines){
+    modal(L('saReturnOpen','Rücksendung anlegen')+' – '+esc(o.name),qtyRows(lines)+
+      `<label><input type="checkbox" id="saNot"> ${L('saNotify','Kunden per E-Mail informieren')}</label>`,
+      ()=>{ const ls=picked(lines); if(!ls.length) return toast(L('saChoose','Positionen wählen')); act({action:'return_open',id:o.id,lines:ls,notify:$('#saNot').checked},()=>openOrder(o.id)); },
+      L('saReturnOpen','Rücksendung anlegen'));
+  }
+  function refundForm(o){
+    const lines=(o.lines||[]).filter(l=>Number(l.qty)>0);
+    modal(L('saRefund2','Erstatten')+' – '+esc(o.name),qtyRows(lines)+
+      `<label><input type="checkbox" id="saShip"> ${L('saShippingCost','Versandkosten ebenfalls erstatten')}</label><br>
+       <label><input type="checkbox" id="saNot" checked> ${L('saNotify','Kunden per E-Mail informieren')}</label>`,
+      ()=>{ const ls=picked(lines), ship=$('#saShip').checked; if(!ls.length&&!ship) return toast(L('saChoose','Positionen wählen'));
+        api('/wp/shop/action',{action:'refund',id:o.id,lines:ls,shipping:ship,notify:$('#saNot').checked}).then(r=>{
+          if(!r.ok) return toast(errText(r));
+          toast(eur({amount:r.data.amount})+(r.data.paidOut?'':' – '+L('saNoPay','ohne Zahlungsrückbuchung (bar erstatten)')));
+          closeModal(); openOrder(o.id);
+        }); },L('saRefund2','Erstatten'));
+  }
+  async function printSlips(){
+    const list=(state.orders||[]).filter(o=>!o.cancelled);
+    if(!list.length) return;
+    toast(L('saLoading','Wird geladen …'));
+    const full=[];
+    for(const o of list.slice(0,40)){ const r=await api('/wp/shop/order?id='+encodeURIComponent(o.id)); if(r.ok) full.push(r.data); }
+    if(full.length) WP.ShopDocs.deliveries(full); else toast(L('saOffline','Der Server antwortet nicht.'));
   }
   function shipForm(o,after){
     modal(L('saShipped','Versendet')+' – '+esc(o.name),`<div class="field"><label>${L('saTracking','Sendungsnummer')}</label><input id="saTrk" maxlength="40"></div>
