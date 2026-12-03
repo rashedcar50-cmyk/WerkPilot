@@ -75,7 +75,7 @@ function afterCustomerVehicle(c,v){
 // Owner 03.12.2026: salutation Herr / Frau / neutral; number plates always in capitals;
 // names and address words start with a capital letter (letters are only raised, never lowered).
 function salutationOptions(cur){
-  return [['','salNone'],['herr','salHerr'],['frau','salFrau']].map(o=>`<option value="${o[0]}" ${String(cur||'')===o[0]?'selected':''}>${t(o[1])}</option>`).join('');
+  return [['herr','salHerr'],['frau','salFrau'],['','salNone']].map(o=>`<option value="${o[0]}" ${String(cur||'')===o[0]?'selected':''}>${t(o[1])}</option>`).join('');
 }
 function salutationText(c){ return c&&c.salutation==='herr'?'Herr':(c&&c.salutation==='frau'?'Frau':''); }
 function joinAddress(street,zip,city){ return [street,[zip,city].filter(Boolean).join(' ')].filter(Boolean).join(', '); }
