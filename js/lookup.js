@@ -279,19 +279,26 @@ function bindKbaEnter(hsnId,tsnId,fillIds){
     else toast((info.make||'KBA')+' — '+t('kbaNoModel'));
   };
   const hEl=$(hsnId), tEl=$(tsnId);
+  // Enter in the KBA fields does the same as the button "Fahrzeug suchen" next to them (owner 03.12.2026);
+  // without that button the plain KBA lookup runs.
+  const search=()=>{
+    const box=(tEl||hEl).closest('.modal,form,#content')||document;
+    const btn=box.querySelector('#ttKba,#ttKbaC');
+    if(btn) btn.click(); else run();
+  };
   if(hEl){
     hEl.addEventListener('input',()=>{
       hEl.value=hEl.value.replace(/\D/g,'').slice(0,4);
       if(hEl.value.length===4 && tEl) tEl.focus();
     });
-    hEl.addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); if(hEl.value.length===4 && tEl) tEl.focus(); }});
+    hEl.addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); if(hEl.value.length===4 && tEl && tEl.value.length===3) search(); else if(hEl.value.length===4 && tEl) tEl.focus(); }});
   }
   if(tEl){
     tEl.addEventListener('input',()=>{
       tEl.value=tEl.value.replace(/[^A-Za-z0-9]/g,'').toUpperCase().slice(0,3);
       if(tEl.value.length===3) run();
     });
-    tEl.addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); run(); }});
+    tEl.addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); search(); }});
   }
 }
 // Number prefix of the workshop: the short id for the built-in workshops
