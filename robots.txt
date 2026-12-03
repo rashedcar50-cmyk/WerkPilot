@@ -1,2 +1,3 @@
 User-agent: *
 Allow: /
+Sitemap: https://werkpilot.teiltool24.de/sitemap.xml
