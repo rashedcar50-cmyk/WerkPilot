@@ -2102,9 +2102,9 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.59\.0'/.test(ih) && /supplier-orders\.js\?v=1\.59\.0/.test(ih) && /baymeister-v1\.59\.0/.test(sw) && /supplier-orders\.js\?v=1\.59\.0/.test(sw),'version 1.59.0 in index and service worker');
+  assert(/CUR='1\.59\.1'/.test(ih) && /supplier-orders\.js\?v=1\.59\.1/.test(ih) && /baymeister-v1\.59\.1/.test(sw) && /supplier-orders\.js\?v=1\.59\.1/.test(sw),'version 1.59.1 in index and service worker');
 }
-// ---- Shop control page (1.59.0): owner only, nothing for workshops ----
+// ---- Shop control page (1.59.1): owner only, nothing for workshops ----
 {
   const src=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
   const pages={};
@@ -2122,9 +2122,9 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8'), appS=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
   assert(/if\(section==='shopAdmin'\) return false;/.test(look) && /isDev\(\)\?\[\['shopAdmin'/.test(appS),'only the developer role sees and may open the shop page');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/shop-admin\.js\?v=1\.59\.0/.test(ih) && /shop-admin\.js\?v=1\.59\.0/.test(sw) && /baymeister-v1\.59\.0/.test(sw),'shop page loaded and cached with version 1.59.0');
+  assert(/shop-admin\.js\?v=1\.59\.1/.test(ih) && /shop-admin\.js\?v=1\.59\.1/.test(sw) && /baymeister-v1\.59\.1/.test(sw),'shop page loaded and cached with version 1.59.1');
 }
-// ---- Shop documents (1.59.0): invoice with VAT per rate, delivery note without prices or supplier prefixes ----
+// ---- Shop documents (1.59.1): invoice with VAT per rate, delivery note without prices or supplier prefixes ----
 {
   const src=fs.readFileSync(path.join(root,'js/shop-docs.js'),'utf8');
   const sb={window:{}, console, workshopInfo:()=>({name:'Tabah UG',address:'Hans-Koch-Ring 12, 21493 Schwarzenbek',taxId:'DE123',owner:'R. Tabah'}), Math, Number, String, Object, JSON};
@@ -2144,9 +2144,9 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const adm=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
   assert(/action:'invoice'/.test(adm) && /WP\.ShopDocs\.delivery\(o\)/.test(adm) && /action:'return_open'/.test(adm) && /action:'refund'/.test(adm),'shop page offers invoice, delivery note, return and refund');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('shop-docs.js?v=1.59.0')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.59\.0/.test(sw),'documents module loaded before the shop page, version 1.59.0');
+  assert(ih.indexOf('shop-docs.js?v=1.59.1')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.59\.1/.test(sw),'documents module loaded before the shop page, version 1.59.1');
 }
-// ---- Public name WerkPilot for search engines, access by invitation only (1.59.0) ----
+// ---- Public name WerkPilot for search engines, access by invitation only (1.59.1) ----
 {
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), mf=JSON.parse(fs.readFileSync(path.join(root,'manifest.json'),'utf8')), ap=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
   assert(/<title>WerkPilot – Werkstattsoftware/.test(ih) && /name="description" content="WerkPilot/.test(ih) && /index,follow/.test(ih) && /<h1>WerkPilot/.test(ih) && mf.short_name==='WerkPilot','the program is findable as WerkPilot');
@@ -2159,7 +2159,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const wa=fs.readFileSync(path.join(root,'supabase/functions/workshop-admin/index.ts'),'utf8');
   assert(/APP_ORIGIN = 'https:\/\/werkpilot\.teiltool24\.de'/.test(wa) && /ORIGINS\.includes\(origin\)/.test(wa),'workshop creation accepts the new address');
 }
-// ---- No sample data for a new workshop (1.59.0): demo rows were pushed into a real cloud ----
+// ---- No sample data for a new workshop (1.59.1): demo rows were pushed into a real cloud ----
 {
   const core=fs.readFileSync(path.join(root,'js/core.js'),'utf8');
   assert(!/Ahmad Al-Khalil|Maria Schmidt|Youssef Mansour|B-AK 1234|RE-2026-0001/.test(core),'the seed holds no sample customers, vehicles or invoices');
@@ -2168,7 +2168,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const m=f({customers:[{id:'c_demo1'},{id:'c_cloud_5'}],vehicles:[]});
   assert(m.customers.length===1 && m.customers[0].id==='c_cloud_5' && Array.isArray(m.invoices) && m.invoices.length===0,'sample rows are dropped, real rows kept, missing lists become empty');
 }
-// ---- Design 2026 (1.59.0): navy shell with icons, new overview; every old control keeps its id ----
+// ---- Design 2026 (1.59.1): navy shell with icons, new overview; every old control keeps its id ----
 {
   const ap=fs.readFileSync(path.join(root,'js/app.js'),'utf8'), css=fs.readFileSync(path.join(root,'css/app.css'),'utf8');
   assert(/class="shell henry-skin wp26"/.test(ap) && /\.wp26 \.sidebar\{background:#0a2038/.test(css),'the shell uses the navy design');
@@ -2210,7 +2210,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
     assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
     const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-    assert(/js\/e-invoice\.js\?v=1\.59\.0/.test(ih2) && /js\/e-invoice\.js\?v=1\.59\.0/.test(sw2), 'the e-invoice module is loaded and cached');
+    assert(/js\/e-invoice\.js\?v=1\.59\.1/.test(ih2) && /js\/e-invoice\.js\?v=1\.59\.1/.test(sw2), 'the e-invoice module is loaded and cached');
   }
   // Cash book with TSE connector -- owner 29.11.2026
   {
@@ -2272,7 +2272,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/setInterval\(function\(\)\{ try\{ W\.cashAutoClose\(\)/.test(cashSrc) && /WP\.pages\.cashbook=cashPage/.test(cashSrc) && /\['cashbook', 'Kassenbuch'\]/.test(fs.readFileSync(path.join(root,'js/app.js'),'utf8')), 'the app checks the 23:00 closing every minute and has a cash book page');
     assert(/\.from\('cash_entries'\)\.insert/.test(cashSrc) && !/\.from\('cash_entries'\)\.(update|delete|upsert)/.test(cashSrc) && !/\.from\('cash_closings'\)\.(update|delete|upsert)/.test(cashSrc), 'the cloud copy of the cash book is insert only');
     const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
-    assert(/js\/cash\.js\?v=1\.59\.0/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
+    assert(/js\/cash\.js\?v=1\.59\.1/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
   }
   {
     const appSrcT=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
