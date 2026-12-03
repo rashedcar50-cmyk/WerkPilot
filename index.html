@@ -4,19 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0B2A4A">
-<meta name="description" content="TABAH AUTO — Werkstattverwaltung für Aufträge, Fahrzeuge und Rechnungen.">
+<meta name="description" content="WerkPilot – Werkstattsoftware für Kfz-Werkstätten: Kunden, Fahrzeuge (Fahrzeugschein-Scan), Aufträge, Rechnungen, E-Rechnung und Kassenbuch. Zugang nur auf Einladung.">
+<meta name="robots" content="index,follow">
+<meta property="og:title" content="WerkPilot – Werkstattsoftware">
+<meta property="og:description" content="Werkstattsoftware für Kfz-Werkstätten: Aufträge, Fahrzeuge, Rechnungen. Zugang nur auf Einladung.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="icon-512.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="TABAH AUTO">
+<meta name="apple-mobile-web-app-title" content="WerkPilot">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="format-detection" content="telephone=no">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png" sizes="192x192">
 <link rel="apple-touch-icon" href="icon-192.png">
-<title>TABAH AUTO</title>
+<title>WerkPilot – Werkstattsoftware für Kfz-Werkstätten</title>
 <script>
 (function(){
-  var CUR='1.56.1';
+  var CUR='1.57.0';
   var m=location.search.match(/[?&]v=([^&]*)/);
   if(!m || m[1]!==CUR){
     location.replace(location.pathname + '?v=' + CUR + location.hash);
@@ -31,46 +36,48 @@
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <link rel="preconnect" href="https://jljzobaggesefsdeslrf.supabase.co" crossorigin>
 <link rel="dns-prefetch" href="https://jljzobaggesefsdeslrf.supabase.co">
-<link rel="stylesheet" href="css/app.css?v=1.56.1">
+<link rel="stylesheet" href="css/app.css?v=1.57.0">
 <style>html,body{background:#F4F1EA;margin:0;min-height:100%}</style>
 </head>
 <body>
-<div id="app"></div>
+<div id="app"><main class="wp-seo"><h1>WerkPilot – Werkstattsoftware für Kfz-Werkstätten</h1>
+<p>Kunden und Fahrzeuge (Fahrzeugschein-Scan, Suche nach KBA-Nummer und FIN), Werkstattaufträge, Kostenvoranschläge, Rechnungen mit E-Rechnung (ZUGFeRD/XRechnung), Kassenbuch und Teilebestellung – im Browser, auf PC, Tablet und Handy.</p>
+<p>Zugang nur auf Einladung. Interesse? Schreiben Sie an <a href="mailto:teiltool.de@gmail.com?subject=WerkPilot%20Zugang">teiltool.de@gmail.com</a>.</p></main></div>
 <div id="modalRoot"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js" defer></script>
 <script src="supabase-config.js" defer></script>
-<script src="js/config.js?v=1.56.1" defer></script>
-<script src="i18n.js?v=1.56.1" defer></script>
-<script src="js/engine.js?v=1.56.1" defer></script>
-<script src="js/core.js?v=1.56.1" defer></script>
-<script src="js/cloud.js?v=1.56.1" defer></script>
-<script src="js/auth.js?v=1.56.1" defer></script>
-<script src="js/autosiastik.js?v=1.56.1" defer></script>
-<script src="js/ocr.js?v=1.56.1" defer></script>
-<script src="js/lookup.js?v=1.56.1" defer></script>
-<script src="js/quality.js?v=1.56.1" defer></script>
-<script src="js/schein-engine.js?v=1.56.1" defer></script>
-<script src="js/schein-wizard.js?v=1.56.1" defer></script>
-<script src="js/logo-invoice-data.js?v=1.56.1" defer></script>
-<script src="js/invoice-print.js?v=1.56.1" defer></script>
-<script src="js/print.js?v=1.56.1" defer></script>
-<script src="js/camera.js?v=1.56.1" defer></script>
-<script src="js/customers.js?v=1.56.1" defer></script>
-<script src="js/repairs.js?v=1.56.1" defer></script>
-<script src="js/invoice-edit.js?v=1.56.1" defer></script>
-<script src="js/invoice-lifecycle.js?v=1.56.1" defer></script>
-<script src="js/e-invoice.js?v=1.56.1" defer></script>
-<script src="js/cash.js?v=1.56.1" defer></script>
-<script src="js/teiltool-import.js?v=1.56.1" defer></script>
-<script src="js/teiltool-bridge.js?v=1.56.1" defer></script>
-<script src="js/supplier-orders.js?v=1.56.1" defer></script>
-<script src="js/shop-docs.js?v=1.56.1" defer></script>
-<script src="js/shop-admin.js?v=1.56.1" defer></script>
-<script src="js/app.js?v=1.56.1" defer></script>
+<script src="js/config.js?v=1.57.0" defer></script>
+<script src="i18n.js?v=1.57.0" defer></script>
+<script src="js/engine.js?v=1.57.0" defer></script>
+<script src="js/core.js?v=1.57.0" defer></script>
+<script src="js/cloud.js?v=1.57.0" defer></script>
+<script src="js/auth.js?v=1.57.0" defer></script>
+<script src="js/autosiastik.js?v=1.57.0" defer></script>
+<script src="js/ocr.js?v=1.57.0" defer></script>
+<script src="js/lookup.js?v=1.57.0" defer></script>
+<script src="js/quality.js?v=1.57.0" defer></script>
+<script src="js/schein-engine.js?v=1.57.0" defer></script>
+<script src="js/schein-wizard.js?v=1.57.0" defer></script>
+<script src="js/logo-invoice-data.js?v=1.57.0" defer></script>
+<script src="js/invoice-print.js?v=1.57.0" defer></script>
+<script src="js/print.js?v=1.57.0" defer></script>
+<script src="js/camera.js?v=1.57.0" defer></script>
+<script src="js/customers.js?v=1.57.0" defer></script>
+<script src="js/repairs.js?v=1.57.0" defer></script>
+<script src="js/invoice-edit.js?v=1.57.0" defer></script>
+<script src="js/invoice-lifecycle.js?v=1.57.0" defer></script>
+<script src="js/e-invoice.js?v=1.57.0" defer></script>
+<script src="js/cash.js?v=1.57.0" defer></script>
+<script src="js/teiltool-import.js?v=1.57.0" defer></script>
+<script src="js/teiltool-bridge.js?v=1.57.0" defer></script>
+<script src="js/supplier-orders.js?v=1.57.0" defer></script>
+<script src="js/shop-docs.js?v=1.57.0" defer></script>
+<script src="js/shop-admin.js?v=1.57.0" defer></script>
+<script src="js/app.js?v=1.57.0" defer></script>
 <script>
 if('serviceWorker' in navigator){
   window.addEventListener('load', function(){
-    navigator.serviceWorker.register('./sw.js?v=1.56.1').catch(function(){});
+    navigator.serviceWorker.register('./sw.js?v=1.57.0').catch(function(){});
   });
 }
 </script>
