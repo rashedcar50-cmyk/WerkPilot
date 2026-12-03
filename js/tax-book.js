@@ -31,15 +31,19 @@
   // totalsOf(lines, discount) -> {net, vat, vat19s, vat7s, total}: the invoice calculation of the app.
   function salesRows(invoices, p, totalsOf, customerName){
     return (invoices||[]).filter(function(x){ return inPeriod(x.date, p); }).map(function(x){
-      var net, vat19=0, vat7=0, vat, total;
+      var net, vat19=0, vat7=0, vat, total, net19=0, net7=0;
       if(x.lines && x.lines.length && typeof totalsOf==='function'){
         var c=totalsOf(x.lines, x.discount); net=c.net; vat19=c.vat19s||0; vat7=c.vat7s||0; vat=c.vat; total=c.total;
+        // Net per VAT rate (the base ELSTER asks for), with the invoice discount spread over the lines.
+        var raw=0, r19=0, r7=0;
+        x.lines.forEach(function(l){ var s=Number(l.qty||1)*Number(l.price||0), tx=Number(l.tax||x.tax||19); raw+=s; if(tx===19) r19+=s; else if(tx===7) r7+=s; });
+        var f=raw!==0?net/raw:1; net19=r19*f; net7=r7*f;
       } else {
         total=Number(x.total||0); var rate=Number(x.tax==null?19:x.tax);
-        net=r2(total/(1+rate/100)); vat=r2(total-net); if(rate===19) vat19=vat; else if(rate===7) vat7=vat;
+        net=r2(total/(1+rate/100)); vat=r2(total-net); if(rate===19){ vat19=vat; net19=net; } else if(rate===7){ vat7=vat; net7=net; }
       }
       return {id:x.id, date:String(x.date||'').slice(0,10), number:x.number||'', type:x.type||'', customer:customerName?customerName(x):'',
-        net:r2(net), vat19:r2(vat19), vat7:r2(vat7), vat:r2(vat), total:r2(total), payment:x.payment||'', paid:!!x.paid||['cash','card'].indexOf(x.payment)>=0,
+        net:r2(net), net19:r2(net19), net7:r2(net7), vat19:r2(vat19), vat7:r2(vat7), vat:r2(vat), total:r2(total), payment:x.payment||'', paid:!!x.paid||['cash','card'].indexOf(x.payment)>=0,
         storno:x.status==='storno'||!!x.stornoOf, stornoOf:x.stornoOfNumber||''};
     }).sort(function(a,b){ return (a.date+a.number).localeCompare(b.date+b.number); });
   }
@@ -65,7 +69,7 @@
   }
   function sum(rows, k){ return r2((rows||[]).reduce(function(a,x){ return a+Number(x[k]||0); },0)); }
   function summary(sales, purchases, expenses, cash){
-    var s={ salesNet:sum(sales,'net'), salesVat19:sum(sales,'vat19'), salesVat7:sum(sales,'vat7'), salesVat:sum(sales,'vat'), salesTotal:sum(sales,'total'), salesCount:sales.length,
+    var s={ salesNet19:sum(sales,'net19'), salesNet7:sum(sales,'net7'), salesNet:sum(sales,'net'), salesVat19:sum(sales,'vat19'), salesVat7:sum(sales,'vat7'), salesVat:sum(sales,'vat'), salesTotal:sum(sales,'total'), salesCount:sales.length,
       purNet:sum(purchases,'net'), purVat:sum(purchases,'vat'), purTotal:sum(purchases,'total'), purCount:purchases.length,
       expNet:sum(expenses,'net'), expVat:sum(expenses,'vat'), expTotal:sum(expenses,'total'), expCount:expenses.length,
       cashIn:r2((cash||[]).filter(function(e){return e.amount>0;}).reduce(function(a,e){return a+e.amount;},0)),
@@ -76,6 +80,16 @@
     return s;
   }
 
+  // ---- Values for the Umsatzsteuer-Voranmeldung in ELSTER (form USt 1 A) ----
+  // Kz 81 / 86: net sales at 19 % / 7 % in full euros (cents dropped); Kz 66: input VAT in euro and cent;
+  // Kz 83: what ELSTER will calculate (tax on Kz 81 and 86 minus Kz 66). Invoices count in the period of
+  // their date (Sollversteuerung, the normal case); with Istversteuerung the date of payment would count.
+  function elster(s){
+    var kz81=Math.trunc(s.salesNet19||0), kz86=Math.trunc(s.salesNet7||0), kz66=r2(s.inputVat||0);
+    var ust=r2(kz81*0.19+kz86*0.07);
+    var other=r2((s.salesNet||0)-(s.salesNet19||0)-(s.salesNet7||0));
+    return {kz81:kz81, kz86:kz86, kz66:kz66, ust:ust, kz83:r2(ust-kz66), other:other};
+  }
   // ---- Checks: what is missing or would raise a question at the tax office ----
   // Returns [{level:'bad'|'warn'|'info', code, text}] (German; the page translates the fixed ones).
   function numberGaps(invoices){
@@ -160,7 +174,9 @@
       'EINGANGSRECHNUNGEN / WARENEINKAUF ('+s.purCount+')', '  Netto:    '+de(s.purNet)+' EUR', '  Vorsteuer: '+de(s.purVat)+' EUR', '  Brutto:   '+de(s.purTotal)+' EUR', '',
       'AUSGABEN / SONSTIGES ('+s.expCount+')', '  Netto:    '+de(s.expNet)+' EUR', '  Vorsteuer: '+de(s.expVat)+' EUR', '  Brutto:   '+de(s.expTotal)+' EUR', '',
       'KASSENBUCH ('+s.cashCount+' Buchungen)', '  Einnahmen: '+de(s.cashIn)+' EUR', '  Ausgaben:  '+de(s.cashOut)+' EUR', '',
-      'VORSCHAU (keine Steuererklärung, zur Prüfung durch die Steuerberatung)', '  Umsatzsteuer:            '+de(s.salesVat)+' EUR', '  abziehbare Vorsteuer:    '+de(s.inputVat)+' EUR', '  Zahllast / Erstattung:   '+de(s.vatDue)+' EUR', '  Überschuss netto (grob): '+de(s.result)+' EUR', '',
+      'WERTE FÜR ELSTER – Umsatzsteuer-Voranmeldung (USt 1 A)', '  Kz 81 Umsätze 19 % (volle Euro): '+d.elster.kz81, '  Kz 86 Umsätze 7 % (volle Euro):  '+d.elster.kz86,
+      '  Kz 66 Vorsteuer:                 '+de(d.elster.kz66), '  Kz 83 Vorauszahlung/Überschuss:  '+de(d.elster.kz83)+'  (berechnet ELSTER selbst – zum Abgleich)', '',
+      'VORSCHAU (keine Steuererklärung)', '  Umsatzsteuer:            '+de(s.salesVat)+' EUR', '  abziehbare Vorsteuer:    '+de(s.inputVat)+' EUR', '  Zahllast / Erstattung:   '+de(s.vatDue)+' EUR', '  Überschuss netto (grob): '+de(s.result)+' EUR', '',
       'HINWEISE UND PRÜFUNG'].concat((d.checks||[]).map(function(c){ return '  ['+(c.level==='bad'?'FEHLT':c.level==='warn'?'PRÜFEN':'INFO')+'] '+c.text; }));
     return [
       {name:'00_Uebersicht.txt', data:'﻿'+lines.join('\r\n')+'\r\n'},
@@ -176,7 +192,7 @@
   }
 
   WP.TaxBook={period:period, inPeriod:inPeriod, recentPeriods:recentPeriods, salesRows:salesRows, purchaseRows:purchaseRows, expenseRows:expenseRows, cashRows:cashRows,
-    summary:summary, numberGaps:numberGaps, checks:checks, csv:csv, de:de, deDate:deDate, zip:zip, crc32:crc32, packageFiles:packageFiles, safeName:safeName, r2:r2};
+    summary:summary, elster:elster, numberGaps:numberGaps, checks:checks, csv:csv, de:de, deDate:deDate, zip:zip, crc32:crc32, packageFiles:packageFiles, safeName:safeName, r2:r2};
   if(typeof module!=='undefined' && module.exports) module.exports=WP.TaxBook;
   if(typeof document==='undefined') return;
 
@@ -186,7 +202,9 @@
     tbCash:'حركة الصندوق',tbNet:'الصافي',tbVat:'ضريبة المبيعات',tbInVat:'ضريبة المشتريات (Vorsteuer)',tbGross:'الإجمالي',tbDue:'المستحق للمالية (تقديري)',tbResult:'الفائض الصافي (تقريبي)',
     tbCheck:'الفحص: ما ينقص أو يحتاج مراجعة',tbOk:'لا توجد نواقص في هذه الفترة.',tbPack:'ملف المحاسب (ZIP)',tbDownload:'تنزيل الملف',tbSend:'إرسال بالإيميل',tbAdvisor:'بريد المحاسب / Steuerberater',
     tbHint:'تحضير للمحاسب وليس إقراراً ضريبياً. الأرقام تُحسب تلقائياً من كل ما سُجّل في البرنامج.',tbNone:'لا شيء في هذه الفترة.',tbOpenExp:'افتح المصروفات',tbOpenPur:'افتح المشتريات',
-    tbCount:'العدد',tbIn:'وارد',tbOut:'صادر',tbMailNote:'الملف نُزّل على جهازك؛ أرفقه بالرسالة.',tbDate:'التاريخ',tbNo:'الرقم',tbWho:'الطرف',tbText:'البيان',tbBuilt:'الملف جاهز',tbPreview:'تقديري – يراجعه المحاسب'};
+    tbCount:'العدد',tbElster:'قيم ELSTER – الإقرار الضريبي الشهري (Umsatzsteuer-Voranmeldung)',tbKz81:'المبيعات بنسبة 19 % (صافي، يورو كامل)',tbKz86:'المبيعات بنسبة 7 % (صافي، يورو كامل)',
+    tbKz66:'ضريبة المشتريات القابلة للخصم (يورو وسنت)',tbKz83:'المبلغ المستحق (+) أو الفائض (−) – يحسبه ELSTER، للمقارنة فقط',tbCopy:'نسخ',tbCopied:'نُسخ',
+    tbElsterHint:'الفواتير تُحسب في شهر تاريخها (Sollversteuerung). اكتب في ELSTER الخانات 81 و86 و66 فقط؛ الضريبة والخانة 83 يحسبها ELSTER.',tbIn:'وارد',tbOut:'صادر',tbMailNote:'الملف نُزّل على جهازك؛ أرفقه بالرسالة.',tbDate:'التاريخ',tbNo:'الرقم',tbWho:'الطرف',tbText:'البيان',tbBuilt:'الملف جاهز',tbPreview:'تقديري – يراجعه المحاسب'};
   var L=function(k,deTxt){ try{ var v=t(k); if(v&&v!==k) return v; if(((db.settings||{}).uiLang)==='ar'&&AR[k]) return AR[k]; }catch(e){} return deTxt; };
   function custName(x){ var s=x.snapshot&&x.snapshot.customer; if(s&&(s.companyName||s.name)) return s.companyName||s.name;
     var c=(db.customers||[]).find(function(c){ return c.id===x.customerId; }); if(!c&&typeof customerOfVehicle==='function') c=customerOfVehicle(x.vehicleId); return c?(c.companyName||c.name||''):''; }
@@ -197,7 +215,7 @@
       sales:T.salesRows(companyRows('invoices'), p, typeof computeInvoiceTotals==='function'?computeInvoiceTotals:null, custName),
       purchases:T.purchaseRows(companyRows('purchases'), p), expenses:T.expenseRows(companyRows('expenses'), p), cash:T.cashRows(book, p),
       allInvoices:companyRows('invoices'), cashEnabled:(typeof cashStatus==='function')?!!cashStatus().enabled:false, companyId:cid};
-    d.summary=T.summary(d.sales,d.purchases,d.expenses,d.cash); d.checks=T.checks(d);
+    d.summary=T.summary(d.sales,d.purchases,d.expenses,d.cash); d.elster=T.elster(d.summary); d.checks=T.checks(d);
     return d;
   }
   // The whole package as one ZIP: overview, four lists, the outgoing invoices as documents (HTML + E-Rechnung XML).
@@ -250,6 +268,12 @@
         '<div class="card"><div class="muted">'+L('tbDue','Zahllast Umsatzsteuer (Vorschau)')+'</div><div class="metric">'+m(s.vatDue)+'</div><div class="hint">'+m(s.salesVat)+' − '+m(s.inputVat)+' · '+L('tbPreview','Vorschau – prüft die Steuerberatung')+'</div></div>'+
         '<div class="card"><div class="muted">'+L('tbResult','Überschuss netto (grob)')+'</div><div class="metric">'+m(s.result)+'</div><div class="hint">'+L('tbPreview','Vorschau – prüft die Steuerberatung')+'</div></div>'+
       '</div>'+
+      '<div class="card tb-elster"><div class="tb-h"><b>'+L('tbElster','Werte für ELSTER – Umsatzsteuer-Voranmeldung')+' · '+esc(d.period.label)+'</b><a class="btn small" href="https://www.elster.de/eportal/formulare-leistungen/alleformulare/ustvaeru" target="_blank" rel="noopener">ELSTER ↗</a></div>'+
+        '<table class="tb-t"><tbody>'+
+        [['81',L('tbKz81','Steuerpflichtige Umsätze 19 % (netto, volle Euro)'),String(d.elster.kz81)],['86',L('tbKz86','Steuerpflichtige Umsätze 7 % (netto, volle Euro)'),String(d.elster.kz86)],
+         ['66',L('tbKz66','Abziehbare Vorsteuer aus Rechnungen (Euro, Cent)'),T.de(d.elster.kz66)],['83',L('tbKz83','Verbleibende Vorauszahlung (+) / Überschuss (−) – rechnet ELSTER, zum Abgleich'),T.de(d.elster.kz83)]]
+          .map(function(r){ return '<tr><td><b>Kz '+r[0]+'</b></td><td>'+r[1]+'</td><td class="tb-kz" dir="ltr"><span>'+r[2]+'</span> <button type="button" class="btn small" data-copy="'+r[2]+'">'+L('tbCopy','Kopieren')+'</button></td></tr>'; }).join('')+
+        '</tbody></table><div class="hint" style="margin-top:6px">'+L('tbElsterHint','Rechnungen zählen im Monat ihres Datums (Sollversteuerung). Nur Kz 81, 86 und 66 eintragen; die Steuer und Kz 83 rechnet ELSTER.')+(d.elster.other?' '+esc('Umsätze zu anderen Sätzen: '+T.de(d.elster.other)+' € – nicht in Kz 81/86 enthalten.'):'')+'</div></div>'+
       '<div class="card"><b>'+L('tbPack','Paket für die Steuerberatung (ZIP)')+'</b><div class="form-grid" style="margin-top:8px"><div class="field span2"><label>'+L('tbAdvisor','E-Mail der Steuerberatung')+'</label><input id="tbMail" type="email" dir="ltr" autocomplete="off" value="'+esc(workshop().taxAdvisorEmail||'')+'" placeholder="kanzlei@example.de"></div></div>'+
         '<div class="toolbar" style="margin-top:8px"><button class="btn primary" id="tbDl">⬇ '+L('tbDownload','Paket herunterladen')+'</button><button class="btn" id="tbSend">✉ '+L('tbSend','Per E-Mail senden')+'</button></div></div>'+
       '<div class="card"><b>'+L('tbCheck','Prüfung: was fehlt oder geprüft werden sollte')+'</b>'+(real.length?'':'<div class="okbox" style="margin-top:8px">'+L('tbOk','Keine Lücken in diesem Zeitraum.')+'</div>')+
@@ -262,6 +286,7 @@
         tbl([L('tbDate','Datum'),L('tbText','Text'),t('category'),L('tbNet','Netto'),L('tbInVat','Vorsteuer'),L('tbGross','Brutto')], d.expenses.map(function(x){ return [esc(T.deDate(x.date)),esc([x.supplier,x.text].filter(Boolean).join(' · ')),esc(x.category),m(x.net),x.vatKnown?m(x.vat):'<span class="badge warn">?</span>',m(x.total)]; }))+'</div>'+
       '<div class="card"><div class="tb-h"><b>'+L('tbCash','Kassenbuch')+'</b><button class="btn small" onclick="goPage(\'cashbook\')">'+t('openBtn')+'</button></div>'+
         tbl(['Nr.',L('tbDate','Datum'),L('tbText','Text'),t('amount')], d.cash.map(function(x){ return [x.seq,esc(T.deDate(x.date)+' '+x.time),esc([x.invoice,x.text].filter(Boolean).join(' · ')),m(x.amount)]; }))+'</div>';
+    c.querySelectorAll('[data-copy]').forEach(function(b){ b.onclick=function(){ var v=b.getAttribute('data-copy'); try{ navigator.clipboard.writeText(v).then(function(){ toast(L('tbCopied','Kopiert')+': '+v); }); }catch(e){ toast(v); } }; });
     $('#tbKind').onchange=function(){ state.kind=$('#tbKind').value; state.key=''; draw(); };
     $('#tbKey').onchange=function(){ state.key=$('#tbKey').value; draw(); };
     var saveMail=function(){ var v=$('#tbMail').value.trim(); if(v!==(workshop().taxAdvisorEmail||'')) patchWorkshop({taxAdvisorEmail:v}); };
