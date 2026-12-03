@@ -72,6 +72,24 @@ function afterCustomerVehicle(c,v){
   if($('#goInv')) $('#goInv').onclick=()=>{ closeModal(); session.page='invoices'; invoiceDesigner('invoice', c.id, null, v.id); };
   if($('#goEst')) $('#goEst').onclick=()=>{ closeModal(); session.page='estimates'; financeModal('estimate', v.id, c.id); };
 }
+// Owner 03.12.2026: salutation Herr / Frau / neutral; number plates always in capitals;
+// names and address words start with a capital letter (letters are only raised, never lowered).
+function salutationOptions(cur){
+  return [['','salNone'],['herr','salHerr'],['frau','salFrau']].map(o=>`<option value="${o[0]}" ${String(cur||'')===o[0]?'selected':''}>${t(o[1])}</option>`).join('');
+}
+function salutationText(c){ return c&&c.salutation==='herr'?'Herr':(c&&c.salutation==='frau'?'Frau':''); }
+function joinAddress(street,zip,city){ return [street,[zip,city].filter(Boolean).join(' ')].filter(Boolean).join(', '); }
+function capWords(s){ return String(s||'').replace(/(^|[\s\-\/(])(\p{Ll})/gu,(m,a,b)=>a+b.toLocaleUpperCase('de-DE')); }
+const UPPER_FIELDS='#pl,#vplate,#w_plate';
+const CAPS_FIELDS='#cuNewName,#cuNewStreet,#cuNewCity,#n,#cfirma,#ad,#m_addr,#w_addr,#w_owner';
+if(typeof document!=='undefined' && document.addEventListener) document.addEventListener('input',e=>{
+  const el=e.target; if(!el||!el.matches||e.isComposing) return;
+  const up=el.matches(UPPER_FIELDS), cap=!up&&el.matches(CAPS_FIELDS); if(!up&&!cap) return;
+  const nv=up?el.value.toLocaleUpperCase('de-DE'):capWords(el.value);
+  if(nv===el.value) return;
+  const a=el.selectionStart,b=el.selectionEnd; el.value=nv;
+  try{ if(nv.length>=b) el.setSelectionRange(a,b); }catch(x){}
+});
 function customerModal(existing){
  const c0=existing||{};
  modal(existing?t('editCustomer'):t('newCustomer'),`<div class="form-grid">
@@ -79,6 +97,7 @@ function customerModal(existing){
    <button type="button" class="btn ok full" id="custScanVehicle">📷 ${t('scanSchein')} — ${t('addVehicleToCustomer')||t('newVehicle')}</button>
  </div>`:''}
  <div class="field"><label>${t('customerType')}</label><select id="ctype"><option value="person" ${c0.type!=='company'?'selected':''}>${t('person')}</option><option value="company" ${c0.type==='company'?'selected':''}>${t('company')}</option></select></div>
+ <div class="field"><label>${t('salutation')}</label><select id="csal">${salutationOptions(c0.salutation)}</select></div>
  <div class="field"><label>${t('contact')}</label><input id="n" value="${esc(c0.name||c0.contact||'')}"></div>
  <div class="field"><label>${t('companyName')}</label><input id="cfirma" value="${esc(c0.companyName||'')}"></div>
  <div class="field"><label>USt-IdNr. / Steuernummer</label><input id="ctax" value="${esc(c0.taxId||c0.ustId||'')}" placeholder="DE..."></div>
@@ -105,7 +124,7 @@ function customerModal(existing){
   const firma=$('#cfirma').value.trim();
   const person=$('#n').value.trim();
   let c={id:c0.id||id('c'),companyId:c0.companyId||session.company.id,cloudId:c0.cloudId,
-    type:$('#ctype').value, name:firma||person, contact:person, companyName:firma,
+    type:$('#ctype').value, salutation:$('#csal')?$('#csal').value:'', name:firma||person, contact:person, companyName:firma,
     taxId:$('#ctax').value.trim(), phone:$('#ph').value, email:$('#em').value, address:$('#ad').value, kdNr:$('#kd').value.trim()};
   if(!c.kdNr) c.kdNr=nextKdNr();
   if(!c.name)return toast(t('needName'));
@@ -115,7 +134,7 @@ function customerModal(existing){
     audit('customer.update',c.name);
   }
   else { db.customers.push(c); audit('customer.create',c.name); }
-  const plate=$('#vplate').value.trim(), vin=$('#vvin').value.trim();
+  const plate=$('#vplate').value.trim().toUpperCase(), vin=$('#vvin').value.trim();
   let veh=null;
   if(plate||vin){
     const vm=WP.ScheinEngine.findVehicleMatch(vin, plate, companyRows('vehicles'));
@@ -213,16 +232,22 @@ function vehicleModal(prefill={}){
  prefill.make=prefill.make||prefill.brand||'';
  prefill.paint=prefill.paint||prefill.color||'';
  prefill.engine=prefill.engine||prefill.engine_code||'';
+ // Owner 03.12.2026: a new vehicle opens with the complete customer fields (salutation, name, phone, address).
+ const newCust=!prefill.customerId && !prefill.id;
  if(!prefill.hsn && prefill.kba){ const p=String(prefill.kba).trim().split(/\s+/); prefill.hsn=p[0]||''; prefill.tsn=p[1]||''; }
  modal(t('addVehicle'),`<div class="vf">
  <div class="vf-sec">
-  <div class="vf-h">${t('vfOwner')}</div>
+  <div class="vf-h vf-h-row"><span>${t('vfOwner')}</span>${!prefill.id&&canEdit()?`<button type="button" class="btn small ok vf-scan" id="vfScan" title="${t('scanSchein')}" aria-label="${t('scanSchein')}">📷</button>`:''}</div>
   <div class="vf-grid">
-   <div class="field vf-2"><label>${t('customer')} *</label><select id="cu"><option value="">${t('vfPickCustomer')}</option><option value="__new" ${!customers.length&&!prefill.customerId?'selected':''}>＋ ${t('newCustomer')}</option>${customers.map(c=>`<option value="${c.id}" ${c.id===prefill.customerId?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
+   <div class="field vf-2"><label>${t('customer')} *</label><select id="cu"><option value="">${t('vfPickCustomer')}</option><option value="__new" ${newCust?'selected':''}>＋ ${t('newCustomer')}</option>${customers.map(c=>`<option value="${c.id}" ${c.id===prefill.customerId?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
    <div class="field"><label>${t('plate')}</label><input id="pl" dir="ltr" value="${esc(prefill.plate||'')}"></div>
    <div class="field"><label>${t('km')}</label><input id="vkm" class="latnum" inputmode="decimal" lang="de" value="${esc(prefill.km||'')}"></div>
-   <div class="field vf-2 vf-newc" id="cuNewBox" ${!customers.length&&!prefill.customerId?'':'hidden'}><label>${t('vfNewCustName')} *</label><input id="cuNewName" autocomplete="off"></div>
-   <div class="field vf-2 vf-newc" id="cuNewBox2" ${!customers.length&&!prefill.customerId?'':'hidden'}><label>${t('phone')}</label><input id="cuNewPhone" dir="ltr" autocomplete="off"></div>
+   <div class="field vf-newc" ${newCust?'':'hidden'}><label>${t('salutation')}</label><select id="cuNewSal">${salutationOptions('')}</select></div>
+   <div class="field vf-2 vf-newc" id="cuNewBox" ${newCust?'':'hidden'}><label>${t('vfNewCustName')} *</label><input id="cuNewName" autocomplete="off"></div>
+   <div class="field vf-newc" id="cuNewBox2" ${newCust?'':'hidden'}><label>${t('phone')}</label><input id="cuNewPhone" dir="ltr" inputmode="tel" autocomplete="off"></div>
+   <div class="field vf-2 vf-newc" ${newCust?'':'hidden'}><label>${t('vfStreet')}</label><input id="cuNewStreet" autocomplete="off"></div>
+   <div class="field vf-newc" ${newCust?'':'hidden'}><label>${t('vfZip')}</label><input id="cuNewZip" dir="ltr" inputmode="numeric" maxlength="5" autocomplete="off"></div>
+   <div class="field vf-newc" ${newCust?'':'hidden'}><label>${t('vfCity')}</label><input id="cuNewCity" autocomplete="off"></div>
   </div>
   <div id="cuErr" class="vf-err" hidden></div>
  </div>
@@ -302,12 +327,13 @@ function vehicleModal(prefill={}){
   if($('#cu').value==='__new'){
     const nm=$('#cuNewName').value.trim();
     if(!nm) return fail(t('needName'), $('#cuNewName'));
-    const nc={id:id('c'),companyId:session.company.id,type:'private',name:nm,contact:nm,companyName:'',taxId:'',phone:$('#cuNewPhone').value.trim(),email:'',address:'',kdNr:nextKdNr()};
+    const val=q=>String(($(q)&&$(q).value)||'').trim();
+    const nc={id:id('c'),companyId:session.company.id,type:'private',salutation:val('#cuNewSal'),name:nm,contact:nm,companyName:'',taxId:'',phone:val('#cuNewPhone'),email:'',address:joinAddress(val('#cuNewStreet'),val('#cuNewZip'),val('#cuNewCity')),kdNr:nextKdNr()};
     db.customers.push(nc); audit('customer.create',nc.name); save();
     if(typeof upsertCustomerCloud==='function') upsertCustomerCloud(nc);
     const o=document.createElement('option'); o.value=nc.id; o.textContent=nc.name; $('#cu').appendChild(o); $('#cu').value=nc.id;
   }
-  const v={id:prefill.id||id('v'),companyId:prefill.companyId||session.company.id,cloudId:prefill.cloudId,customerId:$('#cu').value,plate:$('#pl').value.trim(),vin:$('#vin').value.trim().toUpperCase(),hsn:$('#hsn').value.trim(),tsn:$('#tsn').value.trim().toUpperCase(),kba:($('#hsn').value.trim()+' '+$('#tsn').value.trim().toUpperCase()).trim(),make:$('#mk').value.trim(),model:$('#mo').value.trim(),firstRegistration:$('#firstreg')?.value.trim()||'',year:$('#yr').value,engine:$('#en').value.trim(),paint:$('#pa').value.trim(),engine_displacement_cm3:$('#cc').value,fuel_type:$('#fuel').value,engine_power_kw:$('#kw').value,ratedRpm:$('#vrpm')?.value||'',maxWeight:$('#vmaxw')?.value||'',seats:$('#vseats')?.value||'',vehicleClass:$('#vklass')?.value||'',ocrSource:prefill.ocrSource||'',km:Number($('#vkm').value||0),nextServiceKm:Number($('#vnext').value||0),photo:prefill.photo||'',
+  const v={id:prefill.id||id('v'),companyId:prefill.companyId||session.company.id,cloudId:prefill.cloudId,customerId:$('#cu').value,plate:$('#pl').value.trim().toUpperCase(),vin:$('#vin').value.trim().toUpperCase(),hsn:$('#hsn').value.trim(),tsn:$('#tsn').value.trim().toUpperCase(),kba:($('#hsn').value.trim()+' '+$('#tsn').value.trim().toUpperCase()).trim(),make:$('#mk').value.trim(),model:$('#mo').value.trim(),firstRegistration:$('#firstreg')?.value.trim()||'',year:$('#yr').value,engine:$('#en').value.trim(),paint:$('#pa').value.trim(),engine_displacement_cm3:$('#cc').value,fuel_type:$('#fuel').value,engine_power_kw:$('#kw').value,ratedRpm:$('#vrpm')?.value||'',maxWeight:$('#vmaxw')?.value||'',seats:$('#vseats')?.value||'',vehicleClass:$('#vklass')?.value||'',ocrSource:prefill.ocrSource||'',km:Number($('#vkm').value||0),nextServiceKm:Number($('#vnext').value||0),photo:prefill.photo||'',
    nextHu:$('#vhu')?.value.trim()||'',vsn:$('#vvsn')?.value.trim().toUpperCase()||'',tsnFull:$('#vtsnfull')?.value.trim()||'',vinCheckDigit:$('#vvincheck')?.value.trim()||'',
    typ1:$('#vtyp1')?.value.trim()||'',typ2:$('#vtyp2')?.value.trim()||'',typ3:$('#vtyp3')?.value.trim()||'',typ4:$('#vtyp4')?.value.trim()||'',
    emissionClass:$('#vemclass')?.value.trim()||'',emissionCode:$('#vemcode')?.value.trim()||'',
@@ -318,7 +344,9 @@ function vehicleModal(prefill={}){
   if(prefill.id){ const i=db.vehicles.findIndex(x=>x.id===prefill.id); if(i>=0) db.vehicles[i]=v; audit('vehicle.update',v.plate||v.vin); save(); upsertVehicleCloud(v); closeModal(); render(); }
   else { db.vehicles.push(v);save();upsertVehicleCloud(v);audit('vehicle.create',v.plate||v.vin);closeModal();render(); if(window.WP&&WP.TeiltoolImport&&WP.TeiltoolImport.resume(v)){} else if(canEdit()) setTimeout(()=>addVehiclePhoto(v.id), 200); }
  });
-  if($('#cu')) $('#cu').onchange=()=>{ const n=$('#cu').value==='__new'; ['#cuNewBox','#cuNewBox2'].forEach(s=>{ if($(s)) $(s).hidden=!n; }); $('#cu').classList.remove('vf-bad'); if($('#cuErr')) $('#cuErr').hidden=true; if(n&&$('#cuNewName')) $('#cuNewName').focus(); };
+  if($('#cu')) $('#cu').onchange=()=>{ const n=$('#cu').value==='__new'; document.querySelectorAll('.vf-newc').forEach(el=>{ el.hidden=!n; }); $('#cu').classList.remove('vf-bad'); if($('#cuErr')) $('#cuErr').hidden=true; if(n&&$('#cuNewName')) $('#cuNewName').focus(); };
+  // Owner 03.12.2026: small camera button at the top scans the registration document instead of typing.
+  if($('#vfScan')) $('#vfScan').onclick=()=>{ closeModal(); openScheinWizard({onDone:(c,v)=>{ render(); toast((c.name||'')+' · '+(v.plate||v.vin||'')); }}); };
   $('#partslinkBtn').onclick=()=>window.open('https://www.partslink24.com/','_blank');
   // Owner 29.11.2026: no link to a competing parts shop; the workshop's parts shop is Teiltool.
   if($('#vehTeiltoolBtn')) $('#vehTeiltoolBtn').onclick=()=>{
