@@ -56,6 +56,81 @@ Deno.serve(async (req) => {
 
   let body: Record<string, unknown> = {};
   try { body = await req.json(); } catch { return reply(400, { error: 'input' }); }
+  const action = String(body.action || 'create');
+  const sendReset = async (to: string) => {
+    try {
+      const pub = createClient(url, anon || service, { auth: { persistSession: false, autoRefreshToken: false } });
+      const { error } = await pub.auth.resetPasswordForEmail(to, { redirectTo: APP_URL });
+      return !error;
+    } catch { return false; }
+  };
+
+  // ---- Overview for the platform owner: which workshops exist and their own details. ----
+  // Never customers, vehicles, orders or invoices; no bank data, no logo -- only what a
+  // workshop prints on its letterhead, its login e-mail and when it last signed in.
+  if (action === 'list') {
+    const [mem, profs, baks, users] = await Promise.all([
+      admin.from('company_memberships').select('company_id,user_id,role,active'),
+      admin.from('workshop_profiles').select('company_id,profile,updated_at'),
+      admin.from('workshop_backups').select('company_id,day,taken_at,counts').order('day', { ascending: false }).limit(3000),
+      admin.auth.admin.listUsers({ page: 1, perPage: 1000 }),
+    ]);
+    if (mem.error || users.error) return reply(502, { error: 'list' });
+    const byId = new Map((users.data?.users || []).map((u) => [u.id, u]));
+    const KEYS = ['workshopBrand', 'workshopName', 'workshopAddress', 'workshopPhone', 'workshopEmail', 'workshopTaxId',
+      'workshopSteuerNr', 'workshopOwner', 'workshopCourt', 'workshopHrb', 'workshopSitz'];
+    const ws: Record<string, Record<string, unknown>> = {};
+    for (const m of mem.data || []) {
+      const cid = String(m.company_id);
+      const w = ws[cid] || (ws[cid] = { id: cid, own: cid === HOME_COMPANY, name: '', active: false, logins: [], profile: {}, hasLogo: false, profileUpdatedAt: '', backup: null, backups: 0 });
+      const u = byId.get(m.user_id);
+      if (m.active) w.active = true;
+      const meta = (u?.user_metadata as Record<string, unknown> | undefined)?.workshops as Record<string, { name?: string }> | undefined;
+      if (!w.name && meta && meta[cid]?.name) w.name = String(meta[cid].name);
+      (w.logins as unknown[]).push({ email: u?.email || '', role: m.role, active: !!m.active, createdAt: u?.created_at || '', lastSignInAt: u?.last_sign_in_at || '' });
+    }
+    for (const p of profs.data || []) {
+      const w = ws[String(p.company_id)]; if (!w) continue;
+      const src = (p.profile || {}) as Record<string, unknown>;
+      const out: Record<string, string> = {};
+      for (const k of KEYS) if (src[k]) out[k] = clean(src[k], 200);
+      w.profile = out; w.hasLogo = !!src.workshopLogo; w.profileUpdatedAt = p.updated_at;
+      if (out.workshopBrand) w.name = out.workshopBrand;
+    }
+    for (const b of baks.data || []) {
+      const w = ws[String(b.company_id)]; if (!w) continue;
+      w.backups = Number(w.backups || 0) + 1;
+      if (!w.backup) w.backup = { day: b.day, takenAt: b.taken_at, counts: b.counts };
+    }
+    return reply(200, { workshops: Object.values(ws) });
+  }
+
+  // ---- A workshop lost its password (or its mailbox): new "set your password" mail. ----
+  // Nobody at the platform ever knows or sets a workshop's password.
+  if (action === 'reset_mail' || action === 'set_email') {
+    const cid = clean(body.companyId, 80);
+    if (!cid || cid === HOME_COMPANY) return reply(400, { error: 'input' });
+    const { data: rows } = await admin.from('company_memberships').select('user_id,role,active').eq('company_id', cid).eq('active', true);
+    const mgr = (rows || []).find((r) => r.role === 'manager') || (rows || [])[0];
+    if (!mgr) return reply(404, { error: 'not_found' });
+    const { data: got } = await admin.auth.admin.getUserById(mgr.user_id);
+    let to = (got?.user?.email || '').toLowerCase();
+    if (action === 'set_email') {
+      const next = clean(body.email, 254).toLowerCase();
+      if (!EMAIL.test(next)) return reply(400, { error: 'input' });
+      const { data: all } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+      if ((all?.users || []).some((u) => (u.email || '').toLowerCase() === next && u.id !== mgr.user_id)) return reply(409, { error: 'email_in_use' });
+      const { error: upErr } = await admin.auth.admin.updateUserById(mgr.user_id, { email: next, email_confirm: true });
+      if (upErr) return reply(500, { error: 'user', detail: upErr.message });
+      to = next;
+    }
+    if (!to) return reply(404, { error: 'not_found' });
+    const mailed = await sendReset(to);
+    console.log('workshop_' + action, cid, mailed ? 'mailed' : 'not_mailed');
+    return reply(200, { companyId: cid, email: to, mailed });
+  }
+  if (action !== 'create') return reply(400, { error: 'input' });
+
   const name = clean(body.name, 100);
   const email = clean(body.email, 254).toLowerCase();
   const country = /^[A-Z]{2}$/.test(String(body.country || '')) ? String(body.country) : 'DE';
@@ -82,12 +157,7 @@ Deno.serve(async (req) => {
   }
 
   // "Set your password" mail through the normal recovery flow of the app.
-  let mailed = false;
-  try {
-    const pub = createClient(url, anon || service, { auth: { persistSession: false, autoRefreshToken: false } });
-    const { error } = await pub.auth.resetPasswordForEmail(email, { redirectTo: APP_URL });
-    mailed = !error;
-  } catch { mailed = false; }
+  const mailed = await sendReset(email);
 
   console.log('workshop_created', id, mailed ? 'mailed' : 'not_mailed');
   return reply(200, { companyId: id, mailed });

@@ -22,7 +22,7 @@ function nav(){
   ['inventory', t('inventory')],['employees', t('employees')],['expenses', t('expenses')],
   ['journal', t('journal')],['cashbook', 'Kassenbuch'],['reports', t('reports')],['integrations', t('integrations')],
   ['audit', t('audit')],['help', t('help')||'Hilfe'],['settings', t('settings')],['studio', t('studio')]
- ].concat(typeof isDev==='function'&&isDev()?[['shopAdmin', (t('shopAdmin')!=='shopAdmin'&&t('shopAdmin'))||'Shop'],['supplierOrders', (t('supplierOrders')!=='supplierOrders'&&t('supplierOrders'))||'Lieferantenbestellungen']]:[]);
+ ].concat(typeof isDev==='function'&&isDev()?[['workshops', (typeof db!=='undefined'&&db.settings&&db.settings.uiLang==='ar')?'الورش':'Werkstätten'],['shopAdmin', (t('shopAdmin')!=='shopAdmin'&&t('shopAdmin'))||'Shop'],['supplierOrders', (t('supplierOrders')!=='supplierOrders'&&t('supplierOrders'))||'Lieferantenbestellungen']]:[]);
 }
 
 // Login-unification (2026-11-13): login is now a direct Supabase sign-in
@@ -68,7 +68,7 @@ const NAV_ICONS={dashboard:'M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z',
  expenses:'M4 7h16v11H4zM4 11h16M8 15h3',journal:'M5 4h13v16H5zM9 4v16M12 9h3M12 13h3',cashbook:'M3 6h18v13H3zM3 10h18M7 15h3',reports:'M4 20V10M10 20V4M16 20v-7M21 20H3',
  integrations:'M9 7H6a4 4 0 0 0 0 8h3M15 7h3a4 4 0 0 1 0 8h-3M8 11h8',audit:'M12 3l8 3v6c0 4.500-3.200 7.800-8 9-4.800-1.200-8-4.500-8-9V6zM9 12l2 2 4-4',help:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.700.400-1 1-1 1.700M12 17h.01',
  settings:'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12l2-1-2-3.500-2 .700-1.700-1L15 5h-4l-.300 2.200-1.700 1-2-.700L5 11l2 1v2l-2 1 2 3.500 2-.700 1.700 1L11 21h4l.300-2.200 1.700-1 2 .700 2-3.500-2-1z',
- studio:'M8 8l-4 4 4 4M16 8l4 4-4 4M13 5l-2 14',shopAdmin:'M4 9l1.500-5h13L20 9M4 9v11h16V9M4 9h16M9 20v-6h6v6',supplierOrders:'M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19.500h.01M17 19.500h.01',shop:'M14 6l4 4-9 9H5v-4zM13 7l4 4'};
+ studio:'M8 8l-4 4 4 4M16 8l4 4-4 4M13 5l-2 14',shopAdmin:'M4 9l1.500-5h13L20 9M4 9v11h16V9M4 9h16M9 20v-6h6v6',workshops:'M3 21V9l6-4v4l6-4v4l6-4v16zM7 21v-5h4v5M15 13h2M15 17h2',supplierOrders:'M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19.500h.01M17 19.500h.01',shop:'M14 6l4 4-9 9H5v-4zM13 7l4 4'};
 function navIcon(k){ const d=NAV_ICONS[k]||'M5 12h14'; return '<svg class="nav-ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>'; }
 const D26_TEXT={de:{newJob:'Neuer Auftrag',dueToday:'heute angenommen',waitParts:'wartet auf Teile',openInv:'Offene Rechnungen',unpaidN:'Rechnungen unbezahlt',jobsToday:'Fahrzeuge in der Werkstatt',allJobs:'Alle Aufträge',veh:'FAHRZEUG',cust:'KUNDE',work:'ARBEIT',status:'STATUS',quick:'SCHNELL STARTEN',qInv:'Neue Rechnung',qCust:'Kunde anlegen',qVeh:'Fahrzeug anlegen / Fahrzeugschein scannen',qShop:'Teile bei Teiltool bestellen',unpaid:'UNBEZAHLTE RECHNUNGEN',noUnpaid:'Keine offenen Rechnungen.',allInv:'Alle Rechnungen'},
  ar:{newJob:'أمر جديد',dueToday:'استُلمت اليوم',waitParts:'بانتظار القطع',openInv:'فواتير مفتوحة',unpaidN:'فواتير غير مدفوعة',jobsToday:'السيارات في الورشة',allJobs:'كل الأوامر',veh:'السيارة',cust:'الزبون',work:'العمل',status:'الحالة',quick:'بدء سريع',qInv:'فاتورة جديدة',qCust:'إضافة زبون',qVeh:'إضافة سيارة / مسح الرخصة',qShop:'طلب قطع من Teiltool',unpaid:'فواتير غير مدفوعة',noUnpaid:'لا توجد فواتير مفتوحة.',allInv:'كل الفواتير'}};
@@ -1667,6 +1667,42 @@ function newWorkshopModal(){
   });
 }
 window.newWorkshopModal=newWorkshopModal;
+// Everything of one workshop as a file on this device (also taken automatically before a restore).
+function downloadWorkshopFile(cid, tag){
+  const pack=workshopPack(cid);
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(pack,null,2)],{type:'application/json'}));
+  a.download='werkpilot-werkstatt-'+cid+'-'+(tag?tag+'-':'')+new Date().toISOString().slice(0,10)+'.json';
+  a.click();
+}
+// Settings > "Cloud-Sicherungen": the daily snapshots of this workshop, save now, restore one.
+async function cloudBackupsModal(){
+  const ar=db.settings.uiLang==='ar', T=(de,a)=>ar?a:de;
+  const cid=session.company.id;
+  modal(T('Cloud-Sicherungen','النسخ الاحتياطية السحابية'),`<p class="hint">${T('Jeden Tag wird die ganze Werkstatt (Kunden, Fahrzeuge, Aufträge, Rechnungen, Einstellungen) automatisch in der Cloud gesichert. 30 Tage bleiben erhalten.','كل يوم تُحفظ الورشة كاملة (الزبائن، السيارات، الطلبات، الفواتير، الإعدادات) تلقائياً في السحابة. تبقى 30 يوماً.')}</p>
+    <div class="toolbar"><button type="button" class="btn primary small" id="cbNow">${T('Jetzt sichern','احفظ الآن')}</button></div>
+    <div id="cbList" class="muted" style="margin-top:10px">${T('Lädt …','جارٍ التحميل …')}</div>`,()=>closeModal(),t('closeBtn'));
+  const fill=async()=>{
+    const list=await listWorkshopBackups(cid), box=$('#cbList'); if(!box) return;
+    if(!list){ box.textContent=T('Die Sicherungen konnten nicht geladen werden.','تعذّر تحميل النسخ.'); return; }
+    if(!list.length){ box.textContent=T('Noch keine Sicherung.','لا توجد نسخة بعد.'); return; }
+    box.classList.remove('muted');
+    box.innerHTML='<table class="wsa-t">'+list.map(b=>`<tr><td>${esc(new Date(b.taken_at).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}))}</td>
+      <td class="muted">${backupCountsTotal(b.counts)} ${T('Datensätze','سجلات')}</td>
+      <td><button type="button" class="btn small" data-cb="${b.id}">${T('Wiederherstellen','استرجاع')}</button></td></tr>`).join('')+'</table>';
+    box.querySelectorAll('[data-cb]').forEach(btn=>btn.onclick=()=>{
+      const b=list.find(x=>String(x.id)===btn.dataset.cb);
+      modal(T('Sicherung wiederherstellen','استرجاع النسخة'),`<div class="alert">${T('Alle Daten dieser Werkstatt auf diesem Gerät werden durch den Stand der Sicherung ersetzt. Der jetzige Stand wird vorher als Datei heruntergeladen.','كل بيانات هذه الورشة على هذا الجهاز ستُستبدل بحالة النسخة. الحالة الحالية تُنزَّل كملف قبل ذلك.')}</div>
+        <p><b>${esc(new Date(b.taken_at).toLocaleString('de-DE'))}</b> · ${backupCountsTotal(b.counts)} ${T('Datensätze','سجلات')}</p>`,async()=>{
+        const ok=await restoreWorkshopBackup(cid,b.id); closeModal();
+        toast(ok?T('Wiederhergestellt.','تم الاسترجاع.'):T('Die Wiederherstellung hat nicht geklappt. Es wurde nichts geändert.','فشل الاسترجاع. لم يتغير شيء.'));
+        if(ok) render();
+      },T('Wiederherstellen','استرجاع'));
+    });
+  };
+  if($('#cbNow')) $('#cbNow').onclick=async()=>{ const b=$('#cbNow'); b.disabled=true; const ok=await backupWorkshopToCloud(true); b.disabled=false; toast(ok?t('saved'):T('Die Sicherung hat nicht geklappt.','فشل الحفظ.')); fill(); };
+  fill();
+}
 // Logo files are scaled down in the browser (never uploaded anywhere): at most 900 x 360 px,
 // PNG keeps its transparent background, everything else becomes JPEG.
 function logoFit(w,h,maxW,maxH){ const k=Math.min(1,maxW/w,maxH/h); return {w:Math.max(1,Math.round(w*k)),h:Math.max(1,Math.round(h*k))}; }
@@ -1753,6 +1789,7 @@ function settings(){
   <button class="btn" id="exportData">${t('backup')}</button>
   <button class="btn" id="exportCo">${t('exportWs')||t('backup')}</button>
   <button class="btn" id="syncCloud">${t('sync')}</button>
+  ${canEdit()?`<button class="btn" id="cloudBackups">${(db.settings.uiLang==='ar')?'النسخ الاحتياطية السحابية':'Cloud-Sicherungen'}</button>`:''}
   <button class="btn bad" id="reset">${t('reset')}</button>
  </div>
  </div>`;
@@ -1812,17 +1849,8 @@ function settings(){
   }catch(e){ console.error(e); toast((e&&e.message)||t('saveFail')||'Save failed'); }
  };
  if($('#addWsSet')) $('#addWsSet').onclick=newWorkshopModal;
- if($('#exportCo')) $('#exportCo').onclick=()=>{
-   const cid=session.company.id;
-   const pack={company:session.company, exportedAt:new Date().toISOString(),
-     customers:companyRows('customers'), vehicles:companyRows('vehicles'), repairs:companyRows('repairs'),
-     invoices:companyRows('invoices'), purchases:companyRows('purchases'), inventory:companyRows('inventory'),
-     employees:companyRows('employees'), expenses:companyRows('expenses'), appointments:companyRows('appointments')};
-   const a=document.createElement('a');
-   a.href=URL.createObjectURL(new Blob([JSON.stringify(pack,null,2)],{type:'application/json'}));
-   a.download='tst-workshop-'+cid+'-'+new Date().toISOString().slice(0,10)+'.json';
-   a.click(); toast(t('exported')+' '+cid);
- };
+ if($('#cloudBackups')) $('#cloudBackups').onclick=()=>cloudBackupsModal();
+ if($('#exportCo')) $('#exportCo').onclick=()=>{ downloadWorkshopFile(session.company.id); toast(t('exported')+' '+session.company.id); };
  $('#exportData').onclick=()=>{
   const blob=new Blob([JSON.stringify(db,null,2)],{type:'application/json'});
   const a=document.createElement('a');
