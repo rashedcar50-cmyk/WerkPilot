@@ -469,11 +469,26 @@ async function upsertInvoiceCloud(inv){
     }
   }catch(e){console.warn(e); markSyncError(inv,e.message)}
 }
+// Gross, net and VAT of an expense (older entries only have the gross amount: VAT 0 until someone enters the rate).
+function expenseAmounts(x){
+  const total=Number(x.total_amount||x.amount||0), tax=Number(x.tax_amount||0);
+  const net=(x.net_amount!==undefined&&x.net_amount!=='')?Number(x.net_amount):Math.round((total-tax)*100)/100;
+  return {total, tax, net};
+}
+// Gross amount and VAT rate -> net and VAT (rounded to cents).
+function splitGross(total, rate){
+  total=Number(total)||0; rate=Number(rate)||0;
+  const net=Math.round(total/(1+rate/100)*100)/100;
+  return {net, tax:Math.round((total-net)*100)/100, total:Math.round(total*100)/100};
+}
+async function deleteExpenseCloud(x){
+  try{ const sb=window.supabaseClient; if(!sb||!x||!x.cloudId) return; const {error}=await sb.from('expenses').delete().eq('id',x.cloudId); if(error) console.warn('deleteExpense',error.message); }catch(e){ console.warn(e); }
+}
 async function upsertExpenseCloud(x){
   try{
     const sb=window.supabaseClient; if(!sb) return;
     const syncedAt = syncTimestamp(x);
-    const row={company_id:x.companyId||'de',category:x.category||'',description:x.note||x.description||'',expense_date:x.date||new Date().toISOString().slice(0,10),net_amount:Number(x.amount||0),tax_amount:0,total_amount:Number(x.amount||0),notes:x.note||'',updated_at:syncedAt};
+    const row={company_id:x.companyId||'de',category:x.category||'',description:x.note||x.description||'',expense_date:x.date||new Date().toISOString().slice(0,10),net_amount:expenseAmounts(x).net,tax_amount:expenseAmounts(x).tax,total_amount:expenseAmounts(x).total,payment_method:x.payment_method||'',receipt_number:x.receipt_number||'',metadata:{supplier_name:x.supplier_name||'',taxRate:x.taxRate===undefined?null:x.taxRate},notes:x.note||'',updated_at:syncedAt};
     if(x.cloudId){
       const {error}=await sb.from('expenses').update(row).eq('id',x.cloudId);
       if(error){ console.warn('upsertExpense',error.message); markSyncError(x,error.message); } else { x.updatedAt=syncedAt; markSyncOk(x); }
@@ -492,7 +507,9 @@ async function loadExpensesFromCloud(){
     const localWon = mergeByCompany('expenses', data.map(r=>({
       id:'ex_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
       category:r.category||'', note:r.notes||r.description||'', date:r.expense_date||'',
-      amount:Number(r.total_amount||0), updatedAt:r.updated_at||''
+      amount:Number(r.total_amount||0), total_amount:Number(r.total_amount||0), net_amount:Number(r.net_amount||0), tax_amount:Number(r.tax_amount||0),
+      payment_method:r.payment_method||'', receipt_number:r.receipt_number||'', supplier_name:(r.metadata&&r.metadata.supplier_name)||'',
+      taxRate:(r.metadata&&r.metadata.taxRate!=null)?Number(r.metadata.taxRate):undefined, updatedAt:r.updated_at||''
     })));
     repushLocalWinners(localWon, upsertExpenseCloud);
     return true;
@@ -677,6 +694,7 @@ function workshopPack(cid){
     const rows=db[k].filter(r=>r&&r.companyId===cid);
     if(rows.length) pack[k]=JSON.parse(JSON.stringify(rows));
   });
+  if(db.cashBooks && db.cashBooks[cid]) pack.cashBook=JSON.parse(JSON.stringify(db.cashBooks[cid]));
   // Large pictures are not part of the backup (same limit as the device storage).
   (pack.vehicles||[]).forEach(v=>{ if((v.photo||'').length>24000) v.photo=''; });
   (pack.repairs||[]).forEach(r=>{ (r.photos||[]).forEach(p=>{ if(p&&p.url&&String(p.url).length>24000) p.url=''; }); });
@@ -702,6 +720,12 @@ function applyWorkshopPack(store, cid, pack){
     if(!Array.isArray(store[k])) store[k]=[];
     store[k]=store[k].concat(pack[k].filter(r=>r&&r.companyId===cid));
   });
+  // The cash book never goes back: a snapshot only fills it when the device has fewer entries than the snapshot.
+  if(pack && pack.cashBook && Array.isArray(pack.cashBook.entries)){
+    store.cashBooks=store.cashBooks||{};
+    const cur=store.cashBooks[cid];
+    if(!cur || !(cur.entries||[]).length || (cur.entries||[]).length<pack.cashBook.entries.length) store.cashBooks[cid]=pack.cashBook;
+  }
   const co=(store.companies||[]).find(c=>c.id===cid);
   if(co && pack && pack.company && pack.company.profile) co.profile=Object.assign({}, pack.company.profile, {_updatedAt:new Date().toISOString()});
   return store;

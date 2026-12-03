@@ -20,6 +20,7 @@ function nav(){
   ['dashboard', t('dash')],['customers', t('customers')],['vehicles', t('vehicles')],['repairs', t('repairs')],['appointments', t('appointments')],
   ['estimates', t('estimates')],['invoices', t('invoices')],['purchases', t('purchases')],
   ['inventory', t('inventory')],['employees', t('employees')],['expenses', t('expenses')],
+  ['taxbook', (typeof db!=='undefined'&&db.settings&&db.settings.uiLang==='ar')?'المحاسبة الضريبية':'Steuerbuchhaltung'],
   ['journal', t('journal')],['cashbook', 'Kassenbuch'],['reports', t('reports')],['integrations', t('integrations')],
   ['audit', t('audit')],['help', t('help')||'Hilfe'],['settings', t('settings')],['studio', t('studio')]
  ].concat(typeof isDev==='function'&&isDev()?[['workshops', (typeof db!=='undefined'&&db.settings&&db.settings.uiLang==='ar')?'الورش':'Werkstätten'],['shopAdmin', (t('shopAdmin')!=='shopAdmin'&&t('shopAdmin'))||'Shop'],['supplierOrders', (t('supplierOrders')!=='supplierOrders'&&t('supplierOrders'))||'Lieferantenbestellungen']]:[]);
@@ -65,7 +66,7 @@ const NAV_ICONS={dashboard:'M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z',
  vehicles:'M5 16l1.5-5.5A2 2 0 0 1 8.4 9h7.2a2 2 0 0 1 1.9 1.500L19 16M4 16h16v3H4zM7.5 19v1.500M16.5 19v1.500',repairs:'M4 5h16v14H4zM4 10h16M9 5v14',
  appointments:'M5 5h14v15H5zM5 10h14M9 3v4M15 3v4',estimates:'M6 3h9l4 4v14H6zM9 12h7M9 16h4',invoices:'M6 3h9l4 4v14H6zM9 12h7M9 16h7M9 8h3',
  purchases:'M3 4h2l2.5 11h10L20 7H6.5M9 19.500h.01M17 19.500h.01',inventory:'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8',employees:'M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM2.500 20c0-3.500 3-5 6.500-5s6.500 1.500 6.500 5M17 11a3 3 0 1 0-1-5.800M18 15c2.200.4 3.500 1.800 3.500 4.500',
- expenses:'M4 7h16v11H4zM4 11h16M8 15h3',journal:'M5 4h13v16H5zM9 4v16M12 9h3M12 13h3',cashbook:'M3 6h18v13H3zM3 10h18M7 15h3',reports:'M4 20V10M10 20V4M16 20v-7M21 20H3',
+ expenses:'M4 7h16v11H4zM4 11h16M8 15h3',taxbook:'M6 3h12v18H6zM9 7h6M9 11h2M13 11h2M9 15h2M13 15h2',journal:'M5 4h13v16H5zM9 4v16M12 9h3M12 13h3',cashbook:'M3 6h18v13H3zM3 10h18M7 15h3',reports:'M4 20V10M10 20V4M16 20v-7M21 20H3',
  integrations:'M9 7H6a4 4 0 0 0 0 8h3M15 7h3a4 4 0 0 1 0 8h-3M8 11h8',audit:'M12 3l8 3v6c0 4.500-3.200 7.800-8 9-4.800-1.200-8-4.500-8-9V6zM9 12l2 2 4-4',help:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.700.400-1 1-1 1.700M12 17h.01',
  settings:'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12l2-1-2-3.500-2 .700-1.700-1L15 5h-4l-.300 2.200-1.700 1-2-.700L5 11l2 1v2l-2 1 2 3.500 2-.700 1.700 1L11 21h4l.300-2.200 1.700-1 2 .700 2-3.500-2-1z',
  studio:'M8 8l-4 4 4 4M16 8l4 4-4 4M13 5l-2 14',shopAdmin:'M4 9l1.500-5h13L20 9M4 9v11h16V9M4 9h16M9 20v-6h6v6',workshops:'M3 21V9l6-4v4l6-4v4l6-4v16zM7 21v-5h4v5M15 13h2M15 17h2',supplierOrders:'M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19.500h.01M17 19.500h.01',shop:'M14 6l4 4-9 9H5v-4zM13 7l4 4'};
@@ -1043,6 +1044,8 @@ function purchaseManualModal(){
       <div class="field"><label>${t('invNum')}</label><input id="p_inv"></div>
       <div class="field"><label>${t('date')}</label><input id="p_date" class="latnum" lang="de" inputmode="numeric" value="${new Date().toISOString().slice(0,10)}" placeholder="2026-09-01"></div>
       <div class="field"><label>${t('total')}</label><input id="p_total" class="latnum" inputmode="decimal" lang="de" step="0.01" value="0"></div>
+      <div class="field"><label>${db.settings.uiLang==='ar'?'ضريبة القيمة المضافة (من الإجمالي)':'Umsatzsteuer (im Betrag enthalten)'}</label>
+        <select id="p_rate"><option value="19">19 %</option><option value="7">7 %</option><option value="0">0 %</option></select></div>
       <div class="field"><label>${t('status')}</label>
         <select id="p_status">
           <option value="pending">${t('pending')}</option>
@@ -1064,8 +1067,9 @@ function purchaseManualModal(){
       invoice_number: $('#p_inv').value.trim(),
       date: $('#p_date').value || new Date().toISOString().slice(0,10),
       total_amount: total,
-      subtotal: total,
-      tax_amount: 0,
+      subtotal: splitGross(total, Number($('#p_rate').value)).net,
+      tax_amount: splitGross(total, Number($('#p_rate').value)).tax,
+      taxRate: Number($('#p_rate').value),
       payment_status: $('#p_status').value,
       notes: $('#p_notes').value.trim(),
       receipt_url: ''
@@ -1408,12 +1412,64 @@ function employees(){
  table([t('name'),t('roleJob'),t('phone'),t('salary')],rows.map(x=>[esc(x.name),esc(x.role),esc(x.phone||'-'),money(x.salary)]));
  $('#add').onclick=()=>simpleModal(t('newEmployee'),[['name',t('name')],['role',t('roleJob')],['phone',t('phone')],['salary',t('salary'),'number']],o=>{o.companyId=session.company.id;o.id=id('e');db.employees.push(o);save();audit('employee.create',o.name);render()});
 }
+// Expense categories as a tax advisor books them (owner 03.12.2026: expenses, purchase invoices and miscellaneous).
+const EXPENSE_CATS=['Miete / Pacht','Strom, Wasser, Heizung','Versicherungen','Werkzeug & Geräte','Werkstattbedarf','Fahrzeugkosten','Telefon / Internet','Büro & Software','Werbung','Gebühren & Beiträge','Steuerberatung','Bewirtung','Entsorgung','Löhne / Fremdleistung','Sonstiges'];
 function expenses(){
- const rows=companyRows('expenses');
+ const rows=companyRows('expenses').slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+ const sum=k=>rows.reduce((a,x)=>a+expenseAmounts(x)[k],0);
+ const ar=db.settings.uiLang==='ar', T=(de,a)=>ar?a:de;
 $('#content').innerHTML=head(t('expensesTitle'),`<button class="btn primary" id="scanExpense">📷 ${t('scanBill')}</button> <button class="btn primary" id="add">${t('newExpense')}</button>`)+
- table([t('date'),t('statement'),t('amount'),t('category')],rows.map(x=>[esc(x.date),esc(x.note),money(x.amount),esc(x.category)]));
- $('#add').onclick=()=>simpleModal(t('newExpense'),[['date',t('date'),'date'],['note',t('statement')],['amount',t('amount'),'number'],['category',t('category')]],o=>{o.companyId=session.company.id;o.id=id('x');db.expenses.push(o);db.journal.push({id:id('j'),companyId:session.company.id,date:o.date||todayISO(),account:t('expenses'),debit:Number(o.amount||0),credit:0,note:o.note});save();if(typeof upsertExpenseCloud==='function')upsertExpenseCloud(o);audit('expense.create',o.note);render()});
+ `<div class="grid" style="margin-bottom:14px">
+   <div class="card"><div class="muted">${T('Netto','الصافي')}</div><div class="metric">${money(sum('net'))}</div></div>
+   <div class="card"><div class="muted">${T('Vorsteuer','ضريبة المشتريات')}</div><div class="metric">${money(sum('tax'))}</div></div>
+   <div class="card"><div class="muted">${T('Brutto','الإجمالي')}</div><div class="metric">${money(sum('total'))}</div></div>
+ </div>`+
+ table([t('date'),T('Empfänger','المستلم'),t('statement'),t('category'),T('Netto','الصافي'),T('USt','الضريبة'),T('Brutto','الإجمالي'),t('action')],rows.map(x=>{ const a=expenseAmounts(x); return [esc(x.date),esc(x.supplier_name||'—'),esc(x.note)+(x.receipt_number?' · '+esc(x.receipt_number):''),esc(x.category),money(a.net),(x.taxRate===undefined&&!a.tax)?'<span class="badge warn">?</span>':money(a.tax),money(a.total),
+   canEdit()?`<button class="btn small" onclick="editExpense('${x.id}')">${t('edit')}</button> <button class="btn small bad" onclick="deleteExpense('${x.id}')">${t('deleteBtn')}</button>`:'']; }),'expenses');
+ $('#add').onclick=()=>expenseModal();
 $('#scanExpense').onclick=scanExpenseDocument;
+}
+// "1.234,50", "1234,5" and "1234.50" all mean the same amount.
+function parseAmount(v){ v=String(v==null?'':v).trim().replace(/[^\d.,-]/g,''); if(v.includes(',')) v=v.replace(/\./g,'').replace(',','.'); return Math.round((Number(v)||0)*100)/100; }
+function editExpense(xid){ const x=db.expenses.find(e=>e.id===xid); if(x) expenseModal(x); }
+function deleteExpense(xid){
+  const x=db.expenses.find(e=>e.id===xid); if(!x) return;
+  askConfirm(t('deleteBtn')+': '+(x.note||''), money(expenseAmounts(x).total), ()=>{
+    deleteExpenseCloud(x); db.expenses=db.expenses.filter(e=>e.id!==xid);
+    audit('expense.delete',(x.date||'')+' '+(x.note||'')+' '+expenseAmounts(x).total); save(); render(); toast(t('deleted'));
+  });
+}
+window.editExpense=editExpense; window.deleteExpense=deleteExpense;
+// One expense with everything the bookkeeping needs: date, who was paid, receipt number, text, category,
+// gross amount with VAT rate (net and VAT are calculated) and how it was paid.
+function expenseModal(existing){
+  const x=existing||{}, ar=db.settings.uiLang==='ar', T=(de,a)=>ar?a:de;
+  const rate=x.taxRate===undefined?19:Number(x.taxRate), tot=existing?expenseAmounts(x).total:'';
+  const cats=EXPENSE_CATS.includes(x.category||'')||!x.category?EXPENSE_CATS:[x.category].concat(EXPENSE_CATS);
+  modal(existing?t('edit'):t('newExpense'),`<div class="form-grid">
+    <div class="field"><label>${t('date')}</label><input id="xDate" class="latnum" lang="de" inputmode="numeric" value="${esc(x.date||todayISO())}" placeholder="2026-09-01"></div>
+    <div class="field"><label>${T('Empfänger / Lieferant','المستلم / المورّد')}</label><input id="xSupp" value="${esc(x.supplier_name||'')}"></div>
+    <div class="field"><label>${T('Belegnummer','رقم الإيصال')}</label><input id="xNo" dir="ltr" value="${esc(x.receipt_number||'')}"></div>
+    <div class="field"><label>${t('category')}</label><select id="xCat">${cats.map(c=>`<option ${c===(x.category||'Sonstiges')?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
+    <div class="field span2"><label>${t('statement')}</label><input id="xNote" value="${esc(x.note||'')}"></div>
+    <div class="field"><label>${T('Betrag brutto','المبلغ الإجمالي')}</label><input id="xTotal" class="latnum" inputmode="decimal" lang="de" value="${esc(String(tot).replace('.',','))}"></div>
+    <div class="field"><label>${T('Umsatzsteuer','ضريبة القيمة المضافة')}</label><select id="xRate"><option value="19" ${rate===19?'selected':''}>19 %</option><option value="7" ${rate===7?'selected':''}>7 %</option><option value="0" ${rate===0?'selected':''}>0 % / ${T('keine','بدون')}</option></select></div>
+    <div class="field"><label>${T('Zahlungsart','طريقة الدفع')}</label><select id="xPay">${[['bank',T('Überweisung / Lastschrift','تحويل بنكي')],['card',T('Karte','بطاقة')],['cash',T('Bar','نقداً')]].map(o=>`<option value="${o[0]}" ${(x.payment_method||'bank')===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select></div>
+    <div class="field"><label>${T('Netto / Vorsteuer','الصافي / الضريبة')}</label><div class="hint" id="xSplit" style="padding-top:10px">—</div></div>
+  </div>`,()=>{
+    const total=parseAmount($('#xTotal').value);
+    const note=$('#xNote').value.trim()||$('#xSupp').value.trim();
+    if(!note) return toast(t('needName'));
+    if(!(total>0)) return toast(t('needQtyPrice'));
+    const sp=splitGross(total, Number($('#xRate').value));
+    const o=Object.assign({}, x, {id:x.id||id('x'), companyId:x.companyId||session.company.id, date:$('#xDate').value.trim()||todayISO(), note, category:$('#xCat').value,
+      supplier_name:$('#xSupp').value.trim(), receipt_number:$('#xNo').value.trim(), taxRate:Number($('#xRate').value), amount:sp.total, total_amount:sp.total, net_amount:sp.net, tax_amount:sp.tax, payment_method:$('#xPay').value});
+    if(existing){ const i=db.expenses.findIndex(e=>e.id===x.id); if(i>=0) db.expenses[i]=o; audit('expense.update',o.note+' '+o.total_amount); }
+    else { db.expenses.push(o); db.journal.push({id:id('j'),companyId:session.company.id,date:o.date,account:t('expenses'),debit:sp.total,credit:0,note:o.note}); audit('expense.create',o.note); }
+    save(); if(typeof upsertExpenseCloud==='function') upsertExpenseCloud(o); closeModal(); render();
+  });
+  const show=()=>{ const v=parseAmount($('#xTotal').value), sp=splitGross(v, Number($('#xRate').value)); if($('#xSplit')) $('#xSplit').textContent=money(sp.net)+' / '+money(sp.tax); };
+  $('#xTotal').oninput=show; $('#xRate').onchange=show; show();
 }
    async function scanExpenseDocument(){
 modal(t('scanExp'),`
@@ -1473,6 +1529,7 @@ String(ai.total_amount||ai.net_amount||'0')
 .replace(/[^\d.-]/g,'')
 )||0;
 
+const scanNum=v=>Number(String(v||'0').replace(',','.').replace(/[^\d.-]/g,''))||0;
 const expense={
 id:id('x'),
 companyId:session.company.id,
@@ -1481,9 +1538,9 @@ note:ai.description||ai.supplier_name||t('expenseDefault'),
 amount:amount,
 category:ai.category||t('expenseDefault'),
 supplier_name:ai.supplier_name||'',
-net_amount:ai.net_amount||'',
-tax_amount:ai.tax_amount||'',
-total_amount:ai.total_amount||'',
+net_amount:scanNum(ai.net_amount)||(amount-scanNum(ai.tax_amount)),
+tax_amount:scanNum(ai.tax_amount),
+total_amount:amount,
 payment_method:ai.payment_method||'',
 receipt_number:ai.receipt_number||'',
 notes:ai.notes||''
