@@ -284,6 +284,7 @@ function save(immediate){
   // write fires ~80ms later. flushRows() itself is O(1), so there is no
   // performance reason to debounce it along with the disk write.
   flushRows();
+  if(typeof noteWorkshopProfileChange==='function') noteWorkshopProfileChange();
   if(immediate){ if(_saveTimer) clearTimeout(_saveTimer); persistNow(); return; }
   if(_saveTimer) clearTimeout(_saveTimer);
   _saveTimer=setTimeout(persistNow, 80);
