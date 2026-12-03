@@ -1,0 +1,205 @@
+// Owner page "Shop": orders and customers of the Teiltool shop without opening Shopify.
+// Everything comes from the company's own server, which answers the platform owner only (checked there
+// with the cloud login); workshops using WerkPilot never see this page. Nothing is stored on the device.
+(function(){
+  const API='https://teiltool-fahrzeugsuche.onrender.com';
+  const state={tab:'orders',filter:'open',q:'',cq:'',orders:null,next:null,customers:null,cnext:null,overview:null,loading:false,error:''};
+  // Page texts: German, with Arabic for the owner's interface language.
+  const AR={shopAdmin:'المتجر',saOverview:'نظرة عامة',saOrders:'الطلبات',saCustomers:'الزبائن',saToday:'طلبات اليوم',saTodaySum:'مبيعات اليوم',
+    saOpen:'مفتوحة',saUnpaid:'غير مدفوعة',saDone:'منجزة',saCancelled:'ملغاة',saAll:'الكل',saSearch:'بحث (رقم الطلب، الاسم، البريد)',
+    saCSearch:'بحث (الاسم، البريد، الهاتف، TT-…)',saMore:'المزيد',saReload:'تحديث',saLoading:'جارٍ التحميل …',saNone:'لا شيء هنا.',
+    saOrder:'الطلب',saDate:'التاريخ',saCustomer:'الزبون',saTotal:'المبلغ',saPay:'الدفع',saShip:'التنفيذ',saDelivery:'التسليم',
+    saPickup:'استلام من المحل',saItems:'القطع',saQty:'العدد',saOpenQty:'متبقٍ',saPrice:'السعر',saNote:'ملاحظة',
+    saShipTo:'عنوان التوصيل',saBillTo:'عنوان الفاتورة',saTracking:'رقم التتبع',saCarrier:'شركة الشحن',saNotify:'أرسل إيميلاً للزبون',
+    saReady:'جاهز للاستلام',saPickedUp:'تم الاستلام',saShipped:'تم الشحن',saPaid:'تم الدفع (نقداً)',saCancel:'إلغاء الطلب',
+    saReason:'السبب',saRefund:'أعد المبلغ المدفوع للزبون',saDoneMsg:'تم.',saOrders2:'طلبات',saSpent:'مجموع المشتريات',saNr:'رقم الزبون',
+    saSince:'زبون منذ',saNewsletter:'النشرة البريدية',saYes:'نعم',saNo:'لا',saDelete:'حذف الزبون',saErase:'حذف بياناته الشخصية (DSGVO)',
+    saDeleteAsk:'حذف هذا الزبون نهائياً؟ ممكن فقط إذا لم يكن له طلبات.',saEraseAsk:'طلب حذف البيانات الشخصية لهذا الزبون؟ ينفّذه Shopify خلال أيام ولا يمكن التراجع.',
+    saScope:'يجب أولاً منح تطبيق «Teiltool WerkPilot» صلاحية الطلبات في Shopify. الأزرار تعمل بعد ذلك.',saLogin:'سجّل الدخول بحساب السحابة أولاً.',
+    saSetup:'الاتصال بالمتجر غير مُعدّ بعد.',saOffline:'الخادم لا يرد. حاول بعد دقيقة.',saTest:'تجريبي',saOpenShopify:'افتح في Shopify',
+    saCustomers2:'عدد الزبائن',saHint:'كل البيانات مباشرة من المتجر. هذه الصفحة تظهر لك فقط.'};
+  const L=(k,de)=>{ try{ const v=t(k); if(v&&v!==k) return v; if(((db.settings||{}).uiLang)==='ar'&&AR[k]) return AR[k]; }catch(e){} return de; };
+  const isAr=()=>{ try{ return ((db.settings||{}).uiLang)==='ar'; }catch(e){ return false; } };
+  const PAY={PENDING:['offen','بانتظار الدفع'],AUTHORIZED:['autorisiert','مُفوَّض'],PAID:['bezahlt','مدفوع'],PARTIALLY_PAID:['teilweise bezahlt','مدفوع جزئياً'],
+    REFUNDED:['erstattet','مُسترد'],PARTIALLY_REFUNDED:['teilw. erstattet','مُسترد جزئياً'],VOIDED:['storniert','ملغى'],EXPIRED:['abgelaufen','منتهي']};
+  const FUL={UNFULFILLED:['offen','غير منفّذ'],FULFILLED:['erledigt','منفّذ'],PARTIALLY_FULFILLED:['teilweise','منفّذ جزئياً'],
+    READY_FOR_PICKUP:['abholbereit','جاهز للاستلام'],IN_PROGRESS:['in Arbeit','قيد التنفيذ'],ON_HOLD:['angehalten','معلّق'],
+    SCHEDULED:['geplant','مجدول'],PENDING_FULFILLMENT:['wartet','بانتظار التنفيذ'],OPEN:['offen','مفتوح'],RESTOCKED:['zurückgelegt','أعيد للمخزون'],PICKED_UP:['abgeholt','تم الاستلام']};
+  const lab=(map,k)=>{ const v=map[k]; return v?(isAr()?v[1]:v[0]):String(k||'').toLowerCase().replace(/_/g,' '); };
+  const eur=m=>{ m=m||{}; try{ return Number(m.amount||0).toLocaleString('de-DE',{style:'currency',currency:m.currency||'EUR'}); }catch(e){ return (m.amount||'0')+' '+(m.currency||''); } };
+  const day=s=>{ try{ return new Date(s).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); }catch(e){ return ''; } };
+  const num=id=>String(id||'').split('/').pop();
+
+  async function api(path,body){
+    let tok='';
+    try{ const s=await window.supabaseClient.auth.getSession(); tok=(s.data&&s.data.session&&s.data.session.access_token)||''; }catch(e){}
+    if(!tok) return {ok:false,status:401,data:null};
+    const ctl=new AbortController(); const tm=setTimeout(()=>ctl.abort(),45000);
+    try{
+      const opt={headers:{Authorization:'Bearer '+tok},signal:ctl.signal};
+      if(body){ opt.method='POST'; opt.headers['Content-Type']='application/json'; opt.body=JSON.stringify(body); }
+      const r=await fetch(API+path,opt); let j=null; try{ j=await r.json(); }catch(e){}
+      return {ok:r.ok,status:r.status,data:j};
+    }catch(e){ return {ok:false,status:0,data:null}; }
+    finally{ clearTimeout(tm); }
+  }
+  function errText(r){
+    if(r.status===409) return L('saScope','Dem Shop-Zugang fehlt noch die Berechtigung für Bestellungen.');
+    if(r.status===401) return L('saLogin','Bitte mit dem Cloud-Konto anmelden.');
+    if(r.status===403) return L('ownerOnly','Nur Inhaber');
+    if(r.status===503) return L('saSetup','Die Verbindung zum Shop ist noch nicht eingerichtet.');
+    if(r.data&&r.data.message&&r.status===422) return r.data.message;
+    return L('saOffline','Der Server antwortet nicht. Bitte in einer Minute erneut versuchen.');
+  }
+  async function loadOverview(){
+    const r=await api('/wp/shop/overview'); if(r.ok) state.overview=r.data; else state.error=errText(r);
+  }
+  async function loadOrders(more){
+    state.loading=true; state.error=''; draw();
+    const p='/wp/shop/orders?filter='+encodeURIComponent(state.filter)+(state.q?'&q='+encodeURIComponent(state.q):'')+(more&&state.next?'&cursor='+encodeURIComponent(state.next):'');
+    const [r]=await Promise.all([api(p), more?null:loadOverview()]);
+    if(r.ok){ state.orders=(more&&state.orders?state.orders:[]).concat(r.data.orders||[]); state.next=r.data.next||null; }
+    else state.error=errText(r);
+    state.loading=false; draw();
+  }
+  async function loadCustomers(more){
+    state.loading=true; state.error=''; draw();
+    const r=await api('/wp/shop/customers?'+(state.cq?'q='+encodeURIComponent(state.cq):'')+(more&&state.cnext?'&cursor='+encodeURIComponent(state.cnext):''));
+    if(r.ok){ state.customers=(more&&state.customers?state.customers:[]).concat(r.data.customers||[]); state.cnext=r.data.next||null; }
+    else state.error=errText(r);
+    state.loading=false; draw();
+  }
+  async function act(body,after){
+    const r=await api('/wp/shop/action',body);
+    if(!r.ok){ toast(errText(r)); return false; }
+    toast(L('saDoneMsg','Erledigt.')); closeModal(); if(after) after(); return true;
+  }
+
+  function stats(){
+    const o=state.overview; if(!o) return '';
+    const box=(n,l)=>`<div class="sa-stat"><b>${esc(String(n))}</b><span>${esc(l)}</span></div>`;
+    return `<div class="sa-stats">${box(o.todayOrders,L('saToday','Bestellungen heute'))}${box(eur({amount:o.todayTotal}),L('saTodaySum','Umsatz heute'))}${box(o.open,L('saOpen','offen'))}${box(o.unpaid,L('saUnpaid','unbezahlt'))}${box(o.customers,L('saCustomers2','Kunden'))}</div>`;
+  }
+  function orderTable(list){
+    if(!list.length) return `<div class="card muted">${L('saNone','Keine Einträge.')}</div>`;
+    return `<div class="table-wrap"><table class="sa-table"><thead><tr><th>${L('saOrder','Bestellung')}</th><th>${L('saDate','Datum')}</th><th>${L('saCustomer','Kunde')}</th><th>${L('saTotal','Betrag')}</th><th>${L('saPay','Zahlung')}</th><th>${L('saShip','Erfüllung')}</th></tr></thead><tbody>`+
+      list.map(o=>`<tr class="sa-row ${o.cancelled?'sa-cancel':''}" data-order="${esc(o.id)}"><td><b>${esc(o.name)}</b>${o.pickup?` <span class="so-pill">${L('saPickup','Abholung')}</span>`:''}${o.test?` <span class="so-pill warn">${L('saTest','Test')}</span>`:''}</td>
+        <td>${esc(day(o.date))}</td><td>${esc(o.customer||'–')}</td><td>${esc(eur(o.total))}</td>
+        <td><span class="so-pill ${o.paid==='PAID'?'ok':'warn'}">${esc(lab(PAY,o.paid))}</span></td><td>${o.cancelled?esc(L('saCancelled','storniert')):esc(lab(FUL,o.fulfilled))}</td></tr>`).join('')+'</tbody></table></div>';
+  }
+  function customerTable(list){
+    if(!list.length) return `<div class="card muted">${L('saNone','Keine Einträge.')}</div>`;
+    return `<div class="table-wrap"><table class="sa-table"><thead><tr><th>${L('saNr','Kundennr.')}</th><th>${L('saCustomer','Kunde')}</th><th>E-Mail</th><th>${L('saOrders2','Bestellungen')}</th><th>${L('saSpent','Umsatz')}</th></tr></thead><tbody>`+
+      list.map(c=>`<tr class="sa-row" data-customer="${esc(c.id)}"><td><b>${esc(c.nr||'–')}</b></td><td>${esc(c.name)}${c.company?`<br><small>${esc(c.company)}</small>`:''}${c.city?`<br><small>${esc(c.city)}</small>`:''}</td>
+        <td>${esc(c.email)}${c.phone?`<br><small>${esc(c.phone)}</small>`:''}</td><td>${esc(String(c.orders||0))}</td><td>${esc(eur(c.spent))}</td></tr>`).join('')+'</tbody></table></div>';
+  }
+  function draw(){
+    const host=document.getElementById('content'); if(!host||session.page!=='shopAdmin') return;
+    const tab=(id,txt)=>`<button class="btn ${state.tab===id?'primary':''}" data-tab="${id}">${esc(txt)}</button>`;
+    const flt=(id,txt)=>`<button class="btn small ${state.filter===id?'primary':'ghost'}" data-filter="${id}">${esc(txt)}</button>`;
+    let body='';
+    if(state.tab==='orders'){
+      body=`<div class="toolbar">${flt('open',L('saOpen','Offen'))}${flt('unpaid',L('saUnpaid','Unbezahlt'))}${flt('done',L('saDone','Erledigt'))}${flt('cancelled',L('saCancelled','Storniert'))}${flt('all',L('saAll','Alle'))}
+        <input id="saQ" placeholder="${esc(L('saSearch','Suche (Bestellnr., Name, E-Mail)'))}" value="${esc(state.q)}" style="min-width:220px"></div>`+
+        (state.orders?orderTable(state.orders):'')+(state.next&&!state.loading?`<button class="btn" id="saMore">${L('saMore','Mehr laden')}</button>`:'');
+    } else {
+      body=`<div class="toolbar"><input id="saCQ" placeholder="${esc(L('saCSearch','Suche (Name, E-Mail, Telefon, TT-…)'))}" value="${esc(state.cq)}" style="min-width:260px"></div>`+
+        (state.customers?customerTable(state.customers):'')+(state.cnext&&!state.loading?`<button class="btn" id="saCMore">${L('saMore','Mehr laden')}</button>`:'');
+    }
+    host.innerHTML=head(L('shopAdmin','Shop'),`<div class="toolbar">${tab('orders',L('saOrders','Bestellungen'))}${tab('customers',L('saCustomers','Kunden'))}<button class="btn" id="saReload" ${state.loading?'disabled':''}>↻ ${L('saReload','Aktualisieren')}</button></div>`)+
+      `<div class="card so-hint">${L('saHint','Alle Daten kommen direkt aus dem Shop. Diese Seite sehen nur Sie.')}</div>`+stats()+
+      (state.error?`<div class="alert bad">${esc(state.error)}</div>`:'')+(state.loading?`<div class="card muted">${L('saLoading','Wird geladen …')}</div>`:'')+body;
+    host.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ state.tab=b.dataset.tab; state.error=''; if(state.tab==='customers'&&!state.customers) loadCustomers(); else draw(); });
+    host.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{ state.filter=b.dataset.filter; loadOrders(); });
+    const re=document.getElementById('saReload'); if(re) re.onclick=()=>state.tab==='orders'?loadOrders():loadCustomers();
+    const q=document.getElementById('saQ'); if(q) q.onkeydown=e=>{ if(e.key==='Enter'){ state.q=q.value.trim(); loadOrders(); } };
+    const cq=document.getElementById('saCQ'); if(cq) cq.onkeydown=e=>{ if(e.key==='Enter'){ state.cq=cq.value.trim(); loadCustomers(); } };
+    const mo=document.getElementById('saMore'); if(mo) mo.onclick=()=>loadOrders(true);
+    const cm=document.getElementById('saCMore'); if(cm) cm.onclick=()=>loadCustomers(true);
+    host.querySelectorAll('[data-order]').forEach(r=>r.onclick=()=>openOrder(r.dataset.order));
+    host.querySelectorAll('[data-customer]').forEach(r=>r.onclick=()=>openCustomer(r.dataset.customer));
+  }
+
+  function addr(a){
+    if(!a) return '–';
+    return [a.name&&'<b>'+esc(a.name)+'</b>',esc(a.company),esc(a.street),esc(a.extra),esc([a.zip,a.city].filter(Boolean).join(' ')),esc(a.country),a.phone&&'Tel. '+esc(a.phone)].filter(Boolean).join('<br>');
+  }
+  async function openOrder(id){
+    modal(L('saOrder','Bestellung'),`<div class="muted">${L('saLoading','Wird geladen …')}</div>`);
+    const r=await api('/wp/shop/order?id='+encodeURIComponent(id));
+    if(!r.ok){ modal(L('saOrder','Bestellung'),`<div class="alert bad">${esc(errText(r))}</div>`); return; }
+    const o=r.data, c=o.customerInfo||{}, open=!o.cancelled&&o.fulfilled!=='FULFILLED';
+    const btn=(k,txt,cls)=>`<button class="btn ${cls||''}" data-act="${k}">${esc(txt)}</button>`;
+    const buttons=o.scopeMissing?`<div class="alert">${esc(L('saScope','Dem Shop-Zugang fehlt noch die Berechtigung für Bestellungen.'))}</div>`:
+      [o.pickup&&open&&o.fulfilled!=='READY_FOR_PICKUP'?btn('ready','📦 '+L('saReady','Abholbereit'),'primary'):'',
+       open&&o.pickup?btn('pickedup','✓ '+L('saPickedUp','Abgeholt'),'ok'):'',
+       open&&!o.pickup?btn('ship','🚚 '+L('saShipped','Versendet'),'primary'):'',
+       !o.cancelled&&o.paid!=='PAID'&&o.paid!=='REFUNDED'?btn('paid','💶 '+L('saPaid','Als bezahlt markieren (bar)')):'',
+       !o.cancelled&&o.fulfilled!=='FULFILLED'?btn('cancel','✕ '+L('saCancel','Stornieren'),'bad'):''].join('');
+    modal(esc(o.name)+' · '+esc(day(o.date)),`
+      <div class="sa-grid">
+        <div><h3>${L('saCustomer','Kunde')}</h3>${c.name?`<b>${esc(c.name)}</b>${c.nr?` · ${esc(c.nr)}`:''}<br>`:''}${esc(c.email||o.email||'')}${(c.phone||o.phone)?'<br>'+esc(c.phone||o.phone):''}</div>
+        <div><h3>${L('saDelivery','Lieferung')}</h3>${o.pickup?'<b>'+L('saPickup','Abholung im Geschäft')+'</b>':esc(o.delivery||'–')}<br>${L('saPay','Zahlung')}: ${esc(lab(PAY,o.paid))} · ${esc((o.payment||[]).join(', '))}<br>${L('saShip','Erfüllung')}: ${o.cancelled?esc(L('saCancelled','storniert')):esc(lab(FUL,o.fulfilled))}</div>
+        <div><h3>${L('saShipTo','Lieferadresse')}</h3>${addr(o.shippingAddress)}</div>
+        <div><h3>${L('saBillTo','Rechnungsadresse')}</h3>${addr(o.billingAddress)}</div>
+      </div>
+      <div class="table-wrap"><table class="sa-table"><thead><tr><th>${L('saItems','Artikel')}</th><th>${L('saQty','Menge')}</th><th>${L('saOpenQty','offen')}</th><th>${L('saPrice','Preis')}</th></tr></thead><tbody>
+      ${(o.lines||[]).map(l=>`<tr><td>${esc(l.name)}<br><small>${esc(l.sku)}</small></td><td>${esc(String(l.qty))}</td><td>${esc(String(l.open))}</td><td>${esc(eur(l.price))}</td></tr>`).join('')}</tbody></table></div>
+      <p class="sa-sum">${L('saTotal','Summe')}: <b>${esc(eur(o.total))}</b>${Number((o.discount||{}).amount)>0?` · Rabatt ${esc(eur(o.discount))}`:''}${Number((o.refunded||{}).amount)>0?` · erstattet ${esc(eur(o.refunded))}`:''}${Number((o.outstanding||{}).amount)>0?` · offen ${esc(eur(o.outstanding))}`:''}</p>
+      ${(o.fulfillments||[]).map(f=>(f.tracking||[]).map(tk=>`<p>${L('saTracking','Sendungsnummer')}: ${tk.url?`<a href="${esc(tk.url)}" target="_blank" rel="noopener">${esc(tk.number)}</a>`:esc(tk.number)} ${esc(tk.company)}</p>`).join('')).join('')}
+      ${o.note?`<p><b>${L('saNote','Notiz')}:</b> ${esc(o.note)}</p>`:''}
+      <div class="toolbar">${buttons}<a class="btn ghost" href="https://admin.shopify.com/store/kfcjjs-ri/orders/${esc(num(o.id))}" target="_blank" rel="noopener">${L('saOpenShopify','In Shopify öffnen')}</a></div>`);
+    const after=()=>loadOrders();
+    document.querySelectorAll('#modalRoot [data-act]').forEach(b=>b.onclick=()=>{
+      const k=b.dataset.act;
+      if(k==='ready') return askConfirm(L('saReady','Abholbereit')+' – '+o.name,L('saNotify','Kunde bekommt eine E-Mail.'),()=>act({action:'ready',id:o.id},after));
+      if(k==='paid') return askConfirm(L('saPaid','Als bezahlt markieren')+' – '+o.name,eur(o.outstanding&&Number(o.outstanding.amount)>0?o.outstanding:o.total),()=>act({action:'paid',id:o.id},after));
+      if(k==='pickedup') return askConfirm(L('saPickedUp','Abgeholt')+' – '+o.name,'',()=>act({action:'fulfill',id:o.id,notify:true},after));
+      if(k==='ship') return shipForm(o,after);
+      if(k==='cancel') return cancelForm(o,after);
+    });
+  }
+  function shipForm(o,after){
+    modal(L('saShipped','Versendet')+' – '+esc(o.name),`<div class="field"><label>${L('saTracking','Sendungsnummer')}</label><input id="saTrk" maxlength="40"></div>
+      <div class="field"><label>${L('saCarrier','Versanddienst')}</label><select id="saCar"><option>DHL</option><option>DPD</option><option>GLS</option><option>Hermes</option><option>UPS</option></select></div>
+      <label><input type="checkbox" id="saNot" checked> ${L('saNotify','Kunden per E-Mail informieren')}</label>`,
+      ()=>act({action:'fulfill',id:o.id,tracking:($('#saTrk').value||'').trim(),carrier:$('#saCar').value,notify:$('#saNot').checked},after),L('saShipped','Versendet'));
+  }
+  function cancelForm(o,after){
+    const paid=['PAID','PARTIALLY_PAID','PARTIALLY_REFUNDED'].indexOf(o.paid)>=0;
+    modal(L('saCancel','Stornieren')+' – '+esc(o.name),`<div class="field"><label>${L('saReason','Grund')}</label><select id="saWhy">
+        <option value="CUSTOMER">Kunde</option><option value="INVENTORY">Ware nicht verfügbar</option><option value="DECLINED">Zahlung abgelehnt</option><option value="FRAUD">Betrug</option><option value="OTHER">Sonstiges</option></select></div>
+      ${paid?`<label><input type="checkbox" id="saRef" checked> ${L('saRefund','Bezahlten Betrag erstatten')} (${esc(eur(o.total))})</label><br>`:''}
+      <label><input type="checkbox" id="saNot" checked> ${L('saNotify','Kunden per E-Mail informieren')}</label>`,
+      ()=>act({action:'cancel',id:o.id,reason:$('#saWhy').value,refund:paid&&!!($('#saRef')&&$('#saRef').checked),notify:$('#saNot').checked},after),L('saCancel','Stornieren'));
+  }
+  async function openCustomer(id){
+    modal(L('saCustomer','Kunde'),`<div class="muted">${L('saLoading','Wird geladen …')}</div>`);
+    const r=await api('/wp/shop/customer?id='+encodeURIComponent(id));
+    if(!r.ok){ modal(L('saCustomer','Kunde'),`<div class="alert bad">${esc(errText(r))}</div>`); return; }
+    const c=r.data;
+    modal(esc(c.name)+(c.nr?' · '+esc(c.nr):''),`
+      <div class="sa-grid">
+        <div><h3>${L('saCustomer','Kunde')}</h3>${esc(c.email)}${c.phone?'<br>'+esc(c.phone):''}<br>${L('saSince','Kunde seit')}: ${esc(day(c.since).slice(0,10))}<br>${L('saNewsletter','Newsletter')}: ${c.newsletter?L('saYes','ja'):L('saNo','nein')}<br>${L('saSpent','Umsatz')}: ${esc(eur(c.spent))}</div>
+        ${(c.addresses||[]).map(a=>`<div><h3>${L('saShipTo','Adresse')}</h3>${addr(a)}</div>`).join('')}
+      </div>
+      ${c.note?`<p><b>${L('saNote','Notiz')}:</b> ${esc(c.note)}</p>`:''}
+      <h3>${L('saOrders','Bestellungen')}</h3>${orderTable(c.orderList||[])}
+      <div class="toolbar">${Number(c.orders)>0?'':`<button class="btn bad" data-cact="delete">${L('saDelete','Kunde löschen')}</button>`}
+        <button class="btn ghost" data-cact="erase">${L('saErase','Personenbezogene Daten löschen (DSGVO)')}</button>
+        <a class="btn ghost" href="https://admin.shopify.com/store/kfcjjs-ri/customers/${esc(num(c.id))}" target="_blank" rel="noopener">${L('saOpenShopify','In Shopify öffnen')}</a></div>`);
+    document.querySelectorAll('#modalRoot [data-order]').forEach(rw=>rw.onclick=()=>openOrder(rw.dataset.order));
+    document.querySelectorAll('#modalRoot [data-cact]').forEach(b=>b.onclick=()=>{
+      const del=b.dataset.cact==='delete';
+      askConfirm(del?L('saDelete','Kunde löschen'):L('saErase','Daten löschen'),(del?L('saDeleteAsk','Diesen Kunden endgültig löschen?'):L('saEraseAsk','Löschung der personenbezogenen Daten beantragen? Nicht umkehrbar.'))+'\n'+c.name,
+        ()=>act({action:del?'delete_customer':'erase_customer',id:c.id},()=>loadCustomers()));
+    });
+  }
+  function pageFn(){
+    if(typeof isDev!=='function'||!isDev()){ toast(L('ownerOnly','Nur Inhaber')); session.page='dashboard'; return render(); }
+    draw();
+    if(!state.orders&&!state.loading) loadOrders();
+  }
+  window.WP=window.WP||{}; WP.pages=WP.pages||{}; WP.pages.shopAdmin=pageFn;
+  WP.ShopAdmin={lab,eur,PAY,FUL,AR};
+})();

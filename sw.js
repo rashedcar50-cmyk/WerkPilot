@@ -1,9 +1,9 @@
-const CACHE='baymeister-v1.54.2';
+const CACHE='baymeister-v1.55.0';
 const PRECACHE=[
   './','./index.html','./manifest.json','./icon.svg','./icon-192.png','./icon-512.png',
-  './css/app.css?v=1.54.2','./i18n.js?v=1.54.2','./supabase-config.js',
-  './js/config.js?v=1.54.2','./js/engine.js?v=1.54.2','./js/core.js?v=1.54.2','./js/autosiastik.js?v=1.54.2','./js/ocr.js?v=1.54.2','./js/cloud.js?v=1.54.2',
-  './js/lookup.js?v=1.54.2','./js/quality.js?v=1.54.2','./js/schein-engine.js?v=1.54.2','./js/schein-wizard.js?v=1.54.2','./js/logo-invoice-data.js?v=1.54.2','./js/invoice-print.js?v=1.54.2','./js/e-invoice.js?v=1.54.2','./js/cash.js?v=1.54.2','./js/teiltool-import.js?v=1.54.2','./js/teiltool-bridge.js?v=1.54.2','./js/supplier-orders.js?v=1.54.2','./js/print.js?v=1.54.2','./js/camera.js?v=1.54.2','./js/customers.js?v=1.54.2','./js/repairs.js?v=1.54.2','./js/invoice-edit.js?v=1.54.2','./js/invoice-lifecycle.js?v=1.54.2','./js/auth.js?v=1.54.2','./js/app.js?v=1.54.2','./logo-app.jpg','./logo-invoice.jpg'
+  './css/app.css?v=1.55.0','./i18n.js?v=1.55.0','./supabase-config.js',
+  './js/config.js?v=1.55.0','./js/engine.js?v=1.55.0','./js/core.js?v=1.55.0','./js/autosiastik.js?v=1.55.0','./js/ocr.js?v=1.55.0','./js/cloud.js?v=1.55.0',
+  './js/lookup.js?v=1.55.0','./js/quality.js?v=1.55.0','./js/schein-engine.js?v=1.55.0','./js/schein-wizard.js?v=1.55.0','./js/logo-invoice-data.js?v=1.55.0','./js/invoice-print.js?v=1.55.0','./js/e-invoice.js?v=1.55.0','./js/cash.js?v=1.55.0','./js/teiltool-import.js?v=1.55.0','./js/teiltool-bridge.js?v=1.55.0','./js/supplier-orders.js?v=1.55.0','./js/shop-admin.js?v=1.55.0','./js/print.js?v=1.55.0','./js/camera.js?v=1.55.0','./js/customers.js?v=1.55.0','./js/repairs.js?v=1.55.0','./js/invoice-edit.js?v=1.55.0','./js/invoice-lifecycle.js?v=1.55.0','./js/auth.js?v=1.55.0','./js/app.js?v=1.55.0','./logo-app.jpg','./logo-invoice.jpg'
 ];
 self.addEventListener('install', e=>{
   e.waitUntil(caches.open(CACHE).then(c=>c.addAll(PRECACHE).catch(()=>{})));
