@@ -1,8 +1,8 @@
 {
   "id": "/WerkPilot/",
-  "name": "TABAH AUTO",
-  "short_name": "TABAH AUTO",
-  "description": "Werkstattverwaltung für Autoservice: Aufträge, Fahrzeuge, Rechnungen.",
+  "name": "WerkPilot – Werkstattsoftware",
+  "short_name": "WerkPilot",
+  "description": "Werkstattsoftware für Kfz-Werkstätten: Aufträge, Fahrzeuge, Rechnungen. Zugang nur auf Einladung.",
   "start_url": "./index.html?source=pwa",
   "scope": "./",
   "display": "standalone",
