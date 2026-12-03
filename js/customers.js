@@ -90,6 +90,34 @@ if(typeof document!=='undefined' && document.addEventListener) document.addEvent
   const a=el.selectionStart,b=el.selectionEnd; el.value=nv;
   try{ if(nv.length>=b) el.setSelectionRange(a,b); }catch(x){}
 });
+// Owner 03.12.2026: dates get their dots by themselves (11122015 -> 11.12.2015), also when typed with other separators.
+function dateTyping(v,month){
+  const raw=String(v||''), d=raw.replace(/\D/g,'').slice(0,month?6:8);
+  const cand=month?(d.length>2?d.slice(0,2)+'.'+d.slice(2):d):(d.length>4?d.slice(0,2)+'.'+d.slice(2,4)+'.'+d.slice(4):(d.length>2?d.slice(0,2)+'.'+d.slice(2):d));
+  if(/[^\d.]/.test(raw)) return raw;                       // other separators: tidied when the field is left
+  for(let i=0;i<raw.length;i++) if(raw[i]==='.' && i!==2 && !(i===5&&!month)) return raw;   // own dots (1.2.2015): tidied when the field is left
+  return cand;
+}
+function dateTidy(v,month){
+  const raw=String(v||'').trim(); if(!raw) return '';
+  let p=raw.split(/[^\d]+/).filter(Boolean);
+  if(p.length===1){ const d=p[0]; if(month){ if(d.length===6) p=[d.slice(0,2),d.slice(2)]; else if(d.length===4) p=[d.slice(0,2),d.slice(2)]; } else { if(d.length===8) p=[d.slice(0,2),d.slice(2,4),d.slice(4)]; else if(d.length===6) p=[d.slice(0,2),d.slice(2,4),d.slice(4)]; } }
+  if(p.length!==(month?2:3)) return raw;
+  const yy=p[p.length-1], nowYY=new Date().getFullYear()%100;
+  const year=yy.length===4?yy:(yy.length===2?String((Number(yy)<=nowYY+(month?5:0)?2000:1900)+Number(yy)):'');
+  const mo=Number(p[p.length-2]), day=month?1:Number(p[0]);
+  if(!year||mo<1||mo>12||day<1||day>31) return raw;
+  const z=n=>String(n).padStart(2,'0');
+  return (month?'':z(day)+'.')+z(mo)+'.'+year;
+}
+const DATE_FIELDS='#firstreg,#w_firstreg', MONTH_FIELDS='#vhu,#w_hu';
+if(typeof document!=='undefined' && document.addEventListener){
+  const kind=el=>el&&el.matches?(el.matches(DATE_FIELDS)?'d':(el.matches(MONTH_FIELDS)?'m':'')):'';
+  document.addEventListener('input',e=>{ const el=e.target,k=kind(el); if(!k||e.isComposing||(e.inputType||'').startsWith('delete')) return;
+    const atEnd=el.selectionStart===el.value.length, nv=dateTyping(el.value,k==='m'); if(nv!==el.value&&atEnd) el.value=nv; });
+  document.addEventListener('change',e=>{ const el=e.target,k=kind(el); if(!k) return;
+    const nv=dateTidy(el.value,k==='m'); if(nv!==el.value) el.value=nv; });
+}
 function customerModal(existing){
  const c0=existing||{};
  modal(existing?t('editCustomer'):t('newCustomer'),`<div class="form-grid">
@@ -333,8 +361,8 @@ function vehicleModal(prefill={}){
     if(typeof upsertCustomerCloud==='function') upsertCustomerCloud(nc);
     const o=document.createElement('option'); o.value=nc.id; o.textContent=nc.name; $('#cu').appendChild(o); $('#cu').value=nc.id;
   }
-  const v={id:prefill.id||id('v'),companyId:prefill.companyId||session.company.id,cloudId:prefill.cloudId,customerId:$('#cu').value,plate:$('#pl').value.trim().toUpperCase(),vin:$('#vin').value.trim().toUpperCase(),hsn:$('#hsn').value.trim(),tsn:$('#tsn').value.trim().toUpperCase(),kba:($('#hsn').value.trim()+' '+$('#tsn').value.trim().toUpperCase()).trim(),make:$('#mk').value.trim(),model:$('#mo').value.trim(),firstRegistration:$('#firstreg')?.value.trim()||'',year:$('#yr').value,engine:$('#en').value.trim(),paint:$('#pa').value.trim(),engine_displacement_cm3:$('#cc').value,fuel_type:$('#fuel').value,engine_power_kw:$('#kw').value,ratedRpm:$('#vrpm')?.value||'',maxWeight:$('#vmaxw')?.value||'',seats:$('#vseats')?.value||'',vehicleClass:$('#vklass')?.value||'',ocrSource:prefill.ocrSource||'',km:Number($('#vkm').value||0),nextServiceKm:Number($('#vnext').value||0),photo:prefill.photo||'',
-   nextHu:$('#vhu')?.value.trim()||'',vsn:$('#vvsn')?.value.trim().toUpperCase()||'',tsnFull:$('#vtsnfull')?.value.trim()||'',vinCheckDigit:$('#vvincheck')?.value.trim()||'',
+  const v={id:prefill.id||id('v'),companyId:prefill.companyId||session.company.id,cloudId:prefill.cloudId,customerId:$('#cu').value,plate:$('#pl').value.trim().toUpperCase(),vin:$('#vin').value.trim().toUpperCase(),hsn:$('#hsn').value.trim(),tsn:$('#tsn').value.trim().toUpperCase(),kba:($('#hsn').value.trim()+' '+$('#tsn').value.trim().toUpperCase()).trim(),make:$('#mk').value.trim(),model:$('#mo').value.trim(),firstRegistration:dateTidy($('#firstreg')?.value),year:$('#yr').value,engine:$('#en').value.trim(),paint:$('#pa').value.trim(),engine_displacement_cm3:$('#cc').value,fuel_type:$('#fuel').value,engine_power_kw:$('#kw').value,ratedRpm:$('#vrpm')?.value||'',maxWeight:$('#vmaxw')?.value||'',seats:$('#vseats')?.value||'',vehicleClass:$('#vklass')?.value||'',ocrSource:prefill.ocrSource||'',km:Number($('#vkm').value||0),nextServiceKm:Number($('#vnext').value||0),photo:prefill.photo||'',
+   nextHu:dateTidy($('#vhu')?.value,true),vsn:$('#vvsn')?.value.trim().toUpperCase()||'',tsnFull:$('#vtsnfull')?.value.trim()||'',vinCheckDigit:$('#vvincheck')?.value.trim()||'',
    typ1:$('#vtyp1')?.value.trim()||'',typ2:$('#vtyp2')?.value.trim()||'',typ3:$('#vtyp3')?.value.trim()||'',typ4:$('#vtyp4')?.value.trim()||'',
    emissionClass:$('#vemclass')?.value.trim()||'',emissionCode:$('#vemcode')?.value.trim()||'',
    specialNotes:$('#vnotes')?.value.trim()||'',maxWeightNational:$('#vweightnat')?.value||'',unladenWeight:$('#vunladen')?.value||'',
