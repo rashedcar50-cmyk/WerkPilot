@@ -95,7 +95,7 @@
   }
   function docRole(x){ return isStornoDoc(x) ? 'storno' : (x.replaces ? 'replacement' : 'invoice'); }
 
-  var META_KEYS=['stornoAt','stornoBy','stornoById','stornoOf','stornoOfNumber','stornoOfDate','serviceDate','km','auftrag','replaces','replacesNumber','replacesDate','replacedBy','replacedById'];
+  var META_KEYS=['stornoAt','stornoBy','stornoById','stornoOf','stornoOfNumber','stornoOfDate','serviceDate','km','auftrag','replaces','replacesNumber','replacesDate','replacedBy','replacedById','lifecycle','draftAt','voidReason','voidAt','source'];
   // Fields that travel in the cloud row's metadata, so a second device
   // sees the same lifecycle state.
   function toMeta(inv){
