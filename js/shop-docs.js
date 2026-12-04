@@ -31,7 +31,10 @@
     if(!a) return '';
     return [a.company,a.name,a.street,a.extra,[a.zip,a.city].filter(Boolean).join(' '),a.country&&a.country!=='DE'?a.country:''].filter(Boolean).map(esc).join('<br>');
   }
-  function seller(){
+  // The seller is Teiltool (the owner's company). A workshop opening its own Belegarchiv gets the seller's data
+  // with the order (o.seller, kept in the shop); only the owner's own page falls back to his workshop profile.
+  function seller(o){
+    if(o&&Object.prototype.hasOwnProperty.call(o,'seller')) return o.seller||{};
     let w={}; try{ w=(typeof workshopInfo==='function'&&workshopInfo())||{}; }catch(e){}
     return w;
   }
@@ -55,7 +58,7 @@
       '<div><div class="brand">Teiltool24.de</div><table class="meta">'+rows.map(r=>'<tr><td>'+esc(r[0])+'</td><td>'+esc(r[1])+'</td></tr>').join('')+'</table></div></div>';
   }
   function invoiceHtml(o,inv){
-    const w=seller(), c=o.customerInfo||{}, t=vatTable(o);
+    const w=seller(o), c=o.customerInfo||{}, t=vatTable(o);
     const delivered=(o.fulfillments||[]).map(f=>f.date).filter(Boolean).sort()[0];
     const rows=[['Rechnungsnummer',inv.nr],['Rechnungsdatum',deDate(inv.date)],['Bestellnummer',o.name],['Bestelldatum',deDate(o.date)],
       ['Kundennummer',c.nr||'–'],['Lieferdatum',delivered?deDate(delivered):'entspricht Rechnungsdatum']];
@@ -76,7 +79,7 @@
       '<br>Gelieferte Ware bleibt bis zur vollständigen Bezahlung unser Eigentum.</p>'+footer(w);
   }
   function deliveryHtml(o){
-    const w=seller(), c=o.customerInfo||{};
+    const w=seller(o), c=o.customerInfo||{};
     const rows=[['Bestellnummer',o.name],['Bestelldatum',deDate(o.date)],['Kundennummer',c.nr||'–'],['Lieferart',o.pickup?'Abholung im Geschäft':(o.delivery||'Versand')]];
     const items=(o.lines||[]).filter(l=>Number(l.qty)>0).map((l,i)=>'<tr><td>'+(i+1)+'</td><td><b>'+esc(artNo(l.sku))+'</b>'+(l.ean?'<br><small>EAN '+esc(l.ean)+'</small>':'')+'</td><td>'+esc(l.name)+'</td>'+
       '<td class="n"><b>'+esc(l.qty)+'</b></td><td class="n"><span class="box"></span></td></tr>').join('');
@@ -86,15 +89,39 @@
       (o.note?'<br>Hinweis des Kunden: '+esc(o.note):'')+'<br>Ein Lieferschein enthält keine Preise. Die Rechnung erhalten Sie gesondert.</p>'+
       '<div class="sig"><div>Gepackt von / Datum</div><div>'+(o.pickup?'Ware erhalten (Unterschrift Kunde)':'Kontrolliert')+'</div></div>'+footer(w);
   }
+  // Rechnungskorrektur for a refund (§ 31 Abs. 5 UStDV): refers to the original invoice, amounts negative.
+  function correctionHtml(o,c){
+    const w=seller(o), cu=o.customerInfo||{}, inv=o.invoice||{}, nr=inv.nr+'-K'+c.k;
+    const rows=[['Korrekturnummer',nr],['Datum',deDate(c.date)],['zur Rechnung',inv.nr],['Rechnungsdatum',deDate(inv.date)],['Bestellnummer',o.name],['Kundennummer',cu.nr||'–']];
+    const by={}; let lineGross=0;
+    const items=(c.lines||[]).map((l,i)=>{ const net=num(l.net), tax=num(l.tax), rate=Number(l.vat)||DEFAULT_VAT; lineGross+=net+tax;
+      by[rate]=by[rate]||{net:0,vat:0}; by[rate].net+=net; by[rate].vat+=tax;
+      return '<tr><td>'+(i+1)+'</td><td>'+esc(artNo(l.sku))+'</td><td>'+esc(l.name)+'</td><td class="n">'+esc(l.qty)+'</td><td class="n">'+rate+' %</td><td class="n">− '+eur(net+tax)+'</td></tr>'; }).join('');
+    const total=num(c.amount), rest=r2(total-lineGross);
+    let restRow='';
+    if(rest>=0.01){ const tot=num(o.total), share=tot>0?num(o.tax)/tot:0, vat=r2(rest*share), rate=share>0?DEFAULT_VAT:0;
+      by[rate]=by[rate]||{net:0,vat:0}; by[rate].net+=rest-vat; by[rate].vat+=vat;
+      restRow='<tr><td></td><td></td><td>Weitere Erstattung (z. B. Versand, Kulanz)</td><td class="n">1</td><td class="n">'+rate+' %</td><td class="n">− '+eur(rest)+'</td></tr>'; }
+    const rates=Object.keys(by).map(Number).sort((a,b)=>b-a);
+    return head(w,o,'Rechnungskorrektur',rows)+'<h1>Rechnungskorrektur '+esc(nr)+'</h1>'+
+      '<p class="note">Korrektur zur Rechnung '+esc(inv.nr)+' vom '+deDate(inv.date)+' wegen Rücksendung bzw. Erstattung. Die folgenden Beträge mindern die ursprüngliche Rechnung.</p>'+
+      '<table class="it"><thead><tr><th>Pos.</th><th>Art.-Nr.</th><th>Bezeichnung</th><th class="n">Menge</th><th class="n">USt.</th><th class="n">Betrag</th></tr></thead><tbody>'+items+restRow+'</tbody></table>'+
+      '<div class="sum">'+rates.map(rt=>'<div><span>Nettobetrag '+rt+' %</span><span>− '+eur(by[rt].net)+'</span></div><div><span>Umsatzsteuer '+rt+' %</span><span>− '+eur(by[rt].vat)+'</span></div>').join('')+
+      '<div class="g"><span>Korrekturbetrag</span><span>− '+eur(total)+'</span></div></div>'+
+      (c.note?'<p class="note">'+esc(c.note)+'</p>':'')+'<p class="note">Der Betrag wurde bzw. wird Ihnen erstattet.</p>'+footer(w);
+  }
+  function page(title,body){
+    return '<!doctype html><html lang="de"><head><meta charset="utf-8"><title>'+esc(title)+'</title><style>'+CSS+'</style></head><body>'+body+'</body></html>';
+  }
   function print(title,body){
-    const html='<!doctype html><html lang="de"><head><meta charset="utf-8"><title>'+esc(title)+'</title><style>'+CSS+'</style></head><body>'+body+'</body></html>';
+    const html=page(title,body);
     let f=document.getElementById('shopDocFrame');
     if(!f){ f=document.createElement('iframe'); f.id='shopDocFrame'; f.setAttribute('aria-hidden','true'); f.style.cssText='position:fixed;right:0;bottom:0;width:210mm;height:297mm;opacity:0;border:0;z-index:-1'; document.body.appendChild(f); }
     let done=false; const go=()=>{ if(done) return; done=true; try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){} };
     f.onload=go; f.srcdoc=html; setTimeout(go,900);
   }
   window.WP=window.WP||{};
-  window.WP.ShopDocs={vatTable,invoiceHtml,deliveryHtml,artNo,
+  window.WP.ShopDocs={vatTable,invoiceHtml,deliveryHtml,correctionHtml,page,artNo,
     invoice:(o,inv)=>print('Rechnung '+inv.nr,invoiceHtml(o,inv)),
     delivery:o=>print('Lieferschein '+o.name,deliveryHtml(o)),
     deliveries:list=>print('Lieferscheine',list.map(o=>'<section style="page-break-after:always">'+deliveryHtml(o)+'</section>').join(''))};

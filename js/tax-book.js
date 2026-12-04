@@ -53,7 +53,7 @@
       var total=Number(x.total_amount || (Number(x.qty||0)*Number(x.price||0)) || 0), vat=Number(x.tax_amount||0);
       var net=vat?r2(total-vat):Number(x.subtotal||total);
       return {id:x.id, date:String(x.date||'').slice(0,10), supplier:x.supplier||'', number:x.invoice_number||'', net:r2(net), vat:r2(vat), total:r2(total),
-        vatKnown:vat>0||x.taxRate===0, status:x.payment_status||'', receipt:x.receipt_url||''};
+        vatKnown:vat!==0||x.taxRate===0, status:x.payment_status||'', receipt:x.receipt_url||''};
     }).sort(function(a,b){ return (a.date+a.number).localeCompare(b.date+b.number); });
   }
   function expenseRows(expenses, p){
@@ -185,7 +185,7 @@
   }
   // File name of a receipt in the package: date_who_number.ext, unique within the package.
   function receiptName(r, type, used){
-    var ext=/pdf/.test(type||'')?'pdf':/png/.test(type||'')?'png':/webp/.test(type||'')?'webp':'jpg';
+    var ext=/pdf/.test(type||'')?'pdf':/html/.test(type||'')?'html':/png/.test(type||'')?'png':/webp/.test(type||'')?'webp':'jpg';
     var base=[r.date, r.supplier||r.text, r.number].filter(Boolean).join('_'), n=safeName(base).slice(0,80), name=n+'.'+ext, i=2;
     while(used[name]){ name=n+'_'+(i++)+'.'+ext; } used[name]=1; return name;
   }
@@ -360,5 +360,8 @@
     $('#tbDl').onclick=async function(){ saveMail(); busy(true); try{ var p=await buildPackage(state.key); download(p); toast(L('tbBuilt','Paket erstellt')+': '+p.name); }catch(e){ console.error(e); toast(t('errorGeneric')); } busy(false); };
     $('#tbSend').onclick=async function(){ saveMail(); busy(true); try{ await send(await buildPackage(state.key)); }catch(e){ console.error(e); toast(t('errorGeneric')); } busy(false); };
   }
-  WP.pages=WP.pages||{}; WP.pages.taxbook=function(){ draw(); };
+  // Teiltool invoices of this workshop are booked as purchases before the figures are shown (once per session).
+  var ttDone=false;
+  WP.pages=WP.pages||{}; WP.pages.taxbook=function(){ draw();
+    if(!ttDone && WP.TeiltoolBelege && WP.TeiltoolBelege.sync){ ttDone=true; WP.TeiltoolBelege.sync(false).then(function(n){ if(n) draw(); }).catch(function(){}); } };
 })(typeof window!=='undefined' ? window : this);

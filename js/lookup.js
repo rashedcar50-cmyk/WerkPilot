@@ -520,7 +520,7 @@ function roleCan(section){
  if(r==='accountant') return !['settings','studio'].includes(section);
  if(section==='taxbook') return ['manager','accountant'].includes(r);
  if(r==='mechanic') return ['dashboard','customers','vehicles','repairs','estimates','appointments','help'].includes(section);
- if(r==='warehouse') return ['dashboard','inventory','purchases','integrations','help'].includes(section);
+ if(r==='warehouse') return ['dashboard','inventory','purchases','ttBelege','integrations','help'].includes(section);
  return false;
 }
 

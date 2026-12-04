@@ -514,6 +514,7 @@ async function receiptLink(ref){
 }
 async function receiptFile(ref){
   try{
+    if(/^teiltool:/.test(String(ref||''))) return (window.WP&&WP.TeiltoolBelege&&WP.TeiltoolBelege.blob)?await WP.TeiltoolBelege.blob(ref):null;
     if(isStorageReceipt(ref)){ const {data,error}=await window.supabaseClient.storage.from(RECEIPT_BUCKET).download(ref.slice(8)); return error?null:data; }
     if(/^https:\/\/[a-z0-9]+\.supabase\.co\/storage\/v1\/object\/public\//.test(String(ref||''))){ const r=await fetch(ref); return r.ok?await r.blob():null; }
   }catch(e){}
