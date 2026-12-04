@@ -59,7 +59,7 @@ function openKatySearch(sku){
 // Web search for a part number: the workshop chooses the site -- built-in
 // general ones plus its own list (db.settings.searchSites, {q} = search term).
 const WP_SEARCH_SITES=[
-  {name:'Teiltool',url:'https://kfcjjs-ri.myshopify.com/search?q={q}'}
+  {name:'Teiltool',url:'https://teiltool24.de/search?q={q}'}
 ];
 function searchSites(){
   const own=(db.settings.searchSites||[]).filter(x=>x&&x.name&&/^https:\/\//i.test(x.url||''));

@@ -1728,8 +1728,8 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const sbT={console,URLSearchParams}; vm.createContext(sbT);
     const a3=appSrc3.indexOf("const TEILTOOL_URL"), b3=appSrc3.indexOf('function openTeiltool');
     vm.runInContext('var db={settings:{}}; function workshop(){return {};} var V={v1:{hsn:"0035",tsn:"ASL00123"},v2:{hsn:"",tsn:""},v3:{hsn:"35",tsn:"AS"}}; function vehicleOf(i){return V[i];}\n'+appSrc3.slice(a3,b3)+'\nthis.u=[teiltoolUrl("v1"),teiltoolUrl("v2"),teiltoolUrl("v3"),teiltoolUrl("")];', sbT);
-    assert(sbT.u[0]==='https://kfcjjs-ri.myshopify.com/pages/fahrzeugsuche?hsn=0035&tsn=ASL&wp=1', 'with KBA numbers the shop opens directly on the parts for that vehicle (TSN cut to its first three characters)');
-    assert(sbT.u[3]==='https://kfcjjs-ri.myshopify.com/pages/fahrzeugsuche?wp=1' && sbT.u[1]==='https://kfcjjs-ri.myshopify.com/pages/fahrzeugsuche?fzneu=1&wp=1' && sbT.u[2]===sbT.u[1], 'without valid KBA numbers the shop opens on a cleared vehicle search, never with a half number');
+    assert(sbT.u[0]==='https://teiltool24.de/pages/fahrzeugsuche?hsn=0035&tsn=ASL&wp=1', 'with KBA numbers the shop opens directly on the parts for that vehicle (TSN cut to its first three characters)');
+    assert(sbT.u[3]==='https://teiltool24.de/pages/fahrzeugsuche?wp=1' && sbT.u[1]==='https://teiltool24.de/pages/fahrzeugsuche?fzneu=1&wp=1' && sbT.u[2]===sbT.u[1], 'without valid KBA numbers the shop opens on a cleared vehicle search, never with a half number');
     assert(/Rechnung'\} Nr\. \$\{esc\(x\.number/.test(printSrc3) && /Rechnungsnummer/.test(printSrc3), 'the printed invoice carries the title "Rechnung" with its number');
     assert(/<b>\$\{esc\(w\.name\)\}<\/b><br>\$\{esc\(w\.address\)\}/.test(printSrc3) && /rh-sender/.test(printSrc3), 'the full company name and address of the issuer are printed (footer and sender line)');
     assert(!/1 von 1/.test(printSrc3) && !/Kein Ersatz für steuerliche Einzelberatung/.test(printSrc3) && !/AT-MwSt/.test(printSrc3), 'the fixed "page 1 of 1", the tax-advice sentence and the always-zero rows are gone from the print');
@@ -2029,7 +2029,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/if\(!\$\('#cu'\)\.value\) return fail\(t\('pickCustomerFirst'\), \$\('#cu'\)\);/.test(cu), 'a missing customer is shown at the field, not only as a passing toast');
   assert(/db\.customers\.push\(nc\); audit\('customer\.create',nc\.name\); save\(\);\s*if\(typeof upsertCustomerCloud==='function'\) upsertCustomerCloud\(nc\);/.test(cu) && /kdNr:nextKdNr\(\)/.test(cu.split("value==='__new'")[1].slice(0,500)), 'the inline customer is created with a customer number and synced before the vehicle');
   assert((i18.match(/vfNewCustName:'/g)||[]).length===3, 'labels exist in en/de/ar');
-  // Owner 03.12.2026: full customer fields at once, salutation, plate in capitals, names capitalised (1.69.0)
+  // Owner 03.12.2026: full customer fields at once, salutation, plate in capitals, names capitalised (1.69.1)
   assert(/const newCust=!prefill\.customerId && !prefill\.id;/.test(cu) && ['cuNewSal','cuNewName','cuNewPhone','cuNewStreet','cuNewZip','cuNewCity'].every(k=>cu.includes('id="'+k+'"')), 'a new vehicle shows salutation, name, phone and address of the customer');
   assert(/id="csal"/.test(cu) && /salutation:val\('#cuNewSal'\)/.test(cu) && (i18.match(/salHerr:'/g)||[]).length===3 && /salNone:'Keine Angabe'/.test(i18) && /\[\['herr','salHerr'\],\['frau','salFrau'\],\['','salNone'\]\]/.test(cu) && (i18.match(/vfPhone:'/g)||[]).length===3 && /t\('vfPhone'\)/.test(cu), 'customers have a salutation (Herr / Frau / neutral)');
   const fn=new Function(cu.match(/function capWords[^\n]*\n/)[0]+cu.match(/function joinAddress[^\n]*\n/)[0]+'return {capWords,joinAddress};')();
@@ -2115,9 +2115,9 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.69\.0'/.test(ih) && /supplier-orders\.js\?v=1\.69\.0/.test(ih) && /baymeister-v1\.69\.0/.test(sw) && /supplier-orders\.js\?v=1\.69\.0/.test(sw),'version 1.69.0 in index and service worker');
+  assert(/CUR='1\.69\.1'/.test(ih) && /supplier-orders\.js\?v=1\.69\.1/.test(ih) && /baymeister-v1\.69\.1/.test(sw) && /supplier-orders\.js\?v=1\.69\.1/.test(sw),'version 1.69.1 in index and service worker');
 }
-// ---- Shop control page (1.69.0): owner only, nothing for workshops ----
+// ---- Shop control page (1.69.1): owner only, nothing for workshops ----
 {
   const src=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
   const pages={};
@@ -2135,9 +2135,9 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8'), appS=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
   assert(/if\(section==='shopAdmin'\) return false;/.test(look) && /isDev\(\)\?\[[^\n]*\['shopAdmin'/.test(appS),'only the developer role sees and may open the shop page');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/shop-admin\.js\?v=1\.69\.0/.test(ih) && /shop-admin\.js\?v=1\.69\.0/.test(sw) && /baymeister-v1\.69\.0/.test(sw),'shop page loaded and cached with version 1.69.0');
+  assert(/shop-admin\.js\?v=1\.69\.1/.test(ih) && /shop-admin\.js\?v=1\.69\.1/.test(sw) && /baymeister-v1\.69\.1/.test(sw),'shop page loaded and cached with version 1.69.1');
 }
-// ---- Shop documents (1.69.0): invoice with VAT per rate, delivery note without prices or supplier prefixes ----
+// ---- Shop documents (1.69.1): invoice with VAT per rate, delivery note without prices or supplier prefixes ----
 {
   const src=fs.readFileSync(path.join(root,'js/shop-docs.js'),'utf8');
   const sb={window:{}, console, workshopInfo:()=>({name:'Tabah UG',address:'Hans-Koch-Ring 12, 21493 Schwarzenbek',taxId:'DE123',owner:'R. Tabah'}), Math, Number, String, Object, JSON};
@@ -2157,9 +2157,9 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const adm=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
   assert(/action:'invoice'/.test(adm) && /WP\.ShopDocs\.delivery\(o\)/.test(adm) && /action:'return_open'/.test(adm) && /action:'refund'/.test(adm),'shop page offers invoice, delivery note, return and refund');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('shop-docs.js?v=1.69.0')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.69\.0/.test(sw),'documents module loaded before the shop page, version 1.69.0');
+  assert(ih.indexOf('shop-docs.js?v=1.69.1')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.69\.1/.test(sw),'documents module loaded before the shop page, version 1.69.1');
 }
-// ---- Public name WerkPilot for search engines, access by invitation only (1.69.0) ----
+// ---- Public name WerkPilot for search engines, access by invitation only (1.69.1) ----
 {
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), mf=JSON.parse(fs.readFileSync(path.join(root,'manifest.json'),'utf8')), ap=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
   assert(/<title>WerkPilot – Werkstattsoftware/.test(ih) && /name="description" content="WerkPilot/.test(ih) && /index,follow/.test(ih) && /<h1>WerkPilot/.test(ih) && mf.short_name==='WerkPilot','the program is findable as WerkPilot');
@@ -2167,7 +2167,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert((ap.match(/src="logo-werkpilot\.png" alt="WerkPilot/g)||[]).length===2 && fs.existsSync(path.join(root,'logo-werkpilot.png')) && /logo-werkpilot\.png/.test(fs.readFileSync(path.join(root,'sw.js'),'utf8')),'login pages show the WerkPilot logo');
   { const f=new Function('session',ap.match(/function appLogo\(\)\{[\s\S]*?\n\}/)[0]+';return appLogo();');
     assert(f({company:{id:'de'}}).src==='logo-app.jpg' && f({company:{id:'ws_1'}}).src==='logo-werkpilot.png' && f(null).src==='logo-werkpilot.png','only the owner workshop shows TABAH AUTO, other workshops see WerkPilot'); }
-  // Own logo per workshop (1.69.0)
+  // Own logo per workshop (1.69.1)
   { const f=new Function('session','workshop',ap.match(/function appLogo\(\)\{[\s\S]*?\n\}/)[0]+';return appLogo();');
     assert(f({company:{id:'ws_1',name:'ATS'}},()=>({workshopLogo:'data:image/png;base64,AA'})).src==='data:image/png;base64,AA' && f({company:{id:'ws_1'}},()=>({})).src==='logo-werkpilot.png','a workshop with an uploaded logo sees its own logo');
     const fit=new Function(ap.match(/function logoFit[^\n]*\n/)[0]+'return logoFit;')();
@@ -2175,7 +2175,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const pr=fs.readFileSync(path.join(root,'js/invoice-print.js'),'utf8'), co=fs.readFileSync(path.join(root,'js/core.js'),'utf8'), i18=fs.readFileSync(path.join(root,'i18n.js'),'utf8');
     assert(/w\.logo\?`<div class="ta-head"><img class="ta-logo" src="\$\{w\.logo\}"/.test(pr) && /logo: \/\^data:image/.test(pr) && /'workshopLogo'\];/.test(co),'the uploaded logo is the letterhead of the workshop\'s invoices');
     assert(/id="wlogoFile" accept="image\/png,image\/jpeg,image\/webp"/.test(ap) && (i18.match(/wsLogoPick:'/g)||[]).length===3,'settings offer the logo upload in en/de/ar'); }
-  // Workshop details in the cloud, same on every device (1.69.0)
+  // Workshop details in the cloud, same on every device (1.69.1)
   { const cl=fs.readFileSync(path.join(root,'js/cloud.js'),'utf8'), co=fs.readFileSync(path.join(root,'js/core.js'),'utf8'), sq=fs.readFileSync(path.join(root,'supabase/workshop-profile/migration-workshop-profiles.sql'),'utf8');
     const mg=new Function(cl.match(/const WP_PROFILE_SEQ=[^\n]*\n/)[0]+cl.match(/function mergeWorkshopProfile[\s\S]*?\n}\n/)[0]+'return mergeWorkshopProfile;')();
     const blank={workshopBrand:'ATS',workshopAddress:'',invoiceSeq:0}, cloud={workshopBrand:'ATS',workshopAddress:'Ring 12',workshopLogo:'data:x',invoiceSeq:7,_updatedAt:'2026-12-03T10:00:00.000Z'};
@@ -2185,7 +2185,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/\.then\(\(\)=>syncWorkshopProfile\(\)\.catch/.test(cl) && /noteWorkshopProfileChange\(\);/.test(co) && /if\(!_wpProf\.ready\[cid\] && !co\.profile\._updatedAt\) return;/.test(cl),'the profile is pulled with every sync and pushed on change, never from a device that has not synced');
     assert(/enable row level security/.test(sq) && (sq.match(/cm\.user_id = auth\.uid\(\) and cm\.active = true/g)||[]).length===4 && /revoke all on public\.workshop_profiles from anon/.test(sq),'only members of the workshop can read or write its profile'); }
   assert(/const PW_EYE_FIELDS='#lp,#rp1,#rp2,#newpass';/.test(ap) && /inp\.type=inp\.type==='password'\?'text':'password'/.test(ap) && /id="newpass" type="password" autocomplete="new-password"/.test(ap),'account password fields have a show/hide button; the browser does not prefill the new-password field');
-  // Owner page "Werkstätten" and daily cloud backup (1.69.0)
+  // Owner page "Werkstätten" and daily cloud backup (1.69.1)
   { const cl=fs.readFileSync(path.join(root,'js/cloud.js'),'utf8'), wa2=fs.readFileSync(path.join(root,'supabase/functions/workshop-admin/index.ts'),'utf8'), wsp=fs.readFileSync(path.join(root,'js/workshops-admin.js'),'utf8'), lk=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8'), sq=fs.readFileSync(path.join(root,'supabase/workshop-backups/migration-workshop-backups.sql'),'utf8');
     assert(/if\(section==='workshops'\) return false;/.test(lk) && /isDev\(\)\?\[\['workshops',/.test(ap) && /WP\.pages\.workshops=pageFn/.test(wsp) && ih.indexOf('workshops-admin.js?v=')>0 && /workshops-admin\.js\?v=/.test(fs.readFileSync(path.join(root,'sw.js'),'utf8')),'the page Werkstätten exists for the platform owner only');
     const listPart=wa2.split("action === 'list'")[1].split("action === 'reset_mail'")[0];
@@ -2196,7 +2196,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const st=f.applyWorkshopPack({companies:[{id:'ws_1',profile:{a:1}},{id:'de',profile:{b:2}}],audit:[{companyId:'ws_1'}],customers:[{id:'x',companyId:'ws_1'},{id:'mine',companyId:'de'}],invoices:[{id:'i9',companyId:'ws_1'}]},'ws_1',{company:{id:'ws_1',profile:{a:7}},customers:[{id:'c1',companyId:'ws_1'},{id:'evil',companyId:'de'}],vehicles:[{id:'v1',companyId:'ws_1'}]});
     assert(st.customers.map(r=>r.id).sort().join()==='c1,mine' && st.invoices.length===0 && st.vehicles.length===1 && st.companies[0].profile.a===7 && st.companies[1].profile.b===2 && st.audit.length===1,'a restore replaces exactly this workshop\'s rows and never touches another workshop');
     assert(/unique \(company_id, day\)/.test(sq) && /day < new\.day - 30/.test(sq) && (sq.match(/cm\.user_id = auth\.uid\(\) and cm\.active = true/g)||[]).length===4,'backups: one per day, 30 days, members only'); }
-  // Steuerbuchhaltung (1.69.0)
+  // Steuerbuchhaltung (1.69.1)
   { const TB=require(path.join(root,'js/tax-book.js')), cl=fs.readFileSync(path.join(root,'js/cloud.js'),'utf8'), lk=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
     const p=TB.period('2026-12'), q=TB.period('2026-Q4'), y=TB.period('2026');
     assert(p.from==='2026-12-01'&&p.to==='2026-12-31'&&q.from==='2026-10-01'&&q.to==='2026-12-31'&&y.to==='2026-12-31'&&TB.period('2026-02').to==='2026-02-28'&&TB.period('x')===null&&TB.inPeriod('2026-12-31T23:00',p)&&!TB.inPeriod('2027-01-01',p),'tax periods: month, quarter, year');
@@ -2226,7 +2226,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/if\(section==='taxbook'\) return \['manager','accountant'\]\.includes\(r\);/.test(lk) && /\['taxbook',/.test(ap) && ih.indexOf('tax-book.js?v=')>0 && /id="xRate"/.test(ap) && /id="p_rate"/.test(ap) && /taxRate: Number\(\$\('#p_rate'\)\.value\)/.test(ap) && /deleteExpenseCloud\(x\)/.test(ap),'Steuerbuchhaltung is in the menu for owner, manager and accountant; expenses and purchases record the VAT');
     const f2=new Function(cl.match(/function backupCountsTotal[^\n]*\n/)[0]+cl.match(/function applyWorkshopPack[\s\S]*?\n}\n/)[0]+'return applyWorkshopPack;')();
     assert(f2({companies:[{id:'w'}],cashBooks:{w:{entries:[1,2,3]}}},'w',{cashBook:{entries:[1]}}).cashBooks.w.entries.length===3 && f2({companies:[{id:'w'}]},'w',{cashBook:{entries:[1,2]}}).cashBooks.w.entries.length===2 && /pack\.cashBook=JSON\.parse/.test(cl),'the cash book is part of the backup and never goes back on restore'); }
-  // Receipts of purchases and expenses, private per workshop, inside the package (1.69.0)
+  // Receipts of purchases and expenses, private per workshop, inside the package (1.69.1)
   { const cl=fs.readFileSync(path.join(root,'js/cloud.js'),'utf8'), tb=fs.readFileSync(path.join(root,'js/tax-book.js'),'utf8'), TB=require(path.join(root,'js/tax-book.js')), sq=fs.readFileSync(path.join(root,'supabase/workshop-receipts/migration-workshop-receipts.sql'),'utf8');
     const f=new Function(cl.match(/function receiptPath[\s\S]*?\n}\n/)[0]+cl.match(/function isStorageReceipt[^\n]*\n/)[0]+'return {receiptPath,isStorageReceipt};')();
     const pth=f.receiptPath('ws_ab12','expense','Rechnung März 2026.JPG',1700000000000);
@@ -2236,14 +2236,14 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(TB.checks({workshop:{},allInvoices:[],sales:[],purchases:[],expenses:[{number:'1',vatKnown:true,receipt:''}],cashEnabled:true}).some(c=>c.code==='enodoc'),'an expense without receipt is named in the check');
     assert(/receipt_url=await uploadReceipt\(f,'expense'\)/.test(ap) && /receiptUrl = await uploadReceipt\(pendingFile, 'purchase'\)/.test(ap) && /receiptField\('pRc'\)/.test(ap) && /receiptField\('xRc'\)/.test(ap) && !/getPublicUrl/.test(ap),'scans and manual entries of purchases and expenses keep their receipt in the private store');
     assert(/public, file_size_limit, allowed_mime_types\)\s*values \('workshop-receipts', 'workshop-receipts', false/.test(sq) && (sq.match(/cm\.user_id = auth\.uid\(\) and cm\.active = true/g)||[]).length===2 && !/for (delete|update)/.test(sq) && /drop policy if exists "Allow purchase receipt uploads/.test(sq),'the receipt store is private, members only, no overwrite or delete; the old open upload is closed'); }
-  // Owner's own workshop takes Teiltool parts at cost (1.69.0)
+  // Owner's own workshop takes Teiltool parts at cost (1.69.1)
   { const ti=fs.readFileSync(path.join(root,'js/teiltool-import.js'),'utf8');
     const f=new Function('partsMarkup','applyMarkup',ti.match(/  function toLines[\s\S]*?\n  }\n/)[0]+'return toLines;')(()=>40,(b,m)=>Math.round(b*(1+m/100)*100)/100);
     const p={taxIncluded:true,lines:[{sku:'IC-1',name:'A',qty:2,cents:2499},{sku:'IC-2',name:'B',qty:1,cents:1190}]};
     const l=f(p,19,{'IC-1':1500});
     assert(l[0].buy===15 && l[0].price===21 && l[0].atCost===true && l[1].buy===10 && l[1].price===14 && l[1].atCost===false && f(p,19,null)[0].buy===21,'own workshop: cost price + 40 %; without a cost the shop price is used and marked');
     assert(/return session\.company\.id==='de' && typeof isDev==='function' && isDev\(\);/.test(ti) && /\/wp\/shop\/costs\?skus=/.test(ti),'only the owner workshop asks the server for cost prices'); }
-  // Invoice drafts with reserved number and Leistungsdatum; no invoice without working time (1.69.0)
+  // Invoice drafts with reserved number and Leistungsdatum; no invoice without working time (1.69.1)
   { const D=require(path.join(root,'js/invoice-drafts.js')), ie=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), lc=fs.readFileSync(path.join(root,'js/invoice-lifecycle.js'),'utf8'), TB=require(path.join(root,'js/tax-book.js')), ti=fs.readFileSync(path.join(root,'js/teiltool-import.js'),'utf8');
     assert(D.hasLabor([{kind:'labor',qty:1.5,price:85}]) && !D.hasLabor([{kind:'labor',qty:0,price:85}]) && !D.hasLabor([{kind:'parts',qty:1,price:9}]) && D.hasLabor([{name:'Arbeitswert',qty:1,price:80}]),'working time = a labour line with time and price');
     assert(D.needsLabor({vehicleId:'v1',lines:[{kind:'parts',qty:1,price:9}]},'invoice') && !D.needsLabor({vehicleId:'',lines:[]},'invoice') && !D.needsLabor({vehicleId:'v1',lines:[]},'bar') && !D.needsLabor({vehicleId:'v1',lines:[{kind:'labor',qty:1,price:80}]},'invoice'),'an invoice for a vehicle needs working time; counter sales do not');
@@ -2254,7 +2254,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(rows.length===1 && rows[0].number==='R1' && rows[0].service==='2026-12-20','tax lists: drafts out, invoices counted by Leistungsdatum');
     assert(TB.checks({workshop:{},allInvoices:[{number:'R2',lifecycle:'draft'}],sales:[],purchases:[],expenses:[],cashEnabled:true}).some(c=>c.code==='drafts'),'open drafts are named in the tax check');
     assert(/createInvoiceDraft\(v, lines, \{source:'teiltool'\}\)/.test(ti) && /id="topDrafts"/.test(ap) && /issuedInvoices\(\)/.test(ap),'a Teiltool cart for a known car becomes a draft at once; the red counter opens the list'); }
-  // Workshop parts in the supplier orders (1.69.0)
+  // Workshop parts in the supplier orders (1.69.1)
   { const so=fs.readFileSync(path.join(root,'js/supplier-orders.js'),'utf8');
     const now=Date.parse('2026-12-04T12:00:00Z');
     const f=new Function('companyRows','vehicleOf',so.match(/  function workshopItems[\s\S]*?\n  }\n/)[0]+'return workshopItems;')(()=>[
@@ -2270,7 +2270,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const wa=fs.readFileSync(path.join(root,'supabase/functions/workshop-admin/index.ts'),'utf8');
   assert(/APP_ORIGIN = 'https:\/\/werkpilot\.teiltool24\.de'/.test(wa) && /ORIGINS\.includes\(origin\)/.test(wa),'workshop creation accepts the new address');
 }
-// ---- No sample data for a new workshop (1.69.0): demo rows were pushed into a real cloud ----
+// ---- No sample data for a new workshop (1.69.1): demo rows were pushed into a real cloud ----
 {
   const core=fs.readFileSync(path.join(root,'js/core.js'),'utf8');
   assert(!/Ahmad Al-Khalil|Maria Schmidt|Youssef Mansour|B-AK 1234|RE-2026-0001/.test(core),'the seed holds no sample customers, vehicles or invoices');
@@ -2279,7 +2279,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const m=f({customers:[{id:'c_demo1'},{id:'c_cloud_5'}],vehicles:[]});
   assert(m.customers.length===1 && m.customers[0].id==='c_cloud_5' && Array.isArray(m.invoices) && m.invoices.length===0,'sample rows are dropped, real rows kept, missing lists become empty');
 }
-// ---- Design 2026 (1.69.0): navy shell with icons, new overview; every old control keeps its id ----
+// ---- Design 2026 (1.69.1): navy shell with icons, new overview; every old control keeps its id ----
 {
   const ap=fs.readFileSync(path.join(root,'js/app.js'),'utf8'), css=fs.readFileSync(path.join(root,'css/app.css'),'utf8');
   assert(/class="shell henry-skin wp26"/.test(ap) && /\.wp26 \.sidebar\{background:#0a2038/.test(css),'the shell uses the navy design');
@@ -2323,7 +2323,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
     assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
     const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-    assert(/js\/e-invoice\.js\?v=1\.69\.0/.test(ih2) && /js\/e-invoice\.js\?v=1\.69\.0/.test(sw2), 'the e-invoice module is loaded and cached');
+    assert(/js\/e-invoice\.js\?v=1\.69\.1/.test(ih2) && /js\/e-invoice\.js\?v=1\.69\.1/.test(sw2), 'the e-invoice module is loaded and cached');
   }
   // Cash book with TSE connector -- owner 29.11.2026
   {
@@ -2385,14 +2385,16 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/setInterval\(function\(\)\{ try\{ W\.cashAutoClose\(\)/.test(cashSrc) && /WP\.pages\.cashbook=cashPage/.test(cashSrc) && /\['cashbook', 'Kassenbuch'\]/.test(fs.readFileSync(path.join(root,'js/app.js'),'utf8')), 'the app checks the 23:00 closing every minute and has a cash book page');
     assert(/\.from\('cash_entries'\)\.insert/.test(cashSrc) && !/\.from\('cash_entries'\)\.(update|delete|upsert)/.test(cashSrc) && !/\.from\('cash_closings'\)\.(update|delete|upsert)/.test(cashSrc), 'the cloud copy of the cash book is insert only');
     const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
-    assert(/js\/cash\.js\?v=1\.69\.0/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
+    assert(/js\/cash\.js\?v=1\.69\.1/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
   }
   {
     const appSrcT=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
     const a=appSrcT.indexOf("const TEILTOOL_PREVIEW_THEME"), b=appSrcT.indexOf("function openTeiltool");
     const tsb2={db:{settings:{}}, workshop:()=>tsb2.w, w:{}, teiltoolUrl:(v)=>v?'https://shop.example/pages/fahrzeugsuche?hsn=0035&tsn=ASL&wp=1':'https://shop.example/pages/fahrzeugsuche?wp=1'}; vm.createContext(tsb2);
     vm.runInContext(appSrcT.slice(a,b)+'\nthis.f=teiltoolOpenUrl;', tsb2);
-    assert(tsb2.f('v1')==='https://shop.example/pages/fahrzeugsuche?hsn=0035&tsn=ASL&wp=1&preview_theme_id=199720829261', 'the Teiltool button opens the shop in the new (preview) design, vehicle and wp=1 kept');
+    assert(tsb2.f('v1')==='https://shop.example/pages/fahrzeugsuche?hsn=0035&tsn=ASL&wp=1', 'the new design is live: the Teiltool button opens the shop without a theme preview, vehicle and wp=1 kept');
+    tsb2.w={teiltoolThemeId:'123456789'};
+    assert(tsb2.f('v1')==='https://shop.example/pages/fahrzeugsuche?hsn=0035&tsn=ASL&wp=1&preview_theme_id=123456789', 'a workshop can still open a preview theme on purpose');
     tsb2.w={teiltoolThemeId:'live'};
     assert(tsb2.f('')==='https://shop.example/pages/fahrzeugsuche?wp=1', 'with the setting "live" the published theme is opened');
     assert(/onclick=\(\)=>openTeiltool\(/.test(fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8')) && /window\.open\(teiltoolOpenUrl\(vehicleId\)/.test(appSrcT), 'the invoice editor uses that link');
@@ -2404,7 +2406,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const a=appS.indexOf("const TEILTOOL_URL="), b=appS.indexOf("const TEILTOOL_PREVIEW_THEME");
     const sbx={db:{settings:{}}, workshop:()=>({}), vehicleOf:()=>null, URLSearchParams}; vm.createContext(sbx);
     vm.runInContext(appS.slice(a,b)+'\nthis.f=teiltoolUrl;', sbx);
-    assert(sbx.f({hsn:'0035', tsn:'asl'})==='https://kfcjjs-ri.myshopify.com/pages/fahrzeugsuche?hsn=0035&tsn=ASL&wp=1', 'the vehicle form opens Teiltool on the vehicle typed in, before it is saved');
+    assert(sbx.f({hsn:'0035', tsn:'asl'})==='https://teiltool24.de/pages/fahrzeugsuche?hsn=0035&tsn=ASL&wp=1', 'the vehicle form opens Teiltool on the vehicle typed in, before it is saved');
     assert(/fzneu=1/.test(sbx.f({make:'OPEL', model:'VECTRA-C'})) && /mk=OPEL/.test(sbx.f({make:'OPEL', model:'VECTRA-C'})), 'without KBA numbers the shop gets make and model as a hint');
     assert(/id="vehTeiltoolBtn"/.test(fs.readFileSync(path.join(root,'js/customers.js'),'utf8')), 'the vehicle form has the Teiltool button');
   }
