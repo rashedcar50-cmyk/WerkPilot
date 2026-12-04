@@ -196,18 +196,30 @@ function carThumb(v){
   if(v && v.photo) return `<img class="car-thumb" src="${v.photo}" alt="">`;
   return `<div class="car-thumb empty">${t('noPhoto')}</div>`;
 }
+// Vehicle (and repair) photos are kept as small JPEG data: the device storage keeps a picture only up to
+// PHOTO_MAX characters (slimForStorage), so the picture is made smaller step by step until it fits.
+const PHOTO_MAX=22000;
+function shrinkPhoto(img, sizes, qualities, max){
+  for(const size of sizes){
+    let w=img.width,h=img.height;
+    if(w>size||h>size){const s=size/Math.max(w,h);w=Math.round(w*s);h=Math.round(h*s)}
+    const c=document.createElement('canvas'); c.width=w;c.height=h;
+    c.getContext('2d').drawImage(img,0,0,w,h);
+    for(const q of qualities){
+      const out=c.toDataURL('image/jpeg',q);
+      if(out.length<=max) return out;
+    }
+  }
+  return '';
+}
 function compressVehiclePhoto(file){
   return new Promise((resolve,reject)=>{
     const img=new Image();
     const url=URL.createObjectURL(file);
     img.onload=()=>{
-      const max=640;
-      let w=img.width,h=img.height;
-      if(w>max||h>max){const s=max/Math.max(w,h);w=Math.round(w*s);h=Math.round(h*s)}
-      const c=document.createElement('canvas'); c.width=w;c.height=h;
-      c.getContext('2d').drawImage(img,0,0,w,h);
       URL.revokeObjectURL(url);
-      resolve(c.toDataURL('image/jpeg',0.45));
+      const out=shrinkPhoto(img,[640,560,480,400,340,280,220],[0.55,0.45,0.35],PHOTO_MAX);
+      out ? resolve(out) : reject(new Error('photo too large'));
     };
     img.onerror=reject;
     img.src=url;
@@ -230,7 +242,9 @@ function addVehiclePhoto(vid){
     if(!f) return toast(t('pickPhoto'));
     try{
       v.photo=await compressVehiclePhoto(f);
+      v.updatedAt=new Date().toISOString();
       save(); audit('vehicle.photo', v.plate||v.vin);
+      if(typeof upsertVehicleCloud==='function') upsertVehicleCloud(v);   // the photo also goes to the cloud
       closeModal(); render(); toast(t('photoSaved'));
     }catch(e){ toast(t('photoFail')); }
   }, t('savePhoto'));

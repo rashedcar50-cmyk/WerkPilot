@@ -291,6 +291,9 @@ async function loadVehiclesFromCloud(){
       tireAxle1:r.tire_axle1||'', tireAxle2:r.tire_axle2||'', dateK:r.date_k||'',
       ocrRaw: r.ocr_raw ? (typeof r.ocr_raw==='string'?r.ocr_raw:JSON.stringify(r.ocr_raw)) : ''
     })));
+    // a picture that is only in the cloud (e.g. too large for this device's storage before) is kept
+    const cloudPhotos={}; data.forEach(r=>{ if(r.photo) cloudPhotos[r.id]=r.photo; });
+    (db.vehicles||[]).forEach(v=>{ if(!v.photo && v.cloudId!=null && cloudPhotos[v.cloudId]) v.photo=cloudPhotos[v.cloudId]; });
     repushLocalWinners(localWon, upsertVehicleCloud);
     return true;
   }catch(e){console.warn(e);return false}
@@ -300,7 +303,7 @@ async function upsertVehicleCloud(v){
     const sb=window.supabaseClient; if(!sb) return;
     const customerCloudId = await resolveCloudId('customers', v.customerId, upsertCustomerCloud);
     const yearNum = v.year!=null && String(v.year).trim()!=='' ? (parseInt(v.year,10)||null) : null;
-    const row={company_id:v.companyId||'de',customer_id:customerCloudId,plate:v.plate||'',vin:v.vin||'',make:v.make||'',model:v.model||'',year:yearNum,engine:v.engine||'',paint:v.paint||'',km:Number(v.km||0),next_service_km:Number(v.nextServiceKm||0),photo:(v.photo&&v.photo.length<180000)?v.photo:'',
+    const row={company_id:v.companyId||'de',customer_id:customerCloudId,plate:v.plate||'',vin:v.vin||'',make:v.make||'',model:v.model||'',year:yearNum,engine:v.engine||'',paint:v.paint||'',km:Number(v.km||0),next_service_km:Number(v.nextServiceKm||0),
       hsn:v.hsn||'', tsn:v.tsn||'', vsn:v.vsn||'', kba:v.kba||'', first_registration:toIsoDateOrNull(v.firstRegistration),
       engine_displacement_cm3:v.engine_displacement_cm3||'', engine_power_kw:v.engine_power_kw||'',
       rated_rpm:v.ratedRpm||'', fuel_type:v.fuel_type||'', max_weight:v.maxWeight||'',
@@ -311,6 +314,8 @@ async function upsertVehicleCloud(v){
       max_weight_national:v.maxWeightNational||'', unladen_weight:v.unladenWeight||'',
       tire_axle1:v.tireAxle1||'', tire_axle2:v.tireAxle2||'', date_k:v.dateK||'',
       ocr_raw:v.ocrRaw||''};
+    // an empty photo is never sent: it would delete the picture already in the cloud
+    if(v.photo && v.photo.length<180000) row.photo=v.photo;
     if(v.cloudId){
       const {error}=await sb.from('vehicles').update(row).eq('id',v.cloudId);
       if(error){ console.warn('upsertVehicle',error.message); markSyncError(v,error.message); } else markSyncOk(v);
