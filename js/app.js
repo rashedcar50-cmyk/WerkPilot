@@ -253,7 +253,7 @@ function shopUrl(){
 }
 // Opens the Teiltool parts shop. With a vehicle that has its KBA numbers
 // (HSN/TSN) the shop opens directly on the parts for that vehicle.
-const TEILTOOL_URL='https://kfcjjs-ri.myshopify.com';
+const TEILTOOL_URL='https://teiltool24.de';
 function teiltoolUrl(vehicleId){
   const w=typeof workshop==='function'?workshop():{};
   const base=String(w.teiltoolUrl||db.settings.teiltoolUrl||TEILTOOL_URL).trim().replace(/\/+$/,'');
@@ -286,11 +286,10 @@ function teiltoolUrl(vehicleId){
   }
   return base+'/pages/fahrzeugsuche?wp=1';
 }
-// The new shop design is not published yet (owner's rule: the preview theme is never published
-// without his word). Until it is, the workshop program opens the shop in that preview theme, where
-// the cart can hand its parts over to the invoice. Setting "teiltoolThemeId" = "live" opens the
-// published theme; remove the default once the new theme is live.
-const TEILTOOL_PREVIEW_THEME='199720829261';
+// The new shop design is live (theme 199720829261 published), so the shop opens normally on its own
+// domain, without a theme preview (owner 04.12.2026: the preview showed the Shopify preview bar).
+// A workshop can still set "teiltoolThemeId" to a theme number to open a preview theme on purpose.
+const TEILTOOL_PREVIEW_THEME='';
 function teiltoolOpenUrl(vehicleId){
   const u=teiltoolUrl(vehicleId);
   const w=typeof workshop==='function'?workshop():{};
