@@ -122,11 +122,24 @@
   // param (PKCE flow) depending on the project's Auth settings. Detect
   // either so the app can show the "set a new password" screen instead
   // of the normal login screen.
-  function isRecoveryLink(){
+  // Owner 04.12.2026: the e-mails link to the app with ?th=<token hash>&type=invite|recovery
+  // (supabase/auth-templates/). Opening the page alone consumes nothing -- mail scanners
+  // that "click" links in advance no longer use up the one-time link; the token is
+  // checked by the server only when the person saves the password (verifyOtp).
+  function linkInfo(){
     const hash = location.hash || '';
-    const qs = location.search || '';
-    return /type=recovery/.test(hash) || /[?&]code=/.test(qs);
+    const qs = String(location.search || '');
+    const param = (k)=>{ const m=qs.match(new RegExp('[?&]'+k+'=([^&#]*)')); try{ return m?decodeURIComponent(m[1]):''; }catch(e){ return ''; } };
+    const q = {get:param};
+    const th = q.get('th') || '';
+    const qtype = q.get('type') || '';
+    if(/^[A-Za-z0-9_-]{10,200}$/.test(th) && /^(invite|recovery)$/.test(qtype)) return {kind:'hash', th, type:qtype, invite:qtype==='invite'};
+    if(q.get('code')) return {kind:'code', type:'recovery', invite:false};
+    if(/type=(recovery|invite)/.test(hash)) return {kind:'implicit', type:/type=invite/.test(hash)?'invite':'recovery', invite:/type=invite/.test(hash)};
+    if(/error_code=(otp_expired|access_denied)|error=access_denied/.test(hash) || /error_code=otp_expired/.test(location.search||'')) return {kind:'expired', type:'', invite:false, expired:true};
+    return null;
   }
+  function isRecoveryLink(){ return !!linkInfo(); }
 
   async function completePasswordReset(newPassword){
     const sb = client();
@@ -134,8 +147,15 @@
     try{
       const qs = new URLSearchParams(location.search);
       const code = qs.get('code');
+      const info = linkInfo() || {};
       let viaFreshRecovery = false;
-      if(code){
+      if(info.expired) return {ok:false, error:{message:'expired'}};
+      if(info.kind==='hash'){
+        // The server checks the one-time token (signature, expiry, not yet used).
+        const {error:vErr} = await sb.auth.verifyOtp({token_hash: info.th, type: info.type});
+        if(vErr) return {ok:false, error:vErr};
+        viaFreshRecovery = true;
+      } else if(code){
         // exchangeCodeForSession itself talks to the server, so a
         // bogus/tampered/reused code fails here with a real error --
         // this branch alone proves the link was genuine.
@@ -171,7 +191,7 @@
 
   W.CloudAuth = {
     cloudAuthAvailable, signInCloud, signOutCloud, restoreCloudSession, loadMemberships,
-    changeCloudPassword, requestPasswordReset, isRecoveryLink,
+    changeCloudPassword, requestPasswordReset, isRecoveryLink, linkInfo,
     completePasswordReset, clearRecoveryParamsFromUrl, redirectBase
   };
 })(window.WP=window.WP||{});
