@@ -257,8 +257,20 @@
         ()=>act({action:del?'delete_customer':'erase_customer',id:c.id},()=>loadCustomers()));
     });
   }
+  // The company data on Teiltool invoices come from the owner's workshop profile; they are copied to the shop so a
+  // workshop opening its Teiltool-Belege sees the same seller (once per session, when the page opens).
+  let sellerSent=false;
+  function sendSeller(){
+    if(sellerSent||!session||!session.company||session.company.id!=='de'||typeof workshopInfo!=='function') return;
+    const w=workshopInfo(); if(!w.name||!w.address) return;
+    sellerSent=true;
+    const seller={}; ['name','address','owner','taxId','steuerNr','hrb','court','email','phone','iban','bic'].forEach(k=>{ seller[k]=String(w[k]||''); });
+    api('/wp/shop/action',{action:'seller',seller}).then(r=>{ if(!r.ok) sellerSent=false; });
+  }
+  WP.ShopSeller=sendSeller;
   function pageFn(){
     if(typeof isDev!=='function'||!isDev()){ toast(L('ownerOnly','Nur Inhaber')); session.page='dashboard'; return render(); }
+    sendSeller();
     draw();
     if(!state.orders&&!state.loading) loadOrders();
   }
