@@ -143,10 +143,11 @@ Deno.serve(async (req) => {
   if ((list?.users || []).some((u) => (u.email || '').toLowerCase() === email)) return reply(409, { error: 'email_in_use' });
 
   const id = 'ws_' + Array.from(crypto.getRandomValues(new Uint8Array(8))).map((b) => b.toString(16).padStart(2, '0')).join('');
-  const password = Array.from(crypto.getRandomValues(new Uint8Array(24))).map((b) => b.toString(16).padStart(2, '0')).join('') + 'aA1!';
-  const { data: made, error: userErr } = await admin.auth.admin.createUser({
-    email, password, email_confirm: true,
-    user_metadata: { workshops: { [id]: { name, country, currency } } },
+  // Owner 04.12.2026: the new workshop gets the invitation mail (template "Invite user",
+  // supabase/auth-templates/invite.html) with its name; the link opens "Passwort festlegen".
+  const { data: made, error: userErr } = await admin.auth.admin.inviteUserByEmail(email, {
+    redirectTo: APP_URL,
+    data: { workshopName: name, workshops: { [id]: { name, country, currency } } },
   });
   if (userErr || !made?.user) return reply(500, { error: 'user', detail: userErr?.message || '' });
   const { error: memErr } = await admin.from('company_memberships')
@@ -156,8 +157,7 @@ Deno.serve(async (req) => {
     return reply(500, { error: 'membership', detail: memErr.message });
   }
 
-  // "Set your password" mail through the normal recovery flow of the app.
-  const mailed = await sendReset(email);
+  const mailed = true;   // inviteUserByEmail has sent the invitation
 
   console.log('workshop_created', id, mailed ? 'mailed' : 'not_mailed');
   return reply(200, { companyId: id, mailed });

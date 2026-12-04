@@ -202,29 +202,58 @@ window.forgotPasswordModal=forgotPasswordModal;
 // link with one clear, combined message rather than silently failing.
 function passwordResetScreen(){
   applyUiLang();
-  $('#app').innerHTML=`<div class="login-screen"><div class="login-card">
-   <div class="brand-mark"><img class="app-logo login-logo" src="logo-werkpilot.png" alt="WerkPilot – Werkstattsoftware"></div>
-   <h2>${t('resetPasswordSetTitle')}</h2>
-   <p class="muted" style="margin:0 0 12px">${t('resetPasswordSetHint')}</p>
+  const info=(WP.CloudAuth.linkInfo&&WP.CloudAuth.linkInfo())||{};
+  const ar=((typeof db!=='undefined'&&db&&db.settings)||{}).uiLang==='ar';
+  const tx=(de,a)=>ar?a:de;
+  const title=info.invite?tx('Willkommen bei WerkPilot','مرحباً بك في WerkPilot'):t('resetPasswordSetTitle');
+  const hint=info.invite?tx('Legen Sie jetzt Ihr eigenes Passwort fest. Danach sind Sie sofort angemeldet.','اختر الآن كلمة السر الخاصة بك، وبعدها تدخل إلى البرنامج مباشرة.'):t('resetPasswordSetHint');
+  const expiredHtml=`<h2>${tx('Link abgelaufen oder bereits benutzt','الرابط منتهي الصلاحية أو استُخدم من قبل')}</h2>
+   <p class="muted" style="margin:0 0 12px">${tx('Geben Sie Ihre E-Mail-Adresse ein. Sie erhalten sofort einen neuen Link zum Festlegen des Passworts.','أدخل إيميلك وسيصلك فوراً رابط جديد لتعيين كلمة السر.')}</p>
+   <div class="field"><label>E-Mail</label><input id="rpMail" type="email" autocomplete="email"></div>
+   <div class="login-fail" id="rpErr"></div>
+   <button class="btn primary full" id="rpResend">${tx('Neuen Link senden','أرسل رابطاً جديداً')}</button>`;
+  const formHtml=`<h2>${title}</h2>
+   <p class="muted" style="margin:0 0 12px">${hint}</p>
    <div class="field"><label>${t('newPassword')}</label><input id="rp1" type="password" autocomplete="new-password"></div>
    <div class="field"><label>${t('newPasswordConfirm')}</label><input id="rp2" type="password" autocomplete="new-password"></div>
+   <p class="muted" style="margin:0 0 8px;font-size:.9em">${tx('Mindestens 8 Zeichen.','8 أحرف على الأقل.')}</p>
    <div class="login-fail" id="rpErr"></div>
-   <button class="btn primary full" id="rpSave">${t('save')}</button>
+   <button class="btn primary full" id="rpSave">${tx('Passwort speichern und anmelden','حفظ كلمة السر والدخول')}</button>`;
+  $('#app').innerHTML=`<div class="login-screen"><div class="login-card">
+   <div class="brand-mark"><img class="app-logo login-logo" src="logo-werkpilot.png" alt="WerkPilot – Werkstattsoftware"></div>
+   ${info.expired?expiredHtml:formHtml}
    <p style="margin-top:14px"><a href="#" id="rpBackToLogin">${t('login')}</a></p>
   </div></div>`;
   if(typeof scrubUiLang==='function') scrubUiLang($('#app'));
+  if(typeof pwEyeEnhance==='function') try{ pwEyeEnhance(); }catch(e){}
   $('#rpBackToLogin').onclick=(e)=>{ e.preventDefault(); WP.CloudAuth.clearRecoveryParamsFromUrl(); login(); };
+  const showExpired=()=>{ WP.CloudAuth.clearRecoveryParamsFromUrl(); history.replaceState(null,'',WP.CloudAuth.redirectBase()+'#error_code=otp_expired'); passwordResetScreen(); };
+  if(info.expired){
+    $('#rpResend').onclick=async()=>{
+      const mail=String($('#rpMail').value||'').trim(), err=$('#rpErr');
+      if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)){ err.textContent=tx('Bitte eine gültige E-Mail-Adresse eingeben.','أدخل إيميلاً صحيحاً.'); return; }
+      await WP.CloudAuth.requestPasswordReset(mail);
+      err.textContent=''; toast(t('resetPasswordSentGeneric')); WP.CloudAuth.clearRecoveryParamsFromUrl(); login();
+    };
+    return;
+  }
   $('#rpSave').onclick=async()=>{
     const p1=$('#rp1').value, p2=$('#rp2').value, err=$('#rpErr');
-    if(!p1 || p1.length<6){ err.textContent=t('setPasswordTooShort'); return; }
+    if(!p1 || p1.length<8){ err.textContent=tx('Das Passwort muss mindestens 8 Zeichen haben.','يجب ألا تقل كلمة السر عن 8 أحرف.'); return; }
     if(p1!==p2){ err.textContent=t('setPasswordMismatch'); return; }
+    $('#rpSave').disabled=true;
     const r=await WP.CloudAuth.completePasswordReset(p1);
-    if(!r.ok){ err.textContent=t('resetLinkInvalid'); return; }
-    // Login-unification (2026-11-13): the cloud password just set here
-    // IS the login password now -- nothing local left to keep in sync.
+    $('#rpSave').disabled=false;
+    if(!r.ok){
+      const m=String((r.error&&(r.error.code||r.error.message))||'');
+      if(/expired|invalid|otp|not.?found|no-recovery-session/i.test(m)) return showExpired();
+      err.textContent=(r.error&&r.error.message)||t('resetLinkInvalid'); return;
+    }
+    // Owner 04.12.2026: after setting the password the workshop is in the program right away.
     WP.CloudAuth.clearRecoveryParamsFromUrl();
-    toast(t('resetPasswordDone'));
+    toast(tx('Passwort gespeichert. Willkommen!','حُفظت كلمة السر. أهلاً بك!'));
     login();
+    try{ const rs=WP.CloudAuth.restoreCloudSession&&await WP.CloudAuth.restoreCloudSession(); if(rs&&rs.ok&&!session&&document.getElementById('loginBtn')) completeLogin(rs.user); }catch(e){}
   };
 }
 window.passwordResetScreen=passwordResetScreen;
@@ -1993,6 +2022,7 @@ function simpleModal(title,fields,onSave){
 
   try{
     if(window.supabase && window.SUPABASE_URL && window.SUPABASE_KEY){
+      window._wpInviteHash = /type=invite/.test(location.hash||'');
       window.supabaseClient = window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_KEY);
       // Cloud identity fix (2026-11-08): the SDK fires this event only
       // after it has itself validated a recovery link's token against
@@ -2003,6 +2033,8 @@ function simpleModal(title,fields,onSave){
       // valid session open in another tab.
       window.supabaseClient.auth.onAuthStateChange((event)=>{
         if(event==='PASSWORD_RECOVERY') window._wpRecoveryConfirmed=true;
+        // An old-style invitation link (#...type=invite): the SDK signs in only after the server accepted the token.
+        if(event==='SIGNED_IN' && window._wpInviteHash){ window._wpRecoveryConfirmed=true; window._wpInviteHash=false; }
       });
     }
   }catch(e){ console.warn('supabase init', e); }
