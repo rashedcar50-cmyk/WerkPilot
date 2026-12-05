@@ -1,4 +1,4 @@
--- WerkPilot: Belegnummern und Storno vom Server (Entwurf 05.12.2026, NICHT angewendet, NICHT gegen eine echte Datenbank getestet).
+-- WerkPilot: Belegnummern und Storno vom Server (Entwurf 05.12.2026, auf Postgres 16 getestet; ids sind bigint wie in der Produktion).
 -- Vor dem Anwenden: (1) Sicherung der Tabelle invoices (siehe rollback-numbering.sql, Kopf), (2) Abschnitt "Vorprüfung" ausführen:
 -- sie muss 0 Zeilen liefern, sonst Doppelnummern zuerst klären.
 --
@@ -46,12 +46,12 @@ end $$;
 
 -- Storno in EINER Transaktion: prüft, dass die Rechnung noch nicht storniert ist, vergibt die ST-Nummer, schreibt das
 -- Stornobeleg (Beträge = Original mit umgekehrtem Vorzeichen) und markiert das Original. Gleiche p_request => gleiches Ergebnis.
-create or replace function public.cancel_invoice(p_company text, p_original uuid, p_request uuid, p_year integer, p_prefix text, p_doc jsonb)
+create or replace function public.cancel_invoice(p_company text, p_original bigint, p_request uuid, p_year integer, p_prefix text, p_doc jsonb)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare o public.invoices%rowtype; n integer; num text; new_id uuid; at_ts timestamptz := now(); md jsonb;
+declare o public.invoices%rowtype; n integer; num text; new_id bigint; at_ts timestamptz := now(); md jsonb;
 begin
   if not public.wp_is_member(p_company) then raise exception 'not a member of this workshop' using errcode = '42501'; end if;
-  perform pg_advisory_xact_lock(hashtext(p_original::text));
+  perform pg_advisory_xact_lock(hashtext('inv' || p_original::text));
   select * into o from public.invoices where id = p_original and company_id = p_company for update;
   if not found then raise exception 'NOT_FOUND'; end if;
   md := coalesce(o.metadata, '{}'::jsonb);
@@ -77,9 +77,9 @@ begin
 end $$;
 
 revoke all on function public.next_document_number(text,text,integer,uuid,integer) from public;
-revoke all on function public.cancel_invoice(text,uuid,uuid,integer,text,jsonb) from public;
+revoke all on function public.cancel_invoice(text,bigint,uuid,integer,text,jsonb) from public;
 grant execute on function public.next_document_number(text,text,integer,uuid,integer) to authenticated;
-grant execute on function public.cancel_invoice(text,uuid,uuid,integer,text,jsonb) to authenticated;
+grant execute on function public.cancel_invoice(text,bigint,uuid,integer,text,jsonb) to authenticated;
 
 -- Startwerte der Zähler aus den vorhandenen Belegen (höchste Nummer je Werkstatt, Reihe und Jahr).
 insert into public.document_counters (company_id, series, year, last_value)
