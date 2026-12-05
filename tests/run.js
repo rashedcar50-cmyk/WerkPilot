@@ -2472,6 +2472,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/Hans-Koch-Ring 12/.test(inv) && /HRB 25248 HL/.test(inv) && /\{\{ \.Data\.workshopName \}\}/.test(inv) && !/IBAN|DE36\s?2306/.test(inv+rec), 'mail shows who sends it (company details) and the workshop name, no bank data');
   assert(/inviteUserByEmail\(email/.test(fs.readFileSync(path.join(root,'supabase/functions/workshop-admin/index.ts'),'utf8')), 'a new workshop gets the invitation mail');
 }
+await require('./integrity.js')(assert, root);
 if(failed){ console.error(failed+' failed'); process.exit(1); }
   console.log('all tests passed');
 })();
