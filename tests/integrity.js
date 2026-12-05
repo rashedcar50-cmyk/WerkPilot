@@ -162,5 +162,141 @@ module.exports=async function(assert, root){
     srv.offline=true; const off={}; const nl=await A.reserveInvoiceNumber(off);
     assert(off.numberSource==='local' && /^RE-DE-/.test(nl), 'integrity: offline the local counter is used and the invoice is marked numberSource=local so the database check can catch a clash');
   }
+
+  /* ---- 4. backup and restore, in a separate environment ---- */
+  const webcrypto=require('crypto').webcrypto;
+  const bsb={TextEncoder, TextDecoder, Uint8Array, crypto:webcrypto, console, JSON, Math, Date, Object, Array, Promise, Number, String, RegExp, Error}; bsb.window=bsb; vm.createContext(bsb);
+  vm.runInContext(fs.readFileSync(path.join(root,'js/backup.js'),'utf8'), bsb);
+  const BK=bsb.WP.Backup;
+  function fakeStorage(){
+    const buckets={};
+    return {buckets, from(b){ buckets[b]=buckets[b]||{};
+      return {
+        async upload(p, bytes, o){ if(buckets[b][p] && !(o&&o.upsert)) return {error:{message:'The resource already exists'}}; buckets[b][p]={bytes:Buffer.from(bytes), type:o&&o.contentType}; return {error:null}; },
+        async download(p){ const f=buckets[b][p]; if(!f) return {error:{message:'not found'}, data:null}; return {error:null, data:{type:f.type, async arrayBuffer(){ return f.bytes.buffer.slice(f.bytes.byteOffset, f.bytes.byteOffset+f.bytes.length); }}}; }
+      }; } };
+  }
+  const bigPhoto='data:image/jpeg;base64,'+'A1b2'.repeat(9000), repairPhoto='data:image/jpeg;base64,'+'Zz9y'.repeat(8000);
+  function workshopDb(){
+    const inv=(n,idn,total,extra)=>Object.assign({id:idn, cloudId:'ci-'+idn, companyId:'ws_1', number:n, type:'Rechnung', date:'2026-12-01T10:00:00.000Z', total, net:r(total/1.19), vehicleId:'v1', customerId:'c1', updatedAt:'2026-12-01T10:00:00.000Z', lines:[{name:'A',qty:1,price:r(total/1.19),tax:19}]}, extra||{});
+    function r(x){ return Math.round(x*100)/100; }
+    return {settings:{}, companies:[{id:'ws_1',name:'Test',profile:{x:1}},{id:'de',name:'Other'}],
+      customers:[{id:'c1',cloudId:'cc1',companyId:'ws_1',name:'Kunde A',updatedAt:'2026-12-01T09:00:00.000Z'},{id:'cx',companyId:'de',name:'Fremd'}],
+      vehicles:[{id:'v1',cloudId:'cv1',companyId:'ws_1',customerId:'c1',plate:'B-AB 1',photo:bigPhoto,updatedAt:'2026-12-01T09:00:00.000Z'}],
+      repairs:[{id:'r1',cloudId:'cr1',companyId:'ws_1',vehicleId:'v1',photos:[{url:repairPhoto},{url:'small'}],updatedAt:'2026-12-01T09:00:00.000Z'}],
+      invoices:[inv('RE-WS-2026-0001','i1',119), inv('ST-WS-2026-0001','i2',-119,{type:'Stornorechnung',stornoOf:'i1'}), inv('RE-WS-2026-0002','i3',238), inv('RE-WS-2026-0003','i4',50,{lifecycle:'draft'})],
+      archive:[{id:'a1',companyId:'ws_1',invoiceId:'i1',locked:true,html:'<p>x</p>'}],
+      expenses:[{id:'e1',cloudId:'ce1',companyId:'ws_1',amount:20,receipt:'storage:ws_1/ausgaben/1-a.jpg'}],
+      purchases:[{id:'p1',companyId:'ws_1',receipt:'storage:ws_1/einkauf/2-b.pdf'}],
+      cashBooks:{ws_1:{companyId:'ws_1',entries:[{seq:1,type:'opening',amount:100,tse:{}},{seq:2,type:'sale',amount:19.9,tse:{}}],closings:[],sync:{entries:2,closings:0}}},
+      audit:[{companyId:'ws_1'}]};
+  }
+  {
+    const src=workshopDb(), st=fakeStorage();
+    st.from('workshop-receipts'); const rc=st.buckets['workshop-receipts'];
+    rc['ws_1/ausgaben/1-a.jpg']={bytes:Buffer.from('JPEGDATA-1'),type:'image/jpeg'}; rc['ws_1/einkauf/2-b.pdf']={bytes:Buffer.from('%PDF-2'),type:'application/pdf'};
+    const sb={storage:st};
+    const built=BK.build(src,'ws_1', '2026-12-05T10:00:00.000Z');
+    assert(built.pack.vehicles[0].photo==='' && built.pack.repairs[0].photos[0].url==='' && built.pack.repairs[0].photos[1].url==='small' && built.blobs.length===2 && built.pack.manifest.omitted.length===2, 'integrity: big pictures are taken out of the snapshot and listed in the manifest, not silently dropped');
+    assert(JSON.stringify(built.pack.manifest.files.map(f=>f.ref))===JSON.stringify(['storage:ws_1/ausgaben/1-a.jpg','storage:ws_1/einkauf/2-b.pdf']) && built.pack.manifest.complete===false, 'integrity: receipts are listed; before the files are copied the snapshot is NOT complete');
+    assert(JSON.parse(JSON.stringify(built.pack.customers.map(c=>c.companyId)))[0]==='ws_1' && built.pack.customers.length===1 && !built.pack.audit && !built.pack.companies, 'integrity: only this workshop\'s rows are in the snapshot (no other workshop, no audit log)');
+    const ok=await BK.backupFiles(sb,'ws_1',built); await BK.seal(built.pack);
+    assert(ok===true && built.pack.manifest.complete===true && built.pack.manifest.files.every(f=>f.sha256) && built.pack.manifest.omitted.every(o=>o.sha256) && Object.keys(st.buckets['workshop-backup-files']).length===4, 'integrity: pictures and receipts are copied into the backup bucket with fingerprints; only then the snapshot is complete');
+    const m=built.pack.manifest.sums;
+    assert(m.issuedInvoices===3 && m.invoiceTotal===238 && m.cashBalance===119.9, 'integrity: the manifest records the issued invoices (drafts excluded), their total and the cash balance');
+    assert((await BK.verify(JSON.parse(JSON.stringify(built.pack)))).ok===true, 'integrity: a correct snapshot verifies');
+    const t1=JSON.parse(JSON.stringify(built.pack)); t1.invoices[0].total=1; assert((await BK.verify(t1)).ok===false, 'integrity: a changed amount is detected and the snapshot refused');
+    const t2=JSON.parse(JSON.stringify(built.pack)); t2.customers.pop(); assert((await BK.verify(t2)).ok===false, 'integrity: a missing record is detected');
+    const t3=JSON.parse(JSON.stringify(built.pack)); t3.customers[0].name='X'; assert((await BK.verify(t3)).ok===false, 'integrity: a changed text is detected by the fingerprint');
+    assert((await BK.verify({customers:[]})).legacy===true, 'integrity: an old snapshot without manifest is recognised as legacy');
+    // -- full restore into a separate, empty environment, receipts lost
+    const wire=JSON.parse(JSON.stringify(built.pack));
+    delete rc['ws_1/ausgaben/1-a.jpg']; rc['ws_1/einkauf/2-b.pdf'].bytes=Buffer.from('DAMAGED');
+    const fr=await BK.restoreFiles(sb, wire);
+    assert(fr.ok && Buffer.from(rc['ws_1/ausgaben/1-a.jpg'].bytes).toString()==='JPEGDATA-1' && Buffer.from(rc['ws_1/einkauf/2-b.pdf'].bytes).toString()==='%PDF-2', 'integrity: lost and damaged receipts are put back from the backup bucket, byte for byte');
+    assert(wire.vehicles[0].photo===bigPhoto && wire.repairs[0].photos[0].url===repairPhoto, 'integrity: the big pictures come back into their records, identical');
+    const fresh={settings:{}, companies:[{id:'ws_1',name:'Test'}], customers:[], vehicles:[], repairs:[], invoices:[], archive:[], expenses:[], purchases:[], cashBooks:{}};
+    BK.apply(fresh,'ws_1',wire,'2026-12-05T12:00:00.000Z');
+    const same=(k)=>JSON.stringify(fresh[k].map(x=>{ const c=Object.assign({},x); delete c.updatedAt; return c; }))===JSON.stringify(src[k].filter(x=>x.companyId==='ws_1').map(x=>{ const c=Object.assign({},x); delete c.updatedAt; return c; }));
+    assert(['customers','vehicles','repairs','invoices','archive','expenses','purchases'].every(same), 'integrity: after a full restore every record of every list equals the original (ignoring the new update stamp)');
+    assert(JSON.stringify(fresh.cashBooks.ws_1)===JSON.stringify(src.cashBooks.ws_1) && BK.sums(Object.assign({}, fresh, {cashBook:fresh.cashBooks.ws_1, invoices:fresh.invoices})).invoiceTotal===238, 'integrity: cash book, invoice count and amounts are identical after the restore');
+    assert(fresh.invoices.every(i=>fresh.vehicles.some(v=>v.id===i.vehicleId) && fresh.customers.some(c=>c.id===i.customerId)) && fresh.vehicles.every(v=>fresh.customers.some(c=>c.id===v.customerId)), 'integrity: relations (invoice to vehicle and customer, vehicle to customer) are intact');
+    assert(fresh.invoices.some(i=>i.number==='ST-WS-2026-0001') && fresh.invoices.some(i=>i.lifecycle==='draft'), 'integrity: cancellation documents and drafts are restored too');
+    // -- restore on a device that has newer work, then the sync runs
+    const dev=workshopDb(); dev.customers.push({id:'c2',cloudId:'cc2',companyId:'ws_1',name:'Neu nach Sicherung',updatedAt:'2026-12-04T10:00:00.000Z'});
+    dev.invoices.push({id:'i9',cloudId:'ci-i9',companyId:'ws_1',number:'RE-WS-2026-0009',total:500,updatedAt:'2026-12-04T11:00:00.000Z'});
+    dev.customers[0].name='Kunde A (geändert nach Sicherung)'; dev.customers[0].updatedAt='2026-12-04T09:00:00.000Z';
+    dev.invoices[0].total=119; dev.cashBooks.ws_1.entries.push({seq:3,type:'sale',amount:5,tse:{}});
+    const res=BK.apply(dev,'ws_1',wire,'2026-12-05T12:00:00.000Z');
+    assert(dev.invoices.some(i=>i.number==='RE-WS-2026-0009') && res.kept.invoices===1 && dev.cashBooks.ws_1.entries.length===3, 'integrity: a restore never removes an issued invoice or a cash movement that is newer than the snapshot');
+    assert(!dev.customers.some(c=>c.id==='c2') && res.removed.customers.join()==='cc2', 'integrity: a customer created after the snapshot is removed locally and remembered');
+    // the sync afterwards: the cloud still holds the newer rows
+    const merge=new Function('db','session','window','WP', fs.readFileSync(path.join(root,'js/core.js'),'utf8').match(/function mergeByCompany[\s\S]*?\nfunction cloudCompanyFilter/)[0].replace(/\nfunction cloudCompanyFilter$/,'')+'\nreturn mergeByCompany;')(dev,{company:{id:'ws_1'}},{WP:bsb.WP},bsb.WP);
+    const cloudRows=[{id:'c_cloud_cc1',cloudId:'cc1',companyId:'ws_1',name:'Kunde A (geändert nach Sicherung)',updatedAt:'2026-12-04T09:00:00.000Z'},{id:'c_cloud_cc2',cloudId:'cc2',companyId:'ws_1',name:'Neu nach Sicherung',updatedAt:'2026-12-04T10:00:00.000Z'}];
+    const won=merge('customers', cloudRows);
+    assert(dev.customers.find(c=>c.cloudId==='cc1').name==='Kunde A' && won.some(w=>w.cloudId==='cc1'), 'integrity: after the restore the sync does not bring the newer cloud version back; the restored record wins and is sent to the cloud');
+    assert(!dev.customers.some(c=>c.cloudId==='cc2'), 'integrity: the sync does not bring back a record the restore removed');
+    const changed=[{id:'c_cloud_cc2',cloudId:'cc2',companyId:'ws_1',name:'Neu nach Sicherung',updatedAt:'2026-12-06T10:00:00.000Z'}]; merge('customers', changed);
+    assert(dev.customers.some(c=>c.cloudId==='cc2'), 'integrity: a record changed after the restore is accepted again');
+  }
+
+  /* ---- 5. two virtual cash registers, two sessions, two workshops (test data only, TSE simulated) ---- */
+  function tseSim(){ let n=0; return {name:'SIMULATION', async sign(e){ n++; return {serial:'SIM-SERIAL', counter:String(n), signature:'SIG'+e.seq+'-'+e.type+'-'+e.amount, start:e.at, finish:e.at, txNumber:String(n)}; }}; }
+  const at=(h,m)=>'2026-12-05T'+String(h).padStart(2,'0')+':'+String(m||0).padStart(2,'0')+':00.000Z';
+  {
+    const srv=makeServer(pk), sb=srv.client(), prov=tseSim();
+    const A=C.newBook('wsA'), B=C.newBook('wsB'); A.sync={entries:0,closings:0}; B.sync={entries:0,closings:0};
+    await C.record(A,{type:'opening',amount:100,at:at(8),note:'Anfang'},prov);
+    await C.record(B,{type:'opening',amount:50,at:at(8),note:'Anfang'},prov);
+    await C.record(A,{type:'sale',amount:119,at:at(9),invoiceId:'i1',invoiceNumber:'RE-A-1'},prov);
+    await C.record(A,{type:'deposit',amount:30,at:at(10),note:'Einlage'},prov);
+    await C.record(A,{type:'withdrawal',amount:20,at:at(11),note:'Porto'},prov);
+    await C.record(B,{type:'sale',amount:10,at:at(9),invoiceId:'j1',invoiceNumber:'RE-B-1'},prov);
+    await C.record(A,C.counterEntryData(A,2,at(12),'u'),prov);                                   // refund of the sale
+    assert(A.entries.map(e=>e.seq).join()==='1,2,3,4,5' && B.entries.map(e=>e.seq).join()==='1,2' && C.balance(A)===110 && C.balance(B)===60, 'integrity: two registers keep their own numbers and balances (A 110,00 / B 60,00)');
+    let dup=''; try{ C.buildEntry(A,{type:'sale',amount:119,at:at(13),invoiceId:'i1',invoiceNumber:'RE-A-1'}); dup='none'; }catch(e){ dup=e.code; }
+    try{ C.buildEntry(B,{type:'sale',amount:10,at:at(13),invoiceId:'j1',invoiceNumber:'RE-B-1'}); dup+='/none'; }catch(e){ dup+='/'+e.code; }
+    assert(dup==='none/DUPLICATE', 'integrity: the same cash payment cannot be booked twice for one invoice (a repeated request is refused); after a refund it can be booked again');
+    const z=C.buildClosing(A,{counted:'110,00',at:at(18),user:'u'});
+    assert(z.expected===110 && z.difference===0 && z.sums.sale===119 && z.sums.refund===-119 && z.sums.deposit===30 && z.sums.withdrawal===-20 && B.closings.length===0 && C.verify(A).length===0 && C.verify(B).length===0, 'integrity: sale, deposit, withdrawal, refund, count and closing add up; the other register has no closing');
+    // network goes away in the middle of the sync, comes back
+    srv.offline=true; assert(await C.pushCloud(sb,A)===false && A.sync.entries===0, 'integrity: no network: nothing is marked as sent');
+    srv.offline=false; srv.loseNextAnswer=1; await C.pushCloud(sb,A); assert(A.sync.entries===0 || A.sync.entries<5, 'integrity: a lost answer in the middle does not advance the marker past what is proven');
+    assert(await C.pushCloud(sb,A)===true && await C.pushCloud(sb,B)===true && A.sync.entries===5 && A.sync.closings===1 && B.sync.entries===2, 'integrity: after reconnecting both registers are sent completely, each once');
+    assert(srv.tables.cash_entries.filter(r=>r.company_id==='wsA').length===5 && srv.tables.cash_entries.filter(r=>r.company_id==='wsB').length===2 && srv.tables.cash_closings.length===1, 'integrity: the server holds 5 + 2 movements and 1 closing, no duplicates');
+    // second session of register A (another device), reopened app (JSON round trip)
+    const A2=C.newBook('wsA'); A2.sync={entries:0,closings:0};
+    assert(await C.pullCloud(sb,A2)===true && A2.entries.length===5 && A2.closings.length===1 && C.balance(A2)===110 && C.verify(A2).length===0 && !A2.entries.some(e=>e.companyId==='wsB'), 'integrity: a second device of register A takes over exactly A\'s movements and closing and nothing of B');
+    const reopened=JSON.parse(JSON.stringify(A2)); await C.record(reopened,{type:'sale',amount:5,at:at(19),invoiceId:'i2',invoiceNumber:'RE-A-2'},prov);
+    assert(reopened.entries.length===6 && reopened.entries[5].seq===6 && C.verify(reopened).length===0, 'integrity: after reopening the app (book read back from storage) numbering continues without a gap');
+    // both sessions book at the same moment: one wins the number, the other is a conflict, nothing is lost or renumbered
+    await C.record(A,{type:'sale',amount:7,at:at(20),invoiceId:'i3',invoiceNumber:'RE-A-3'},prov);
+    await C.record(A2,{type:'sale',amount:8,at:at(20),invoiceId:'i4',invoiceNumber:'RE-A-4'},prov);
+    const p1=await C.pushCloud(sb,A), p2=await C.pushCloud(sb,A2);
+    assert(p1===true && p2===false && A2.conflict && A2.entries[5].amount===8 && srv.tables.cash_entries.filter(r=>r.company_id==='wsA'&&r.seq===6).length===1, 'integrity: two sessions booking at once: the first is stored, the second is flagged as a conflict and keeps its movement un-renumbered');
+    // workshops are isolated: B never sees A
+    const B2=C.newBook('wsB'); B2.sync={entries:0,closings:0}; await C.pullCloud(sb,B2);
+    assert(B2.entries.length===2 && B2.entries.every(e=>e.companyId==='wsB') && C.balance(B2)===60, 'integrity: workshop B only ever receives its own movements');
+  }
+  { // the whole cycle: customer, vehicle, order, draft, issue, cancel and correct, cash payment, sync, backup, restore
+    const srv=makeSrv(), sb=srv.client(), prov=tseSim();
+    const orig=issued('i1','','c1',119); orig.cloudId=null;
+    const D=device(srv,[]);
+    vm.runInContext(`db.customers=[{id:'c1',cloudId:'cc1',companyId:'de',name:'Kunde'}]; db.vehicles=[{id:'v1',cloudId:'cv1',companyId:'de',customerId:'c1',plate:'B-X 1'}]; db.repairs=[{id:'r1',companyId:'de',vehicleId:'v1',status:'delivered'}];`, D);
+    const draft={id:'d1', companyId:'de', vehicleId:'v1', customerId:'c1', repairId:'r1', lifecycle:'draft', total:119, net:100, tax:19, lines:[{name:'Teil',qty:1,price:100,tax:19}], date:'2026-12-05T08:00:00.000Z'};
+    const n1=await D.reserveInvoiceNumber(draft); draft.number=n1; delete draft.lifecycle; draft.cloudId='cloud-i1'; draft.updatedAt='2026-12-05T09:00:00.000Z';
+    srv.invoices.push({id:'cloud-i1',company_id:'de',invoice_number:n1,metadata:{}}); vm.runInContext('db.invoices.push('+JSON.stringify(draft)+')',D);
+    const cashBook=C.newBook('de'); await C.record(cashBook,{type:'opening',amount:10,at:at(8),note:'A'},prov); await C.record(cashBook,{type:'sale',amount:119,at:at(9),invoiceId:'d1',invoiceNumber:n1},prov);
+    const st=await D.stornoInvoice('d1');
+    const n2=await D.reserveInvoiceNumber({}); 
+    assert(st.doc && st.doc.number==='ST-DE-'+Y+'-0001' && n1==='RE-DE-'+Y+'-0001' && n2==='RE-DE-'+Y+'-0002', 'integrity: full cycle: draft number, issue, cancellation with its own number, correction invoice with the next number');
+    cashBook.sync={entries:0,closings:0}; await C.record(cashBook,C.counterEntryData(cashBook,2,at(10),'u'),prov);
+    assert(await C.pushCloud(sb,cashBook)===true && C.balance(cashBook)===10, 'integrity: full cycle: the cash refund of the cancelled invoice is booked and synchronised');
+    const dbState=JSON.parse(vm.runInContext('JSON.stringify(db)',D)); dbState.settings={}; dbState.companies=[{id:'de'}]; dbState.cashBooks={de:cashBook};
+    const built=BK.build(dbState,'de','2026-12-05T20:00:00.000Z'); await BK.seal(built.pack);
+    const fresh={settings:{}, companies:[{id:'de'}], customers:[], vehicles:[], repairs:[], invoices:[], journal:[], cashBooks:{}};
+    assert((await BK.verify(JSON.parse(JSON.stringify(built.pack)))).ok, 'integrity: full cycle: the snapshot verifies'); BK.apply(fresh,'de',JSON.parse(JSON.stringify(built.pack)),'2026-12-06T08:00:00.000Z');
+    assert(fresh.invoices.length===2 && fresh.invoices.map(i=>i.total).reduce((a,b)=>a+b,0)===0 && fresh.invoices.find(i=>i.stornoOf==='d1') && fresh.cashBooks.de.entries.length===3 && fresh.customers.length===1 && fresh.repairs.length===1, 'integrity: full cycle: after restore invoice and cancellation sum to zero, cash book has 3 movements, customer/vehicle/order are back');
+  }
   return {C, load, makeServer};
 };

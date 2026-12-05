@@ -742,20 +742,7 @@ function noteWorkshopProfileChange(){
 // One snapshot per workshop and day in `workshop_backups` (supabase/workshop-backups), 30 days kept,
 // readable only by the workshop's members. Taken automatically after the first sync of the day and by
 // hand in the settings; the workshop restores a snapshot itself (settings > Cloud-Sicherungen).
-function workshopPack(cid){
-  const co=(db.companies||[]).find(c=>c.id===cid)||{};
-  const pack={company:JSON.parse(JSON.stringify(co)), exportedAt:new Date().toISOString()};
-  Object.keys(db).forEach(k=>{
-    if(k==='companies'||k==='audit'||!Array.isArray(db[k])) return;
-    const rows=db[k].filter(r=>r&&r.companyId===cid);
-    if(rows.length) pack[k]=JSON.parse(JSON.stringify(rows));
-  });
-  if(db.cashBooks && db.cashBooks[cid]) pack.cashBook=JSON.parse(JSON.stringify(db.cashBooks[cid]));
-  // Large pictures are not part of the backup (same limit as the device storage).
-  (pack.vehicles||[]).forEach(v=>{ if((v.photo||'').length>24000) v.photo=''; });
-  (pack.repairs||[]).forEach(r=>{ (r.photos||[]).forEach(p=>{ if(p&&p.url&&String(p.url).length>24000) p.url=''; }); });
-  return pack;
-}
+function workshopPack(cid){ return WP.Backup.build(db, cid).pack; }
 function backupCounts(pack){ const c={}; Object.keys(pack||{}).forEach(k=>{ if(Array.isArray(pack[k])) c[k]=pack[k].length; }); return c; }
 function backupCountsTotal(c){ return Object.values(c||{}).reduce((a,b)=>a+Number(b||0),0); }
 // An automatic backup never replaces today's snapshot by a smaller one and never stores an empty workshop.
@@ -765,39 +752,24 @@ function backupAllowed(todayCounts, newCounts, manual){
   if(!n) return false;
   return !(todayCounts && backupCountsTotal(todayCounts)>n);
 }
-// Puts a snapshot back: every list loses this workshop's rows and gets the snapshot's rows.
-function applyWorkshopPack(store, cid, pack){
-  Object.keys(store).forEach(k=>{
-    if(k==='companies'||k==='audit'||!Array.isArray(store[k])) return;
-    store[k]=store[k].filter(r=>!(r&&r.companyId===cid));
-  });
-  Object.keys(pack||{}).forEach(k=>{
-    if(k==='companies'||k==='audit'||!Array.isArray(pack[k])) return;
-    if(!Array.isArray(store[k])) store[k]=[];
-    store[k]=store[k].concat(pack[k].filter(r=>r&&r.companyId===cid));
-  });
-  // The cash book never goes back: a snapshot only fills it when the device has fewer entries than the snapshot.
-  if(pack && pack.cashBook && Array.isArray(pack.cashBook.entries)){
-    store.cashBooks=store.cashBooks||{};
-    const cur=store.cashBooks[cid];
-    if(!cur || !(cur.entries||[]).length || (cur.entries||[]).length<pack.cashBook.entries.length) store.cashBooks[cid]=pack.cashBook;
-  }
-  const co=(store.companies||[]).find(c=>c.id===cid);
-  if(co && pack && pack.company && pack.company.profile) co.profile=Object.assign({}, pack.company.profile, {_updatedAt:new Date().toISOString()});
-  return store;
-}
+// Puts a snapshot back (rules and reasons in js/backup.js): restored rows become the newest version, issued invoices
+// and the cash book are never removed, rows that a restore removes stay away after the next sync.
+function applyWorkshopPack(store, cid, pack){ WP.Backup.apply(store, cid, pack); return store; }
 async function backupWorkshopToCloud(manual){
   try{
     const sb=window.supabaseClient, co=(typeof session!=='undefined'&&session)?session.company:null; if(!sb||!co) return false;
     const cid=co.id, day=new Date().toISOString().slice(0,10);
     db.settings.cloudBackupDay=db.settings.cloudBackupDay||{};
     if(!manual && db.settings.cloudBackupDay[cid]===day) return true;
-    const pack=workshopPack(cid), counts=backupCounts(pack);
+    const built=WP.Backup.build(db, cid), pack=built.pack, counts=backupCounts(pack);
     const cur=await sb.from('workshop_backups').select('counts').eq('company_id',cid).eq('day',day).maybeSingle();
     if(cur.error){ console.warn('backup',cur.error.message); return false; }
     if(!backupAllowed(cur.data&&cur.data.counts, counts, manual)){ db.settings.cloudBackupDay[cid]=day; return true; }
+    try{ await WP.Backup.backupFiles(sb, cid, built); }catch(e){ pack.manifest.filesCopied=false; }       // pictures and receipts into the backup bucket
+    await WP.Backup.seal(pack);
     const {error}=await sb.from('workshop_backups').upsert({company_id:cid, day, taken_at:new Date().toISOString(), counts, data:pack},{onConflict:'company_id,day'});
     if(error){ console.warn('backup',error.message); return false; }
+    db.settings.cloudBackupComplete=db.settings.cloudBackupComplete||{}; db.settings.cloudBackupComplete[cid]={day, complete:!!pack.manifest.complete, omitted:pack.manifest.omitted.length};
     db.settings.cloudBackupDay[cid]=day; save();
     return true;
   }catch(e){ console.warn(e); return false; }
@@ -812,6 +784,10 @@ async function restoreWorkshopBackup(cid, backupId){
   try{
     const {data,error}=await window.supabaseClient.from('workshop_backups').select('company_id,day,data').eq('id',backupId).eq('company_id',cid).maybeSingle();
     if(error||!data||!data.data||typeof data.data!=='object') return false;
+    const check=await WP.Backup.verify(data.data);                          // a snapshot that does not match its manifest is refused
+    if(!check.ok){ console.warn('restore refused', check.problems); return false; }
+    const files=await WP.Backup.restoreFiles(window.supabaseClient, data.data);
+    if(!files.ok) console.warn('restore: some files could not be put back', files.problems);
     if(typeof downloadWorkshopFile==='function') downloadWorkshopFile(cid,'vor-wiederherstellung');
     applyWorkshopPack(db, cid, data.data);
     const co=db.companies.find(c=>c.id===cid); if(co&&session.company&&session.company.id===cid) session.company=co;

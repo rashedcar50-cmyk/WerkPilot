@@ -655,7 +655,7 @@ function archiveBeleg(inv){
     const snap={id:id('a'),invoiceId:inv.id,number:inv.number,total:inv.total,date:inv.date,html,ts:new Date().toISOString(),companyId:session&&session.company&&session.company.id,locked:true};
     const i=db.archive.findIndex(x=>x.invoiceId===inv.id);
     if(i>=0) db.archive[i]=snap; else db.archive.unshift(snap);
-    db.archive=db.archive.slice(0,250);
+    if(db.archive.length>250){ const keep=db.archive.filter(x=>x.locked), rest=db.archive.filter(x=>!x.locked); db.archive=keep.concat(rest.slice(0,Math.max(0,250-keep.length))); }   // archives of issued invoices are never dropped
   }catch(e){ console.warn('archive',e); }
 }
 function helpPage(){

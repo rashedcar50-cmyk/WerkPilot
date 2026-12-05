@@ -94,6 +94,8 @@
     var note=String(d.note||'').trim();
     if(NEEDS_NOTE[d.type] && !note) throw err('NOTE','Buchungstext fehlt');
     if(d.type==='opening' && book.entries.length) throw err('OPENING','Anfangsbestand nur als erste Buchung');
+    if(d.type==='sale' && d.invoiceId && book.entries.some(function(x){ return x.type==='sale' && x.invoiceId===String(d.invoiceId) && !book.entries.some(function(y){ return y.reverses===x.seq; }); }))
+      throw err('DUPLICATE','Für diese Rechnung ist die Barzahlung bereits gebucht');
     var at=String(d.at||''); if(!/^\d{4}-\d{2}-\d{2}T/.test(at)) throw err('TIME','Zeitpunkt fehlt');
     var prev=book.entries[book.entries.length-1];
     if(prev && at<prev.at) throw err('ORDER','Zeitpunkt liegt vor der letzten Buchung');

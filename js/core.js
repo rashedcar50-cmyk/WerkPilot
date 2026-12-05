@@ -513,6 +513,7 @@ function patchWorkshop(fields){
 // of re-detecting itself forever.
 function mergeByCompany(key, rows){
   if(!Array.isArray(db[key])) db[key]=[];
+  if(window.WP && WP.Backup) rows=WP.Backup.guardFilter(db, session&&session.company&&session.company.id, key, rows);
   const localWon=[];
   (rows||[]).forEach(incoming=>{
     const winner=upsertRow(key, incoming);
