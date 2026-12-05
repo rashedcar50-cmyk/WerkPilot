@@ -92,3 +92,9 @@ on conflict (company_id, series, year) do update set last_value = greatest(publi
 -- Zwei Belege mit derselben Nummer in einer Werkstatt sind danach unmöglich.
 create unique index if not exists invoices_company_number_uq on public.invoices (company_id, invoice_number)
   where coalesce(invoice_number,'') <> '';
+
+-- Supabase gibt neuen Funktionen von sich aus auch "anon" das Ausführungsrecht. Ohne Anmeldung lehnt wp_is_member zwar ab,
+-- trotzdem wird das Recht entzogen (nachgetragen 05.12.2026 nach der Prüfung in der Produktion).
+revoke execute on function public.next_document_number(text,text,integer,uuid,integer) from anon;
+revoke execute on function public.cancel_invoice(text,bigint,uuid,integer,text,jsonb) from anon;
+revoke execute on function public.wp_is_member(text) from anon;
