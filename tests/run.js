@@ -1708,7 +1708,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const editSrc2=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8');
     const cloudSrc2=fs.readFileSync(path.join(root,'js/cloud.js'),'utf8');
     const edit2=appSrc2.slice(appSrc2.indexOf('function editInvoice('), appSrc2.indexOf('function deleteInvoice('));
-    assert(/L\.isIssued\(inv\)/.test(edit2) && /stornoInvoice\(iid\)/.test(edit2) && /invoiceDesigner\([^)]*null, inv\.vehicleId\|\|'', inv\)/.test(edit2), 'editing an issued invoice cancels it and opens a NEW invoice from it as a template, instead of opening the original for overwriting');
+    assert(/L\.isIssued\(inv\)/.test(edit2) && /await stornoInvoice\(iid\)/.test(edit2) && /invoiceDesigner\([^)]*null, inv\.vehicleId\|\|'', inv\)/.test(edit2), 'editing an issued invoice cancels it and opens a NEW invoice from it as a template, instead of opening the original for overwriting');
     assert(/WP\.InvoiceLifecycle\.isIssued\(existing\)\) return toast\(t\('invLocked'\)\)/.test(editSrc2), 'the invoice designer itself refuses to save over an issued invoice');
     assert(/freezeInvoiceParties\(obj\)/.test(editSrc2), 'a newly issued invoice freezes the parties it was issued with');
     assert(/WP\.InvoiceLifecycle\.toMeta\(inv\)/.test(cloudSrc2) && /WP\.InvoiceLifecycle\.fromMeta\(meta\)/.test(cloudSrc2), 'the lifecycle state is written to and read from the cloud row');
@@ -1726,10 +1726,10 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
       function workshop(){return W_;} function save(){} function id(p){return p+'_'+(++n);} function todayISO(){return '2026-11-24';}
       function t(k){return k;} function audit(a,d){audits.push(a+' '+d);} function archiveBeleg(){} function upsertInvoiceCloud(x){pushed.push(x.number);}
       `+fs.readFileSync(path.join(root,'js/invoice-lifecycle.js'),'utf8')+`
-      var first=window.stornoInvoice('i1'); var second=window.stornoInvoice('i1'); var third=first?window.stornoInvoice(first.id):'x';
+      this.run=(async function(){ var first=(await window.stornoInvoice('i1')).doc, second=(await window.stornoInvoice('i1')).doc||null, third=first?((await window.stornoInvoice(first.id)).doc||null):'x';
       this.out={first:first&&first.number, second:second, third:third, count:db.invoices.length, origStatus:db.invoices[0].status, origTotal:db.invoices[0].total,
-        origBy:db.invoices[0].stornoBy, journal:db.journal.length, debit:db.journal[0]&&db.journal[0].debit, pushed:pushed, sum:db.invoices.reduce(function(s,x){return s+x.total;},0), seq:W_.stornoSeq};`, app);
-    const o=app.out;
+        origBy:db.invoices[0].stornoBy, journal:db.journal.length, debit:db.journal[0]&&db.journal[0].debit, pushed:pushed, sum:db.invoices.reduce(function(s,x){return s+x.total;},0), seq:W_.stornoSeq}; }).call(this);`, app);
+    await app.run; const o=app.out;
     assert(o.first==='ST-DE-'+new Date().getFullYear()+'-0001' && o.count===2, 'cancelling creates exactly one cancellation document with a number from its own series');
     assert(o.second===null && o.third===null && o.seq===1, 'a second cancellation of the same invoice, or of the cancellation document, does nothing and uses no number');
     assert(o.origStatus==='storno' && o.origTotal===285.6 && o.origBy===o.first, 'the original keeps its number and amounts and is only marked as cancelled');
@@ -1792,7 +1792,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(!/createInvoiceAuto\(/.test(conv) && /invoiceDesigner\(/.test(conv) && /activeInvoiceForRepair/.test(conv), 'turning an order into an invoice opens the editor for review and no longer issues an invoice by itself; an existing invoice is shown instead of creating a second one');
     assert(/st==='ready'[\s\S]{0,400}convertRepairToInvoice\(rid\)/.test(repSrc), 'setting an order to "ready for handover" prepares its invoice');
     assert(/st==='delivered' && !billed/.test(repSrc) && /noInvoiceReason=\$\('#nir'\)\.value/.test(repSrc), 'handing over without an invoice asks for a recorded reason');
-    { const iss=edSrc.indexOf('const issue=()=>{'), dm=edSrc.indexOf('if(draftMode){'), occ=[]; let k=-1; while((k=edSrc.indexOf('obj.number=nextInvoiceNumber()',k+1))>=0) occ.push(k);
+    { const iss=edSrc.indexOf('const issue=async ()=>{'), dm=edSrc.indexOf('if(draftMode){'), occ=[]; let k=-1; while((k=edSrc.indexOf('obj.number=await reserveInvoiceNumber(',k+1))>=0) occ.push(k);
       assert(/number:existing\?existing\.number:''/.test(edSrc) && occ.length===2 && occ.every(o=>(o>dm && o<edSrc.indexOf('return;',dm)) || o>iss) && /askConfirm\(t\('reviewIssue'\)/.test(edSrc), 'a new invoice gets its number only in the confirmed issue step or when saved as a draft on purpose (owner 04.12.2026), never as a side effect'); }
     assert(/id="fsd" type="date"/.test(edSrc) && /obj\.serviceDate=sd/.test(edSrc), 'the service date is its own field on the invoice and is not copied silently from the issue date');
   }
@@ -2266,7 +2266,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(D.hasLabor([{kind:'labor',qty:1.5,price:85}]) && !D.hasLabor([{kind:'labor',qty:0,price:85}]) && !D.hasLabor([{kind:'parts',qty:1,price:9}]) && D.hasLabor([{name:'Arbeitswert',qty:1,price:80}]),'working time = a labour line with time and price');
     assert(D.needsLabor({vehicleId:'v1',lines:[{kind:'parts',qty:1,price:9}]},'invoice') && !D.needsLabor({vehicleId:'',lines:[]},'invoice') && !D.needsLabor({vehicleId:'v1',lines:[]},'bar') && !D.needsLabor({vehicleId:'v1',lines:[{kind:'labor',qty:1,price:80}]},'invoice'),'an invoice for a vehicle needs working time; counter sales do not');
     assert(D.ageDays({draftAt:'2026-11-01T00:00:00Z'},Date.parse('2026-12-04T00:00:00Z'))===33,'the age of a draft is counted from writing');
-    assert(/if\(!obj\.number\) obj\.number=nextInvoiceNumber\(\);\s*obj\.lifecycle='draft'/.test(ie) && /if\(wasDraft\)\{ delete obj\.lifecycle; obj\.date=new Date\(\)\.toISOString\(\); \}/.test(ie) && /obj\.serviceDate=existing\.serviceDate/.test(ie) && /WP\.InvoiceDrafts\.needsLabor\(obj, kind\)/.test(ie) && /id='mdraft'/.test(ie),'a draft reserves number and Leistungsdatum; issuing sets the real invoice date and needs working time');
+    assert(/if\(!obj\.number\)\{ obj\.number=await reserveInvoiceNumber\(existing\|\|obj\);[^}]*\}\s*obj\.lifecycle='draft'/.test(ie) && /if\(wasDraft\)\{ delete obj\.lifecycle; obj\.date=new Date\(\)\.toISOString\(\); \}/.test(ie) && /obj\.serviceDate=existing\.serviceDate/.test(ie) && /WP\.InvoiceDrafts\.needsLabor\(obj, kind\)/.test(ie) && /id='mdraft'/.test(ie),'a draft reserves number and Leistungsdatum; issuing sets the real invoice date and needs working time');
     assert(/'lifecycle','draftAt','voidReason','voidAt','source'\]/.test(lc),'draft state travels with the invoice to the cloud');
     const p=TB.period('2026-12'), rows=TB.salesRows([{id:'a',number:'R1',date:'2027-01-05',serviceDate:'2026-12-20',total:119,tax:19},{id:'b',number:'R2',date:'2026-12-02',lifecycle:'draft',total:50},{id:'c',number:'R3',date:'2026-12-02',lifecycle:'void',total:50}],p,null,()=> '');
     assert(rows.length===1 && rows[0].number==='R1' && rows[0].service==='2026-12-20','tax lists: drafts out, invoices counted by Leistungsdatum');

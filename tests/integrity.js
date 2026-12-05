@@ -81,5 +81,86 @@ module.exports=async function(assert, root){
     const before=JSON.stringify(a.entries); await C.pushCloud(sb,a); await C.pullCloud(sb,a);
     assert(JSON.stringify(a.entries)===before && s.tables.cash_entries[1].tse.signature==='sig1', 'integrity: sync keeps the TSE data of every movement unchanged');
   }
+
+  /* ---- 3. numbers and cancellations from the server ---- */
+  const lookSrc=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
+  const reserveSrc=lookSrc.slice(lookSrc.indexOf('async function reserveInvoiceNumber('), lookSrc.indexOf('function nextAuftragNumber('));
+  const numberingSrc=fs.readFileSync(path.join(root,'js/numbering.js'),'utf8'), lifeSrc=fs.readFileSync(path.join(root,'js/invoice-lifecycle.js'),'utf8');
+  function makeSrv(){ return require('./fakesupabase.js').withNumbering(makeServer({invoices:['id'], cash_entries:['company_id','seq'], cash_closings:['company_id','number']})); }
+  function device(srv, invoices){
+    const w={invoiceSeq:0, stornoSeq:0}, ctx={console, Math, Date, Promise, Number, String, Object, JSON, Error, RegExp, Array, setTimeout};
+    ctx.window=ctx; ctx.WP={Engine:{touch(x){ x.updatedAt='t'; }}}; vm.createContext(ctx);
+    ctx.supabaseClient=srv.client();
+    vm.runInContext(`var session={company:{id:'de'}}; var db={invoices:${JSON.stringify(invoices||[])},journal:[],customers:[]}; var W_=${JSON.stringify(w)}; var n=0, audits=[], pushed=[];
+      function workshop(){return W_;} function save(){} function id(p){return p+'_'+(++n)+'_'+Math.random().toString(36).slice(2,6);} function todayISO(){return '2026-12-05';} function t(k){return k;}
+      function audit(a,d){audits.push(a);} function archiveBeleg(){} function upsertInvoiceCloud(x){pushed.push(x.number);} function invoicePrefix(){return 'DE';}`, ctx);
+    vm.runInContext(numberingSrc, ctx); vm.runInContext(lifeSrc, ctx); vm.runInContext(reserveSrc.replace('async function reserveInvoiceNumber','window.reserveInvoiceNumber=async function')+'\nfunction nextInvoiceNumber(){ W_.invoiceSeq=Number(W_.invoiceSeq||0)+1; return "RE-DE-"+new Date().getFullYear()+"-"+String(W_.invoiceSeq).padStart(4,"0"); }', ctx);
+    return ctx;
+  }
+  function issued(idn, number, cloudId, total){ return {id:idn, cloudId, companyId:'de', number, type:'Rechnung', date:'2026-12-01T10:00:00.000Z', lines:[{name:'A',qty:1,price:total/1.19,tax:19}], tax:19, net:total/1.19, total, parts:0, labor:0, discount:0, paid:false, payment:'open'}; }
+  function srvInvoice(srv, inv){ srv.invoices.push({id:inv.cloudId, company_id:'de', invoice_number:inv.number, metadata:{}}); }
+  const Y=new Date().getFullYear();
+  { // same invoice from two devices at the same moment
+    const srv=makeSrv(), o=issued('i1','RE-DE-'+Y+'-0001','c1',119); srvInvoice(srv,o);
+    const A=device(srv,[JSON.parse(JSON.stringify(o))]), B=device(srv,[JSON.parse(JSON.stringify(o))]);
+    const [ra,rb]=await Promise.all([A.stornoInvoice('i1'), B.stornoInvoice('i1')]);
+    const okc=[ra,rb].filter(r=>r.doc).length, al=[ra,rb].filter(r=>r.error==='ALREADY').length;
+    assert(okc===1 && al===1 && srv.invoices.filter(x=>/^ST-/.test(x.invoice_number||'')).length===1, 'integrity: cancelling the same invoice from two devices creates exactly one cancellation document; the other device is told it was already cancelled');
+    const winner=[ra,rb].find(r=>r.doc).doc, loserCtx=ra.doc?B:A;
+    assert(winner.numberSource==='server' && winner.number==='ST-DE-'+Y+'-0001' && srv.counters['de|ST|'+Y]===1, 'integrity: only one cancellation number was used on the server');
+    assert(JSON.parse(vm.runInContext('JSON.stringify(db.invoices.length)',loserCtx))===1, 'integrity: the losing device shows no cancellation it does not have (no local document, no mark)');
+  }
+  { // two different invoices at the same time: two different numbers, no gap
+    const srv=makeSrv(), o1=issued('i1','RE-DE-'+Y+'-0001','c1',119), o2=issued('i2','RE-DE-'+Y+'-0002','c2',238); srvInvoice(srv,o1); srvInvoice(srv,o2);
+    const A=device(srv,[o1,o2].map(x=>JSON.parse(JSON.stringify(x)))), B=device(srv,[o1,o2].map(x=>JSON.parse(JSON.stringify(x))));
+    const [ra,rb]=await Promise.all([A.stornoInvoice('i1'), B.stornoInvoice('i2')]);
+    const nums=[ra.doc.number, rb.doc.number].sort();
+    assert(nums[0]==='ST-DE-'+Y+'-0001' && nums[1]==='ST-DE-'+Y+'-0002', 'integrity: two different invoices cancelled at the same time get two different consecutive numbers');
+  }
+  { // answer lost after the server saved it: the retry gets the same document, never a second one
+    const srv=makeSrv(), o=issued('i1','RE-DE-'+Y+'-0001','c1',119); srvInvoice(srv,o);
+    const A=device(srv,[JSON.parse(JSON.stringify(o))]);
+    srv.loseNextAnswer=1;
+    const r1=await A.stornoInvoice('i1');
+    assert(r1.error==='OFFLINE' && JSON.parse(vm.runInContext('JSON.stringify(db.invoices.length)',A))===1 && !JSON.parse(vm.runInContext('JSON.stringify(db.invoices[0].status||"")',A)), 'integrity: with a lost answer the app does not show the cancellation as done');
+    const r2=await A.stornoInvoice('i1');
+    assert(r2.doc && r2.doc.number==='ST-DE-'+Y+'-0001' && srv.invoices.filter(x=>/^ST-/.test(x.invoice_number||'')).length===1 && srv.counters['de|ST|'+Y]===1, 'integrity: the retry repeats the same request: same number, no second document, no skipped number');
+    assert(JSON.parse(vm.runInContext('JSON.stringify(db.invoices.length)',A))===2 && JSON.parse(vm.runInContext('JSON.stringify(db.invoices[0].status)',A))==='storno', 'integrity: only now the original is marked and the document is on this device');
+    const r3=await A.stornoInvoice('i1'); assert(r3.error==='NOT_POSSIBLE', 'integrity: a third attempt does nothing');
+  }
+  { // offline: nothing is changed
+    const srv=makeSrv(), o=issued('i1','RE-DE-'+Y+'-0001','c1',119); srvInvoice(srv,o); srv.offline=true;
+    const A=device(srv,[JSON.parse(JSON.stringify(o))]), r=await A.stornoInvoice('i1');
+    assert(r.error==='OFFLINE' && JSON.parse(vm.runInContext('JSON.stringify(db.invoices.length+"|"+db.journal.length)',A))==='1|0', 'integrity: offline the cancellation is refused and nothing changes (no document, no journal entry)');
+  }
+  { // function not installed yet: old behaviour, marked as local
+    const srv=makeSrv(), o=issued('i1','RE-DE-'+Y+'-0001','c1',119); srvInvoice(srv,o); srv.unavailable=true;
+    const A=device(srv,[JSON.parse(JSON.stringify(o))]), r=await A.stornoInvoice('i1');
+    assert(r.doc && r.doc.numberSource==='local' && r.doc.number==='ST-DE-'+Y+'-0001', 'integrity: without the server function the old local numbering still works and the document says numberSource=local');
+  }
+  { // not a member: refused, nothing changes
+    const srv=makeSrv(), o=issued('i1','RE-DE-'+Y+'-0001','c1',119); srvInvoice(srv,o); srv.members=false;
+    const A=device(srv,[JSON.parse(JSON.stringify(o))]), r=await A.stornoInvoice('i1');
+    assert(r.error==='DENIED' && JSON.parse(vm.runInContext('JSON.stringify(db.invoices.length)',A))===1, 'integrity: a user without membership cannot cancel');
+  }
+  { // two quick taps on the same device
+    const srv=makeSrv(), o=issued('i1','RE-DE-'+Y+'-0001','c1',119); srvInvoice(srv,o);
+    const A=device(srv,[JSON.parse(JSON.stringify(o))]);
+    const [r1,r2]=await Promise.all([A.stornoInvoice('i1'), A.stornoInvoice('i1')]);
+    assert([r1,r2].filter(r=>r.doc).length===1 && [r1,r2].some(r=>r.error==='BUSY') && srv.counters['de|ST|'+Y]===1, 'integrity: a double tap runs only one cancellation');
+  }
+  { // regular invoices: numbers from the server counter
+    const srv=makeSrv(), A=device(srv,[]), B=device(srv,[]);
+    const oa={}, ob={};
+    const [na,nb]=await Promise.all([A.reserveInvoiceNumber(oa), B.reserveInvoiceNumber(ob)]);
+    assert(na!==nb && [na,nb].sort().join()==='RE-DE-'+Y+'-0001,RE-DE-'+Y+'-0002' && oa.numberSource==='server', 'integrity: two devices never get the same invoice number');
+    assert(await A.reserveInvoiceNumber(oa)===na && srv.counters['de|RE|'+Y]===2, 'integrity: asking again for the same document returns the same number (no gap)');
+    const fresh={}; srv.loseNextAnswer=0;
+    const n3=await A.reserveInvoiceNumber(fresh); assert(n3==='RE-DE-'+Y+'-0003', 'integrity: the next document continues without a gap');
+    const st=device(srv,[{id:'x',companyId:'de',number:'RE-DE-'+Y+'-0007'}]);
+    assert(await st.reserveInvoiceNumber({})==='RE-DE-'+Y+'-0008', 'integrity: a number this device already knows (issued earlier) is never reused: the counter jumps ahead');
+    srv.offline=true; const off={}; const nl=await A.reserveInvoiceNumber(off);
+    assert(off.numberSource==='local' && /^RE-DE-/.test(nl), 'integrity: offline the local counter is used and the invoice is marked numberSource=local so the database check can catch a clash');
+  }
   return {C, load, makeServer};
 };

@@ -352,7 +352,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
         <label class="hy-tot hy-in hy-def"><span>${t('taxDefault')}</span><input id="ft" class="latnum" inputmode="decimal" lang="de" value="${existing?Number(existing.tax):19}"></label>
       </aside>
     </div>
-  </div>`,()=>{
+  </div>`,async ()=>{
     // An issued invoice is never overwritten -- see js/invoice-lifecycle.js.
     if(existing && window.WP && WP.InvoiceLifecycle && WP.InvoiceLifecycle.isIssued(existing)) return toast(t('invLocked'));
     const lines=collectInvoiceRows();
@@ -380,7 +380,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     if(wasDraft){ obj.serviceDate=existing.serviceDate; obj.draftAt=existing.draftAt; if(existing.source) obj.source=existing.source; }
     const arUi=db.settings.uiLang==='ar';
     if(draftMode){
-      if(!obj.number) obj.number=nextInvoiceNumber();
+      if(!obj.number){ obj.number=await reserveInvoiceNumber(existing||obj); if(existing) obj.numberRequest=existing.numberRequest; obj.numberSource=(existing||obj).numberSource; }
       obj.lifecycle='draft'; obj.draftAt=obj.draftAt||new Date().toISOString(); obj.date=obj.draftAt; obj.serviceDate=obj.serviceDate||todayISO();
       const di=db.invoices.findIndex(x=>x.id===obj.id); if(di>=0) db.invoices[di]=obj; else db.invoices.push(obj);
       upsertInvoiceCloud(obj); audit(wasDraft?'invoice.draft.update':'invoice.draft', obj.number);
@@ -392,7 +392,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       return toast(arUi?'⚠ أضف وقت العمل (Arbeitswert) قبل حفظ الفاتورة، أو احفظها كمسودة.':'⚠ Bitte zuerst die Arbeitszeit (Arbeitswert) eintragen – oder als Entwurf speichern.');
     }
     if(wasDraft){ delete obj.lifecycle; obj.date=new Date().toISOString(); }
-    const issue=()=>{
+    const issue=async ()=>{
       lines.forEach(rememberKatyArticle);
       // Customer numbers are assigned only when an invoice is actually saved
       // for that customer -- never as a side effect of preview (see
@@ -403,7 +403,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
         if(i>=0) db.invoices[i]=obj; else db.invoices.push(obj);
         upsertInvoiceCloud(obj); audit('invoice.update',obj.number);
       } else {
-        if(!obj.number) obj.number=nextInvoiceNumber();
+        if(!obj.number){ obj.number=await reserveInvoiceNumber(obj); }
         if(typeof freezeInvoiceParties==='function') freezeInvoiceParties(obj);
         // A new invoice written from a cancelled one replaces it: link both ways.
         const LC=window.WP&&WP.InvoiceLifecycle;

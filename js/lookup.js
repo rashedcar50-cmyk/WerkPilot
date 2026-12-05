@@ -318,6 +318,21 @@ function nextInvoiceNumber(){
   save();
   return 'RE-'+invoicePrefix()+'-'+y+'-'+String(w.invoiceSeq).padStart(4,'0');
 }
+// The number of a new invoice (or draft) from the server counter of the workshop: two devices can never get the same
+// number, and repeating the request for the same document (answer lost, app reopened) returns the same number.
+// Without a connection (or before the server function is installed) the local counter is used as before; the
+// invoice then carries numberSource:'local' and the database refuses a second document with the same number.
+async function reserveInvoiceNumber(obj){
+  if(obj && obj.number) return obj.number;
+  const N=window.WP&&WP.Numbers, sb=window.supabaseClient, y=new Date().getFullYear(), w=workshop();
+  if(sb && N){
+    if(obj && !obj.numberRequest) obj.numberRequest=N.uuid();
+    const known=Math.max(Number(w.invoiceSeq||0), ...(db.invoices||[]).filter(x=>x.companyId===session.company.id).map(x=>N.seqOf(x.number,'RE',y)), 0);
+    const r=await N.allocate(sb,{company:session.company.id, series:'RE', year:y, prefix:invoicePrefix(), request:obj?obj.numberRequest:N.uuid(), min:known+1});
+    if(r.ok){ w.invoiceSeq=Math.max(Number(w.invoiceSeq||0), N.seqOf(r.number,'RE',y)); if(obj) obj.numberSource='server'; save(); return r.number; }
+  }
+  const n=nextInvoiceNumber(); if(obj) obj.numberSource='local'; return n;
+}
 function nextAuftragNumber(){
   const y=new Date().getFullYear();
   const w=workshop();

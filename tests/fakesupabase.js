@@ -37,3 +37,43 @@ module.exports=function makeServer(pks){
   };
   return server;
 };
+
+// Server-side functions, written the same way the SQL functions behave (one transaction each; the tests run them one at a time).
+module.exports.withNumbering=function(server){
+  server.counters={}; server.requests={}; server.invoices=[]; server.nextId=1; server.unavailable=false; server.members=true;
+  const base=server.client;
+  server.client=function(){
+    const c=base();
+    c.rpc=function(name,a){
+      return new Promise((res,rej)=>{
+        if(server.offline) return rej(new Error('network'));
+        if(server.unavailable) return res({error:{code:'PGRST202',message:'Could not find the function public.'+name}});
+        if(!server.members) return res({error:{code:'42501',message:'not a member of this workshop'}});
+        function nextNumber(company,series,year,request,min){
+          const rk=request; if(server.requests[rk]) return server.requests[rk].value;
+          const ck=[company,series,year].join('|'); const cur=server.counters[ck]||0;
+          const v=Math.max(cur+1, Number(min)||1); server.counters[ck]=v; server.requests[rk]={value:v}; return v;
+        }
+        if(name==='next_document_number') return res({data:nextNumber(a.p_company,a.p_series,a.p_year,a.p_request,a.p_min),error:null});
+        if(name==='cancel_invoice'){
+          const orig=server.invoices.find(x=>x.id===a.p_original&&x.company_id===a.p_company);
+          if(!orig) return res({error:{message:'NOT_FOUND'}});
+          const md=orig.metadata||{};
+          if(md.stornoById){
+            if(md.stornoRequest===a.p_request){ const st=server.invoices.find(x=>x.id===md.stornoById); return res({data:{status:'same',number:st.invoice_number,id:st.id,at:md.stornoAt},error:null}); }
+            return res({data:{status:'already',number:md.stornoBy},error:null});
+          }
+          const n=nextNumber(a.p_company,'ST',a.p_year,a.p_request,1), number='ST-'+a.p_prefix+'-'+a.p_year+'-'+String(n).padStart(4,'0'), at=new Date().toISOString();
+          const st=Object.assign({},a.p_doc,{id:'cloud-'+(server.nextId++),company_id:a.p_company,invoice_number:number}); server.invoices.push(st);
+          orig.metadata=Object.assign({},md,{lifecycleStatus:'storno',stornoAt:at,stornoBy:number,stornoById:st.id,stornoRequest:a.p_request});
+          server.stornoFailAfter && server.stornoFailAfter--;
+          if(server.loseNextAnswer>0){ server.loseNextAnswer--; return rej(new Error('answer lost')); }
+          return res({data:{status:'created',number,id:st.id,at},error:null});
+        }
+        res({error:{code:'PGRST202',message:'Could not find the function'}});
+      });
+    };
+    return c;
+  };
+  return server;
+};

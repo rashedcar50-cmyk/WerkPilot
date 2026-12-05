@@ -708,7 +708,12 @@ function modal(title,body,onSave,saveText){
  $('#xmod').onclick=closeModal;
  if($('#mcancel')) $('#mcancel').onclick=closeModal;
  if($('#msave')) $('#msave').onclick=()=>{
-   try{ onSave && onSave(); }catch(e){ console.error(e); toast((e&&e.message)||'Save'); }
+   if($('#msave').dataset.busy) return;                       // a second tap while a save is running does nothing
+   const fail=e=>{ console.error(e); toast((e&&e.message)||'Save'); };
+   try{
+     const r=onSave && onSave();
+     if(r && typeof r.then==='function'){ const b=$('#msave'); if(b){ b.dataset.busy='1'; b.disabled=true; } r.catch(fail).finally(()=>{ const c=$('#msave'); if(c){ delete c.dataset.busy; c.disabled=false; } }); }
+   }catch(e){ fail(e); }
  };
 }
 function closeModal(){$('#modalRoot').innerHTML=''}
@@ -942,9 +947,9 @@ function editInvoice(iid){
     return askConfirm(
       t('stornoNew')+'  '+(inv.number||''),
       t('stornoNewHint'),
-      ()=>{
-        const doc=stornoInvoice(iid);
-        if(!doc){ render(); return toast(t('stornoNotPossible')); }
+      async ()=>{
+        const res=await stornoInvoice(iid), doc=res.doc;
+        if(!doc){ render(); return toast(stornoError(res.error)); }
         render();
         toast(t('stornoDone')+'\n'+doc.number);
         invoiceDesigner(inv.type==='Barverkauf'?'bar':'invoice', inv.customerId||'', null, inv.vehicleId||'', inv);
@@ -952,6 +957,14 @@ function editInvoice(iid){
     );
   }
   invoiceDesigner(inv.type==='Barverkauf'?'bar':'invoice', inv.customerId||'', inv);
+}
+function stornoError(code){
+  const ar=db.settings&&db.settings.uiLang==='ar';
+  if(code==='OFFLINE') return ar?'لا يوجد اتصال بالخادم: لم يُنفَّذ الإلغاء ولم يتغيّر شيء. حاول مرة أخرى عند عودة الاتصال.':'Keine Verbindung zum Server: Die Stornierung wurde nicht ausgeführt, nichts wurde geändert. Bitte erneut versuchen.';
+  if(code==='ALREADY') return ar?'هذه الفاتورة أُلغيت مسبقاً من جهاز آخر. حدّث الصفحة.':'Diese Rechnung wurde bereits von einem anderen Gerät storniert. Bitte aktualisieren.';
+  if(code==='BUSY') return ar?'الإلغاء قيد التنفيذ…':'Stornierung läuft bereits …';
+  if(code==='DENIED') return ar?'لا صلاحية للإلغاء.':'Keine Berechtigung zum Stornieren.';
+  return t('stornoNotPossible');
 }
 function deleteInvoice(iid){
   if(!canEdit()) return;
@@ -962,10 +975,10 @@ function deleteInvoice(iid){
   askConfirm(
     (t('confirmDelInv')||'Storno')+'  '+ (inv.number||''),
     t('stornoHint')||'',
-    ()=>{
-      const doc=stornoInvoice(iid);
+    async ()=>{
+      const res=await stornoInvoice(iid), doc=res.doc;
       render();
-      if(!doc) return toast(t('stornoNotPossible'));
+      if(!doc) return toast(stornoError(res.error));
       toast(t('stornoDone')+'\n'+doc.number+' → '+(inv.number||''));
     }
   );

@@ -96,7 +96,7 @@
     const lines=toLines(p,19,costs), atCost=lines.filter(l=>l.atCost).length;
     // Known vehicle: the invoice is written at once as a draft (number and Leistungsdatum reserved, owner 04.12.2026).
     if(v && typeof createInvoiceDraft==='function'){
-      const d=createInvoiceDraft(v, lines, {source:'teiltool'});
+      const d=await createInvoiceDraft(v, lines, {source:'teiltool'});
       invoiceDesigner('invoice', d.customerId||'', d, v.id);
     } else invoiceDesigner('invoice', v&&v.customerId||'', null, v?v.id:'', {lines, tax:19, discount:0});
     const main=document.querySelector('.hy-main'); if(!main) return;
