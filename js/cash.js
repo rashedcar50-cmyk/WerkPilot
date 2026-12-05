@@ -26,6 +26,53 @@
   function r2(n){ return Math.round((Number(n)||0)*100+Number.EPSILON)/100; }
   function err(code, msg){ var e=new Error(msg||code); e.code=code; return e; }
 
+  // Reads an amount typed by a person. Returns {ok, value (euro, exact to the cent), cents, code}.
+  // Accepts 12,50 / 12.50 / 1.234,56 / 1,234.56 / 1 234,56 / 12 € / Arabic-Indic digits and separators.
+  // Rejects: empty, letters, negative, more than two decimals, and the ambiguous "1.250" / "1,250".
+  // A written zero ("0", "0,00") is a valid amount.
+  function parseAmount(input){
+    function bad(code){ return {ok:false, value:null, cents:null, code:code}; }
+    if(input===null || input===undefined) return bad('EMPTY');
+    if(typeof input==='number'){
+      if(!isFinite(input)) return bad('INVALID');
+      if(input<0) return bad('NEGATIVE');
+      var c=Math.round(input*100);
+      if(Math.abs(c-input*100)>1e-6) return bad('DECIMALS');
+      return {ok:true, value:c/100, cents:c, code:''};
+    }
+    var t=String(input).replace(/[\u200e\u200f\u202a-\u202e]/g,'');
+    t=t.replace(/[\u0660-\u0669]/g,function(d){ return String(d.charCodeAt(0)-0x0660); })
+       .replace(/[\u06f0-\u06f9]/g,function(d){ return String(d.charCodeAt(0)-0x06f0); })
+       .replace(/\u066b/g,',').replace(/\u066c/g,'.');                 // Arabic decimal and thousands separators
+    t=t.replace(/[\s\u00a0\u202f']/g,'').replace(/€|eur$/i,'');
+    if(!t) return bad('EMPTY');
+    if(t[0]==='-' || t[0]==='\u2212') return bad('NEGATIVE');
+    if(!/^[0-9.,]+$/.test(t)) return bad('INVALID');
+    if(!/[0-9]/.test(t) || /^[.,]|[.,]$/.test(t) || /[.,]{2}/.test(t)) return bad('INVALID');
+    var dots=(t.match(/\./g)||[]).length, commas=(t.match(/,/g)||[]).length, intPart, frac='';
+    if(dots && commas){
+      var dec=t.lastIndexOf('.')>t.lastIndexOf(',') ? '.' : ',', grp=dec==='.' ? ',' : '.';
+      if(t.split(dec).length!==2 || t.indexOf(grp)<0 || t.lastIndexOf(grp)>t.indexOf(dec)) return bad('INVALID');
+      var parts=t.split(dec); intPart=parts[0]; frac=parts[1];
+      if(!/^\d{1,3}(?:[.,]\d{3})+$/.test(intPart) && !/^\d{1,3}$/.test(intPart)) return bad('INVALID');
+      intPart=intPart.replace(/[.,]/g,'');
+    } else if(dots+commas>=1){
+      var sep=dots?'.':',', n=dots||commas, pieces=t.split(sep);
+      if(n>1){                                              // 1.234.567 : only thousands groups are possible
+        if(!/^\d{1,3}(?:[.,]\d{3}){2,}$/.test(t)) return bad('INVALID');
+        intPart=pieces.join('');
+      } else {
+        var after=pieces[1];
+        if(after.length===3 && pieces[0].length>=1 && pieces[0].length<=3 && pieces[0]!=='0') return bad('AMBIGUOUS');   // 1.250 : thousands or decimals?
+        if(after.length>2) return bad('DECIMALS');
+        intPart=pieces[0]; frac=after;
+      }
+    } else intPart=t;
+    if(!/^\d+$/.test(intPart) || intPart.length>9 || (frac && !/^\d{1,2}$/.test(frac))) return bad('INVALID');
+    var cents=Number(intPart)*100+Number((frac+'00').slice(0,2));
+    return {ok:true, value:cents/100, cents:cents, code:''};
+  }
+
   function newBook(companyId){ return { companyId:String(companyId||''), entries:[], closings:[] }; }
   function lastSeq(book){ var e=book.entries; return e.length ? e[e.length-1].seq : 0; }
   function closedUpTo(book){ var c=book.closings; return c.length ? c[c.length-1].toSeq : 0; }
@@ -40,12 +87,15 @@
   // The entry as it will be signed. Throws on anything that must not enter the book.
   function buildEntry(book, d){
     d=d||{};
+    if(book.conflict) throw err('CONFLICT','Kassenbuch gesperrt: zwei Geräte haben dieselbe Buchungsnummer verwendet. Bitte zuerst klären.');
     if(!Object.prototype.hasOwnProperty.call(TYPES, d.type)) throw err('TYPE','Unbekannte Buchungsart');
     var amount=r2(d.amount);
     if(!(amount>0)) throw err('AMOUNT','Betrag muss größer als 0 sein');
     var note=String(d.note||'').trim();
     if(NEEDS_NOTE[d.type] && !note) throw err('NOTE','Buchungstext fehlt');
     if(d.type==='opening' && book.entries.length) throw err('OPENING','Anfangsbestand nur als erste Buchung');
+    if(d.type==='sale' && d.invoiceId && book.entries.some(function(x){ return x.type==='sale' && x.invoiceId===String(d.invoiceId) && !book.entries.some(function(y){ return y.reverses===x.seq; }); }))
+      throw err('DUPLICATE','Für diese Rechnung ist die Barzahlung bereits gebucht');
     var at=String(d.at||''); if(!/^\d{4}-\d{2}-\d{2}T/.test(at)) throw err('TIME','Zeitpunkt fehlt');
     var prev=book.entries[book.entries.length-1];
     if(prev && at<prev.at) throw err('ORDER','Zeitpunkt liegt vor der letzten Buchung');
@@ -92,8 +142,9 @@
     d=d||{};
     var from=closedUpTo(book)+1, to=lastSeq(book);
     if(to<from) throw err('EMPTY','Keine Buchungen seit dem letzten Abschluss');
-    var counted=Number(d.counted);
-    if(!isFinite(counted) || counted<0) throw err('COUNT','Gezählter Bestand fehlt');
+    var parsed=parseAmount(d.counted);        // empty / unreadable / ambiguous never becomes 0; a written 0 is fine
+    if(!parsed.ok) throw err('COUNT', parsed.code==='AMBIGUOUS' ? 'Betrag nicht eindeutig (1.250 oder 1,25?): bitte mit Komma und zwei Nachkommastellen schreiben' : 'Gezählter Bestand fehlt oder ist ungültig');
+    var counted=parsed.value;
     var at=String(d.at||''); if(!/^\d{4}-\d{2}-\d{2}T/.test(at)) throw err('TIME','Zeitpunkt fehlt');
     var sums={opening:0,sale:0,deposit:0,refund:0,withdrawal:0}, n=0;
     book.entries.forEach(function(e){ if(e.seq>=from && e.seq<=to){ sums[e.type]=r2(sums[e.type]+e.amount); n++; } });
@@ -172,7 +223,102 @@
             'Start: '+e.tse.start, 'Ende: '+e.tse.finish, 'Signatur: '+e.tse.signature];
   }
 
-  WP.Cash={ TYPES:Object.keys(TYPES), newBook:newBook, status:status, buildEntry:buildEntry, record:record, counterEntryData:counterEntryData,
+
+  /* ---------------- cloud copy (pure: the client is passed in, so it can be tested) ---------------- */
+  function entryRow(e){ return {company_id:e.companyId, seq:e.seq, type:e.type, amount:e.amount, at:e.at, invoice_id:e.invoiceId||'', invoice_number:e.invoiceNumber||'', note:e.note||'', user_name:e.user||'', reverses:e.reverses||0, tse:e.tse}; }
+  function closingRow(c){ return {company_id:c.companyId, number:c.number, at:c.at, user_name:c.user||'', from_seq:c.fromSeq, to_seq:c.toSeq, report:c}; }
+  function entryOf(r){ return {seq:r.seq, companyId:r.company_id, type:r.type, amount:Number(r.amount), at:new Date(r.at).toISOString(), invoiceId:r.invoice_id||'', invoiceNumber:r.invoice_number||'', note:r.note||'', user:r.user_name||'', reverses:r.reverses||0, tse:r.tse}; }
+  // The same movement? (number, kind, amount, time, invoice, TSE signature and transaction.)
+  function sameEntry(a, b){
+    if(!a || !b) return false;
+    var ta=a.tse||{}, tb=b.tse||{};
+    return a.seq===b.seq && a.type===b.type && r2(a.amount)===r2(b.amount) && new Date(a.at).getTime()===new Date(b.at).getTime() &&
+           String(a.invoiceNumber||'')===String(b.invoiceNumber||'') && (a.reverses||0)===(b.reverses||0) &&
+           String(ta.signature||'')===String(tb.signature||'') && String(ta.txNumber||'')===String(tb.txNumber||'') && String(ta.serial||'')===String(tb.serial||'');
+  }
+  function sameClosing(a, b){
+    return !!a && !!b && a.number===b.number && a.fromSeq===b.fromSeq && a.toSeq===b.toSeq && r2(a.expected)===r2(b.expected) &&
+           new Date(a.at).getTime()===new Date(b.at).getTime();
+  }
+  function isNetwork(r){ return !r || (r.error && r.error.code!=='23505'); }
+
+  // One run at a time per book: push, pull and the 23:00 closing may fire together (online event, timer, start).
+  var chains={};
+  function serial(book, fn){
+    var k=book.companyId||'', prev=chains[k]||Promise.resolve();
+    var next=prev.then(fn, fn); chains[k]=next.catch(function(){}); return next;
+  }
+
+  // Sends what the server does not have yet. Insert only. If the server already has this number, the stored
+  // movement is compared: the same movement (a repeated send, e.g. the answer got lost) counts as sent; a
+  // different movement under the same number is a conflict -- nothing is overwritten, renumbered or marked as sent.
+  function pushCloud(sb, book){
+    return serial(book, async function(){
+      if(!sb || !book) return false;
+      book.sync=book.sync||{entries:0, closings:0};
+      try{
+        for(var i=book.sync.entries; i<book.entries.length; i++){
+          var e=book.entries[i], r=await sb.from('cash_entries').insert(entryRow(e));
+          if(r && r.error){
+            if(r.error.code!=='23505') return false;
+            var got=await sb.from('cash_entries').select('*').eq('company_id', book.companyId).eq('seq', e.seq);
+            if(!got || got.error || !got.data || !got.data.length) return false;       // cannot prove it: do not advance
+            if(!sameEntry(e, entryOf(got.data[0]))){ book.conflict={seq:e.seq, side:'push'}; return false; }
+          }
+          book.sync.entries=i+1;
+        }
+        for(var j=book.sync.closings; j<book.closings.length; j++){
+          var c=book.closings[j], r2x=await sb.from('cash_closings').insert(closingRow(c));
+          if(r2x && r2x.error){
+            if(r2x.error.code!=='23505') return false;
+            var gc=await sb.from('cash_closings').select('*').eq('company_id', book.companyId).eq('number', c.number);
+            if(!gc || gc.error || !gc.data || !gc.data.length) return false;
+            if(!sameClosing(c, gc.data[0].report)){ book.conflict={closing:c.number, side:'push'}; return false; }
+          }
+          book.sync.closings=j+1;
+        }
+        return true;
+      }catch(x){ return false; }
+    });
+  }
+
+  // Takes over what another device recorded. Never overwrites or renumbers a local entry; a different movement
+  // under a number we already hold is a conflict. The sync marker only moves over rows proven identical.
+  function pullCloud(sb, book){
+    return serial(book, async function(){
+      if(!sb || !book) return false;
+      book.sync=book.sync||{entries:0, closings:0};
+      try{
+        var er=await sb.from('cash_entries').select('*').eq('company_id', book.companyId).gt('seq', book.sync.entries).order('seq',{ascending:true});
+        if(!er || er.error) return false;
+        var rows=er.data||[];
+        for(var i=0;i<rows.length;i++){
+          var r=entryOf(rows[i]);
+          if(r.seq===book.entries.length+1){
+            if(!r.tse || TSE_FIELDS.some(function(k){ return !r.tse[k]; })){ book.conflict={seq:r.seq, side:'pull'}; break; }
+            book.entries.push(Object.freeze(r)); book.sync.entries=r.seq;
+          } else if(r.seq<=book.entries.length){
+            if(sameEntry(book.entries[r.seq-1], r)){ if(r.seq===book.sync.entries+1) book.sync.entries=r.seq; }
+            else { book.conflict={seq:r.seq, side:'pull'}; break; }
+          } else break;                                                                      // a gap: wait for the missing number
+        }
+        var cr=await sb.from('cash_closings').select('*').eq('company_id', book.companyId).gt('number', book.sync.closings).order('number',{ascending:true});
+        if(!cr || cr.error) return false;
+        var crow=cr.data||[];
+        for(var k=0;k<crow.length;k++){
+          var rep=crow[k].report, n=crow[k].number;
+          if(n===book.closings.length+1 && rep && rep.number===n){ book.closings.push(Object.freeze(rep)); book.sync.closings=n; }
+          else if(n<=book.closings.length){
+            if(sameClosing(book.closings[n-1], rep)){ if(n===book.sync.closings+1) book.sync.closings=n; }
+            else { book.conflict={closing:n, side:'pull'}; break; }
+          } else break;
+        }
+        return !book.conflict;
+      }catch(x){ return false; }
+    });
+  }
+
+  WP.Cash={ pushCloud:pushCloud, pullCloud:pullCloud, sameEntry:sameEntry, sameClosing:sameClosing, parseAmount:parseAmount, TYPES:Object.keys(TYPES), newBook:newBook, status:status, buildEntry:buildEntry, record:record, counterEntryData:counterEntryData,
             balance:balance, buildClosing:buildClosing, autoClose:autoClose, localCutoff:localCutoff, verify:verify, receiptLines:receiptLines, closedUpTo:closedUpTo, lastSeq:lastSeq };
 
   /* ---------------- glue to the app (browser only) ---------------- */
@@ -191,46 +337,13 @@
   // A TSE adapter registers itself as WP.CashTse = {name, sign(entry) -> Promise<tse data>}.
   W.cashStatus=function(){ return C.status(typeof workshop==='function'?workshop():{}, WP.CashTse||null); };
 
-  function entryRow(e){ return {company_id:e.companyId, seq:e.seq, type:e.type, amount:e.amount, at:e.at, invoice_id:e.invoiceId||'', invoice_number:e.invoiceNumber||'', note:e.note||'', user_name:e.user||'', reverses:e.reverses||0, tse:e.tse}; }
-  function closingRow(c){ return {company_id:c.companyId, number:c.number, at:c.at, user_name:c.user||'', from_seq:c.fromSeq, to_seq:c.toSeq, report:c}; }
-  // Sends what the server does not have yet. Insert only; a row that is already there counts as sent.
   W.cashPushCloud=async function(){
-    var sb=W.supabaseClient, b=W.cashBook();
-    if(!sb || !b || (typeof navigator!=='undefined' && navigator.onLine===false)) return false;
-    try{
-      for(var i=b.sync.entries; i<b.entries.length; i++){
-        var r=await sb.from('cash_entries').insert(entryRow(b.entries[i]));
-        if(r.error && r.error.code!=='23505') return false;
-        b.sync.entries=i+1;
-      }
-      for(var j=b.sync.closings; j<b.closings.length; j++){
-        var r2=await sb.from('cash_closings').insert(closingRow(b.closings[j]));
-        if(r2.error && r2.error.code!=='23505') return false;
-        b.sync.closings=j+1;
-      }
-      save(); return true;
-    }catch(e){ return false; }
+    var b=W.cashBook(); if(!W.supabaseClient || !b || (typeof navigator!=='undefined' && navigator.onLine===false)) return false;
+    var ok=await C.pushCloud(W.supabaseClient, b); save(); return ok;
   };
-  // Takes over what another device recorded. Never overwrites a local entry.
   W.cashPullCloud=async function(){
-    var sb=W.supabaseClient, b=W.cashBook();
-    if(!sb || !b || (typeof navigator!=='undefined' && navigator.onLine===false)) return false;
-    try{
-      var er=await sb.from('cash_entries').select('*').eq('company_id', b.companyId).gt('seq', b.sync.entries).order('seq',{ascending:true});
-      if(er.error) return false;
-      (er.data||[]).forEach(function(r){
-        if(r.seq===b.entries.length+1) b.entries.push({seq:r.seq, companyId:r.company_id, type:r.type, amount:Number(r.amount), at:new Date(r.at).toISOString(), invoiceId:r.invoice_id||'', invoiceNumber:r.invoice_number||'', note:r.note||'', user:r.user_name||'', reverses:r.reverses||0, tse:r.tse});
-        else if(r.seq<=b.entries.length && r.seq>b.sync.entries) b.conflict=true;      // two devices used the same number
-        if(r.seq<=b.entries.length && !b.conflict) b.sync.entries=Math.max(b.sync.entries, r.seq);
-      });
-      var cr=await sb.from('cash_closings').select('*').eq('company_id', b.companyId).gt('number', b.sync.closings).order('number',{ascending:true});
-      if(cr.error) return false;
-      (cr.data||[]).forEach(function(r){
-        if(r.number===b.closings.length+1 && r.report) b.closings.push(r.report);
-        if(r.number<=b.closings.length) b.sync.closings=Math.max(b.sync.closings, r.number);
-      });
-      save(); return true;
-    }catch(e){ return false; }
+    var b=W.cashBook(); if(!W.supabaseClient || !b || (typeof navigator!=='undefined' && navigator.onLine===false)) return false;
+    var ok=await C.pullCloud(W.supabaseClient, b); save(); return ok;
   };
 
   // 23:00 closing: checked every minute while the app is open and once at start.
@@ -261,7 +374,7 @@
     var lock = st.enabled ? '' : '<div class="card" style="border-left:4px solid #c62828;padding:12px;margin:0 0 12px"><b>Bargeld ist gesperrt.</b> '+
       (st.reason==='tse_missing' ? 'Es ist keine zertifizierte TSE verbunden. Ohne TSE wird keine Barbuchung angenommen.' : 'Das Kassenbuch ist für diese Werkstatt nicht eingeschaltet.')+'</div>';
     var warn = (problems.length||b.conflict) ? '<div class="card" style="border-left:4px solid #c62828;padding:12px;margin:0 0 12px"><b>Prüfung des Kassenbuchs:</b><br>'+
-      problems.concat(b.conflict?['Zwei Geräte haben dieselbe Buchungsnummer verwendet.']:[]).map(esc).join('<br>')+'</div>' : '';
+      problems.concat(b.conflict?['Zwei Geräte haben unterschiedliche Buchungen unter derselben Nummer ('+(b.conflict.seq||('Abschluss '+b.conflict.closing))+'). Nichts wurde überschrieben; neue Buchungen sind gesperrt, bis dies geklärt ist.']:[]).map(esc).join('<br>')+'</div>' : '';
     var entries=b.entries.slice(-200).reverse().map(function(e){
       return [String(e.seq), esc(when(e.at)), esc(TYPE_DE[e.type]||e.type)+(e.reverses?' (Storno von Nr. '+e.reverses+')':''), eur(e.amount), esc(e.invoiceNumber||e.note||''), esc(e.user||''), esc((e.tse&&e.tse.txNumber)||'')];
     });
@@ -275,7 +388,7 @@
       '<h3>Buchungen</h3>'+table(['Nr.','Zeitpunkt','Art','Betrag','Beleg / Text','Benutzer','TSE-Transaktion'], entries);
     var btn=document.getElementById('cashClose');
     if(btn) btn.onclick=function(){
-      var v=Number(String(document.getElementById('cashCounted').value||'').replace(/\./g,'').replace(',','.'));
+      var v=document.getElementById('cashCounted').value;
       try{
         var c=C.buildClosing(b, {counted:v, at:new Date().toISOString(), user:(session.user&&session.user.name)||''});
         save(true); if(typeof audit==='function') audit('cash.close', String(c.number)); W.cashPushCloud(); cashPage();

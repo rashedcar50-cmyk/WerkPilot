@@ -95,7 +95,7 @@
   }
   function docRole(x){ return isStornoDoc(x) ? 'storno' : (x.replaces ? 'replacement' : 'invoice'); }
 
-  var META_KEYS=['stornoAt','stornoBy','stornoById','stornoOf','stornoOfNumber','stornoOfDate','serviceDate','km','auftrag','replaces','replacesNumber','replacesDate','replacedBy','replacedById','lifecycle','draftAt','voidReason','voidAt','source'];
+  var META_KEYS=['stornoAt','stornoBy','stornoById','stornoOf','stornoOfNumber','stornoOfDate','serviceDate','km','auftrag','replaces','replacesNumber','replacesDate','replacedBy','replacedById','stornoRequest','lifecycle','draftAt','voidReason','voidAt','source'];
   // Fields that travel in the cloud row's metadata, so a second device
   // sees the same lifecycle state.
   function toMeta(inv){
@@ -194,19 +194,12 @@
     return inv;
   };
 
-  // Cancels one issued invoice. Returns the cancellation document, or
-  // null when the invoice cannot be cancelled (already cancelled, is
-  // itself a cancellation document, or has no number).
-  W.stornoInvoice=function(iid){
-    var inv=(db.invoices||[]).find(function(x){ return x.id===iid; });
-    if(!canCancel(inv)) return null;
-    // Guard against a second click / a second device: one cancellation
-    // document per original.
-    var already=(db.invoices||[]).find(function(x){ return x.stornoOf===inv.id; });
-    if(already) return null;
-    var now=new Date().toISOString();
-    var doc=buildStornoDoc(inv, W.nextStornoNumber(), now, id("i"));
-    if(!doc) return null;
+  // The state of the cancellation in progress is kept per original (request id), so a repeated click, a lost
+  // answer or a reopened app repeats the SAME request and never creates a second document.
+  var busy={};
+
+  // Applies a cancellation document to the books of this device (only after it is safe).
+  function applyStorno(inv, doc, now){
     db.invoices.push(doc);
     var marks=cancelMarks(doc, now);
     for(var k in marks) inv[k]=marks[k];
@@ -216,10 +209,45 @@
     audit('invoice.storno', inv.number+' → '+doc.number);
     if(typeof archiveBeleg==='function') archiveBeleg(doc);
     save();
-    if(typeof upsertInvoiceCloud==='function'){
-      try{ upsertInvoiceCloud(inv); }catch(e){}
-      try{ upsertInvoiceCloud(doc); }catch(e){}
-    }
-    return doc;
+  }
+
+  // Cancels one issued invoice. Resolves with {doc} on success or {error} with one of:
+  //   NOT_POSSIBLE (cannot be cancelled / already cancelled), BUSY, OFFLINE (nothing was changed), ALREADY (another
+  //   device cancelled it), DENIED.
+  // With a connection the server does it in one transaction (number, document and mark on the original); the
+  // result is shown only after the server confirmed it. Without the server function (not installed yet, or a
+  // workshop that is not in the cloud) the old local behaviour remains, and the document says so (numberSource).
+  W.stornoInvoice=async function(iid){
+    var inv=(db.invoices||[]).find(function(x){ return x.id===iid; });
+    if(!canCancel(inv)) return {error:'NOT_POSSIBLE'};
+    if((db.invoices||[]).find(function(x){ return x.stornoOf===inv.id; })) return {error:'NOT_POSSIBLE'};
+    if(busy[iid]) return {error:'BUSY'};
+    busy[iid]=true;
+    try{
+      var now=new Date().toISOString(), N=WP.Numbers, sb=W.supabaseClient, year=new Date().getFullYear();
+      var prefix=typeof invoicePrefix==='function'?invoicePrefix():'ST';
+      if(!inv.stornoRequest){ inv.stornoRequest=N?N.uuid():id('r'); save(); }          // persisted BEFORE the call: a retry repeats it
+      var draft=buildStornoDoc(inv, '', now, id('i'));
+      if(!draft) return {error:'NOT_POSSIBLE'};
+      if(sb && inv.cloudId && N){
+        var meta=Object.assign({type:'Stornorechnung', lines:draft.lines, taxPercent:Number(draft.tax||19), payment:draft.payment||''}, toMeta(draft));
+        var r=await N.cancelOnServer(sb, {company:inv.companyId, original:inv.cloudId, request:inv.stornoRequest, year:year, prefix:prefix, doc:meta});
+        if(r.ok){
+          draft.number=r.number; draft.cloudId=r.id; draft.numberSource='server'; draft.date=r.at||now; draft.updatedAt=r.at||now;
+          applyStorno(inv, draft, r.at||now);
+          return {doc:draft};
+        }
+        if(r.code==='ALREADY') return {error:'ALREADY'};
+        if(r.code==='DENIED') return {error:'DENIED'};
+        if(r.code!=='UNAVAILABLE') return {error:'OFFLINE'};                   // unknown outcome: nothing is shown as done
+      }
+      draft.number=W.nextStornoNumber(); draft.numberSource='local';
+      applyStorno(inv, draft, now);
+      if(typeof upsertInvoiceCloud==='function'){
+        try{ upsertInvoiceCloud(inv); }catch(e){}
+        try{ upsertInvoiceCloud(draft); }catch(e){}
+      }
+      return {doc:draft};
+    } finally { delete busy[iid]; }
   };
 })(typeof window!=='undefined' ? window : this);
