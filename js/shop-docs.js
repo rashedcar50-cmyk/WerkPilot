@@ -41,7 +41,7 @@
   const CSS='@page{size:A4;margin:16mm 16mm 22mm}body{font:11pt/1.4 Arial,Helvetica,sans-serif;color:#111;margin:0}'+
     '.hd{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:18mm}.brand{font-size:20pt;font-weight:700;color:#b80000}'+
     '.snd{font-size:8pt;color:#555;border-bottom:1px solid #999;display:inline-block;margin-bottom:3mm}.addr{min-height:30mm}'+
-    '.meta{font-size:9.5pt}.meta td{padding:1px 0 1px 8px}.meta td:first-child{color:#555;padding-left:0}h1{font-size:15pt;margin:8mm 0 4mm}'+
+    '.meta{font-size:9.5pt}.meta td{padding:1px 0 1px 8px}.meta td:first-child{color:#555;padding-left:0}h1{font-size:15pt;margin:8mm 0 4mm}h3{font-size:11.5pt;margin:6mm 0 2mm}'+
     'table.it{width:100%;border-collapse:collapse;font-size:10pt}table.it th{background:#eee;text-align:left;padding:5px 6px;border-bottom:1px solid #999}'+
     'table.it td{padding:5px 6px;border-bottom:1px solid #ddd;vertical-align:top}.n{text-align:right;white-space:nowrap}small{color:#555}'+
     '.sum{margin:5mm 0 0 auto;width:85mm;font-size:10pt}.sum div{display:flex;justify-content:space-between;padding:2px 0}.sum .g{font-weight:700;border-top:1px solid #111;margin-top:3px;padding-top:4px}'+
@@ -75,7 +75,8 @@
       '<div class="g"><span>Gesamtbetrag</span><span>'+eur(t.total)+'</span></div>'+
       (num(o.refunded)>0?'<div><span>bereits erstattet</span><span>− '+eur(num(o.refunded))+'</span></div>':'')+'</div>'+
       '<p class="note">'+(paid?'Der Betrag wurde bereits'+(how?' per '+esc(how):'')+' bezahlt. Vielen Dank für Ihren Einkauf.':
-        'Zahlungsart: '+esc(how||'–')+'. Bitte zahlen Sie den offenen Betrag '+(o.pickup?'bei Abholung':'sofort ohne Abzug')+' unter Angabe der Rechnungsnummer.')+
+        (o.onAccount?'Kauf auf Rechnung. Bitte zahlen Sie den Betrag ohne Abzug'+(o.due?' bis zum '+deDate(o.due):' innerhalb von 7 Tagen')+' per Überweisung unter Angabe der Rechnungsnummer.':
+        'Zahlungsart: '+esc(how||'–')+'. Bitte zahlen Sie den offenen Betrag '+(o.pickup?'bei Abholung':'sofort ohne Abzug')+' unter Angabe der Rechnungsnummer.'))+
       '<br>Gelieferte Ware bleibt bis zur vollständigen Bezahlung unser Eigentum.</p>'+footer(w);
   }
   function deliveryHtml(o){
@@ -88,6 +89,27 @@
       '<p class="note">Anzahl Positionen: '+(o.lines||[]).length+' · Stück gesamt: '+(o.lines||[]).reduce((a,l)=>a+(Number(l.qty)||0),0)+
       (o.note?'<br>Hinweis des Kunden: '+esc(o.note):'')+'<br>Ein Lieferschein enthält keine Preise. Die Rechnung erhalten Sie gesondert.</p>'+
       '<div class="sig"><div>Gepackt von / Datum</div><div>'+(o.pickup?'Ware erhalten (Unterschrift Kunde)':'Kontrolliert')+'</div></div>'+footer(w);
+  }
+  // Kontoauszug of a workshop buying on account (owner page "Shop" › Werkstattkonten): open items with due dates,
+  // credit, payments received in the period. It is a statement, not an invoice (no VAT, no new claim).
+  function statementHtml(a){
+    const w=seller(null), ad=a.anschrift||{};
+    const to={company:ad.company,name:[ad.firstName,ad.lastName].filter(Boolean).join(' '),street:ad.address1,extra:ad.address2,zip:ad.zip,city:ad.city,country:ad.countryCodeV2};
+    const rows=[['Kunde',a.name],['Datum',deDate(a.bis)],['Zeitraum',deDate(a.von)+' – '+deDate(a.bis)],['Handelslimit',eur(a.limit)],['Zahlungsziel',(a.zahlungsziel||7)+' Tage']];
+    const head2='<div class="hd"><div><div class="snd">'+esc(w.name)+' · '+esc(w.address)+'</div><div class="addr">'+addressBlock(to)+'</div></div>'+
+      '<div><div class="brand">Teiltool24.de</div><table class="meta">'+rows.map(r=>'<tr><td>'+esc(r[0])+'</td><td>'+esc(r[1])+'</td></tr>').join('')+'</table></div></div>';
+    const open=(a.rechnungen||[]).map(r=>'<tr><td>'+esc(r.name)+'</td><td>'+deDate(r.datum)+'</td><td>'+deDate(r.faellig)+(r.ueberfaellig?' <b>überfällig</b>':'')+'</td>'+
+      '<td class="n">'+eur(r.betrag)+'</td><td class="n">'+eur(Number(r.betrag)-Number(r.offen))+'</td><td class="n">'+eur(r.offen)+'</td></tr>').join('');
+    const WAY={ueberweisung:'Überweisung',bar:'bar',lastschrift:'Lastschrift',verrechnung:'Verrechnung'};
+    const pays=(a.zahlungen||[]).map(p=>'<tr><td>'+deDate(p.datum)+'</td><td>'+esc(WAY[p.art]||p.art||'')+'</td><td>'+esc(p.referenz||'')+'</td><td>'+esc((p.rechnungen||[]).join(', ')||'–')+'</td><td class="n">'+eur(p.betrag)+'</td></tr>').join('');
+    return head2+'<h1>Kontoauszug</h1>'+
+      '<h3>Offene Posten</h3>'+(open?'<table class="it"><thead><tr><th>Bestellung</th><th>Datum</th><th>fällig am</th><th class="n">Betrag</th><th class="n">bezahlt / verrechnet</th><th class="n">offen</th></tr></thead><tbody>'+open+'</tbody></table>':'<p class="note">Keine offenen Posten.</p>')+
+      '<div class="sum"><div class="g"><span>Offen gesamt</span><span>'+eur(a.offen)+'</span></div>'+
+      (Number(a.guthaben)>0?'<div><span>Guthaben (noch nicht verrechnet)</span><span>'+eur(a.guthaben)+'</span></div>':'')+
+      '<div><span>Verfügbares Limit</span><span>'+eur(a.verfuegbar)+'</span></div></div>'+
+      '<h3>Zahlungseingänge im Zeitraum</h3>'+(pays?'<table class="it"><thead><tr><th>Datum</th><th>Art</th><th>Verwendungszweck</th><th>ausgeglichen</th><th class="n">Betrag</th></tr></thead><tbody>'+pays+'</tbody></table>':'<p class="note">Keine Zahlungen im Zeitraum.</p>')+
+      '<p class="note">Dieser Kontoauszug ist keine Rechnung. Zahlungen werden auf die jeweils älteste offene Rechnung angerechnet. '+
+      'Bitte überweisen Sie fällige Beträge unter Angabe der Bestell- bzw. Rechnungsnummern. Ist eine Rechnung überfällig, ist der Kauf auf Rechnung bis zum Ausgleich gesperrt.</p>'+footer(w);
   }
   // Rechnungskorrektur for a refund (§ 31 Abs. 5 UStDV): refers to the original invoice, amounts negative.
   function correctionHtml(o,c){
@@ -124,5 +146,6 @@
   window.WP.ShopDocs={vatTable,invoiceHtml,deliveryHtml,correctionHtml,page,artNo,
     invoice:(o,inv)=>print('Rechnung '+inv.nr,invoiceHtml(o,inv)),
     delivery:o=>print('Lieferschein '+o.name,deliveryHtml(o)),
+    statementHtml, statement:a=>print('Kontoauszug '+a.name,statementHtml(a)),
     deliveries:list=>print('Lieferscheine',list.map(o=>'<section style="page-break-after:always">'+deliveryHtml(o)+'</section>').join(''))};
 })();

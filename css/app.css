@@ -477,7 +477,7 @@ select.lang-sel{box-shadow:inset 0 0 0 0 transparent}
 
 /* Lieferantenbestellungen (owner page) */
 .so-card{margin-bottom:14px}.so-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.so-head h2{margin:0 6px 0 0;font-size:18px}
-.so-pill{font-size:12px;padding:2px 8px;border-radius:10px;background:#dfe6f0;white-space:nowrap}.so-pill.warn{background:#fde9c8}.so-pill.ok{background:#d6f0dc}
+.so-pill{font-size:12px;padding:2px 8px;border-radius:10px;background:#dfe6f0;white-space:nowrap}.so-pill.warn{background:#fde9c8}.so-pill.ok{background:#d6f0dc}.so-pill.bad{background:#f8d4d4}
 .so-card .toolbar{margin-bottom:10px}.so-table{width:100%;border-collapse:collapse;font-size:13px}.so-table th,.so-table td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 .so-table small{color:#5b6472}.so-qty{font-weight:700;text-align:right;white-space:nowrap}.so-done{opacity:.5}.so-unpaid{background:#fff7e8}.so-warn{color:#a15c00;font-weight:600}
 .so-toggle{display:flex;align-items:center;gap:6px;font-size:13px}.so-table input[type=checkbox]{width:18px;height:18px}
