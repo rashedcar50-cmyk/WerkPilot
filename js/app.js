@@ -1929,7 +1929,7 @@ function settings(){
    db.settings.uiLang=$('#lang').value;
    if(typeof restoreOpenAI==='function') restoreOpenAI(db);
    patchWorkshop({
-     hourlyRate:+$('#hrate').value||85,
+     hourlyRate:(()=>{ const n=latNum($('#hrate').value); return Number.isFinite(n)&&n>0?Math.round(n*100)/100:85; })(),   // 92,50 as typed in German (was read as 85)
      laborText:$('#wlabortext')?$('#wlabortext').value.trim().slice(0,200):'',
      workshopPhone:$('#wphone').value,
      workshopAddress:$('#waddr').value,
