@@ -446,6 +446,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     b.onclick=()=>{ window.__invDraftMode=true; $('#msave').click(); };
     $('#msave').insertAdjacentElement('afterend', b);
   }
+  guardUnsavedInvoice(!existing);
   if(existing && existing.lines && existing.lines.length){
     existing.lines.forEach(l=>addInvoiceRow(l));
     // Totals of a saved draft (e.g. a Teiltool cart) right away, not only after the first edit (fix 06.12.2026).
@@ -574,6 +575,36 @@ function relatedDocsBar(iid){
   return `<div class="toolbar rel-docs" style="flex-wrap:wrap;gap:6px;margin:0 0 8px"><span style="align-self:center;font-weight:600">Zugehörige Belege:</span>`+
     docs.map(d=>`<button type="button" class="btn small${d.id===iid?' primary':''}" ${d.id===iid?'disabled':''} onclick="previewInvoice('${d.id}')">${esc(label[L.docRole(d)])} ${esc(d.number||'')}${d.status==='storno'?' · storniert':''}</button>`).join('')+`</div>`;
 }
+// Closing an invoice that is not saved (owner 06.12.2026: the parts of a Teiltool cart were lost with one tap on
+// "Cancel"): ask first – save as draft, discard, or go back. A new invoice with lines is always unsaved; an
+// opened one only when its lines, customer or discount changed.
+function invoiceState(){
+  return JSON.stringify([collectInvoiceRows(), $('#fcust')?.value||'', $('#fd')?.value||'']);
+}
+function guardUnsavedInvoice(isNew){
+  let start='';
+  setTimeout(()=>{ start=invoiceState(); },0);
+  const unsaved=()=>{ if(!document.querySelector('#invRows')) return false;
+    return (isNew && collectInvoiceRows().length>0) || (start!=='' && invoiceState()!==start); };
+  const ar=db.settings.uiLang==='ar';
+  const ask=()=>{
+    if(!unsaved()) return closeModal();
+    document.querySelectorAll('.ask-overlay').forEach(n=>n.remove());
+    const box=document.createElement('div'); box.className='ask-overlay';
+    box.innerHTML=`<div class="ask-box" role="dialog"><h3>${ar?'الفاتورة غير محفوظة':'Rechnung nicht gespeichert'}</h3>
+      <p>${ar?'إذا أغلقت الآن تضيع البنود (مثل قطع سلة Teiltool). احفظها كمسودة لتكمل لاحقاً.':'Wenn Sie jetzt schließen, gehen die Positionen verloren (z. B. die Teile aus dem Teiltool-Warenkorb). Als Entwurf speichern, um später weiterzumachen?'}</p>
+      <div class="ask-actions"><button type="button" class="btn ghost" id="uvBack">${ar?'رجوع':'Zurück'}</button>
+      <button type="button" class="btn bad" id="uvDrop">${ar?'إغلاق بدون حفظ':'Ohne Speichern schließen'}</button>
+      ${$('#mdraft')?`<button type="button" class="btn primary" id="uvDraft">${ar?'حفظ كمسودة':'Als Entwurf speichern'}</button>`:''}</div></div>`;
+    document.body.appendChild(box);
+    const close=()=>box.remove();
+    box.querySelector('#uvBack').onclick=close;
+    box.querySelector('#uvDrop').onclick=()=>{ close(); closeModal(); };
+    const d=box.querySelector('#uvDraft'); if(d) d.onclick=()=>{ close(); $('#mdraft').click(); };
+    box.addEventListener('click',e=>{ if(e.target===box) close(); });
+  };
+  ['#mcancel','#xmod'].forEach(sel=>{ const b=$(sel); if(b) b.onclick=ask; });
+}
 function previewInvoice(iid){
   try{
     modal(t('showDesign')||t('preview')||'Preview',
@@ -598,10 +629,13 @@ function previewInvoice(iid){
     if(host){
       const fr=document.createElement('iframe');
       fr.setAttribute('title','Rechnung');
-      fr.style.cssText='width:100%;height:100%;border:0;background:#fff;min-height:70vh';
+      fr.style.cssText='width:100%;height:100%;border:0;background:#fff';
       fr.srcdoc=page||'<p>Keine Vorschau</p>';
       host.appendChild(fr);
     }
+    // The document buttons sit in one row with "Cancel" under the invoice, not over it (owner 06.12.2026).
+    const acts=document.querySelector('#modalRoot .prev-actions'), cancel=$('#mcancel');
+    if(acts && cancel && cancel.parentElement){ [...acts.children].forEach(c=>cancel.parentElement.insertBefore(c,cancel)); cancel.parentElement.classList.add('prev-foot'); acts.remove(); }
     const b=$('#printNow'); if(b) b.onclick=()=>{ try{ exportPrint('invoices', iid); }catch(e){ toast(String(e.message||e)); } };
     const p=$('#pdfNow'); if(p) p.onclick=()=>{ try{ exportPDF('invoices', iid); }catch(e){ toast(String(e.message||e)); } };
     const d=$('#dlNow'); if(d) d.onclick=()=>downloadInvoiceFile(iid);
