@@ -23,7 +23,7 @@
     saReturnsTitle:'المرتجعات',saInvoiceAsk:'إنشاء رقم فاتورة لهذا الطلب؟ يبقى ثابتاً بعد ذلك.',saHint:'كل البيانات مباشرة من المتجر. هذه الصفحة تظهر لك فقط.',
     saAccounts:'حسابات الورش',saLimit:'حد التداول',saAvail:'المتاح',saOverdue:'متأخرة',saBlocked:'موقوف',saOk:'سليم',saCredit:'رصيد دائن',
     saDue:'تاريخ الاستحقاق',saBooked:'دفعة',saBookPay:'تسجيل دفعة',saAmount:'المبلغ',saPayDate:'تاريخ الدفع',saPayWay:'طريقة الدفع',saRef:'البيان / المرجع',
-    saSettles:'ستُسدَّد',saCreditAfter:'الرصيد بعدها',saStatement:'كشف حساب',saSetLimit:'تغيير الحد',saLimitHint:'فارغ = الحد الافتراضي',
+    saSettles:'ستُسدَّد',saSettled:'الفواتير المسدَّدة',saCreditAfter:'الرصيد بعدها',saStatement:'كشف حساب',saSetLimit:'تغيير الحد',saLimitHint:'فارغ = الحد الافتراضي',
     saBlock:'إيقاف الشراء بالآجل',saUnblock:'إلغاء الإيقاف',saPayments:'الدفعات المسجّلة',saNoWorkshops:'لا توجد ورش مفعّلة بعد (وسم ws-m… على الزبون).',
     saDuplicate:'هذه الدفعة مسجّلة من قبل (نفس التاريخ والمبلغ والبيان). تسجيلها مرة أخرى؟',saPayFailed:'لم تُعلَّم كمدفوعة في المتجر — علّمها يدوياً من الطلب:',
     saOpenTotal:'مجموع المفتوح',saOnAccount:'على الحساب',saOldestFirst:'تُخصم الدفعة من أقدم فاتورة أولاً. ما لا يغطي فاتورة كاملة يبقى رصيداً دائناً.'};
@@ -306,7 +306,7 @@
         <div class="sa-stat"><b>${esc(money(a.limit))}</b><span>${L('saLimit','Handelslimit')}</span></div><div class="sa-stat"><b>${esc(money(a.guthaben))}</b><span>${L('saCredit','Guthaben')}</span></div></div>
       ${a.gesperrt?`<div class="alert ${a.sperre||a.ueberfaellig?'bad':''}">${esc(a.grund)}</div>`:''}
       <h3>${L('saOpen','Offene Posten')}</h3>${open?`<div class="table-wrap"><table class="sa-table"><thead><tr><th>${L('saOrder','Bestellung')}</th><th>${L('saDate','Datum')}</th><th>${L('saDue','fällig')}</th><th>${L('saTotal','Betrag')}</th><th>${L('saOpen','offen')}</th></tr></thead><tbody>${open}</tbody></table></div>`:`<div class="card muted">${L('saNone','Keine Einträge.')}</div>`}
-      <h3>${L('saPayments','Gebuchte Zahlungen')} (${esc(deD(a.von))} – ${esc(deD(a.bis))})</h3>${pays?`<div class="table-wrap"><table class="sa-table"><thead><tr><th>${L('saDate','Datum')}</th><th>${L('saAmount','Betrag')}</th><th>${L('saPayWay','Art')}</th><th>${L('saRef','Verwendungszweck')}</th><th>${L('saSettles','ausgeglichen')}</th></tr></thead><tbody>${pays}</tbody></table></div>`:`<div class="card muted">${L('saNone','Keine Einträge.')}</div>`}
+      <h3>${L('saPayments','Gebuchte Zahlungen')} (${esc(deD(a.von))} – ${esc(deD(a.bis))})</h3>${pays?`<div class="table-wrap"><table class="sa-table"><thead><tr><th>${L('saDate','Datum')}</th><th>${L('saAmount','Betrag')}</th><th>${L('saPayWay','Art')}</th><th>${L('saRef','Verwendungszweck')}</th><th>${L('saSettled','ausgeglichen')}</th></tr></thead><tbody>${pays}</tbody></table></div>`:`<div class="card muted">${L('saNone','Keine Einträge.')}</div>`}
       <div class="toolbar"><button class="btn primary" data-wact="pay">💶 ${L('saBookPay','Zahlung buchen')}</button>
         <button class="btn" data-wact="statement">🖨 ${L('saStatement','Kontoauszug')}</button>
         <button class="btn" data-wact="limit">${L('saSetLimit','Limit ändern')}</button>
