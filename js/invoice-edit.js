@@ -117,6 +117,10 @@ function parseInvoiceLine(l){
 // locked: every price can be typed by hand at any time, and changing the
 // margin recalculates all shop parts again -- the last action wins. The
 // purchase price is internal: it is stored with the line but never printed.
+// Default description of a labour line (owner 06.12.2026): written in when "Arbeitslohn" is chosen, can be changed
+// on the line; the workshop sets its own text in the settings.
+const LABOR_TEXT_DEFAULT='Arbeitswert: Aus- und Einbau, Funktionsprüfung';
+function laborText(){ const s=String(workshop().laborText||'').trim(); return s||LABOR_TEXT_DEFAULT; }
 function partsMarkup(){ const m=Number(workshop().partsMarkup); return Number.isFinite(m)&&m>=0&&m<=500?m:0; }
 function applyMarkup(buy,m){ return Math.round(Number(buy||0)*(1+(Number(m)||0)/100)*100)/100; }
 function setPartsMarkup(v){
@@ -444,6 +448,8 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
   }
   if(existing && existing.lines && existing.lines.length){
     existing.lines.forEach(l=>addInvoiceRow(l));
+    // Totals of a saved draft (e.g. a Teiltool cart) right away, not only after the first edit (fix 06.12.2026).
+    if(typeof refreshInvoiceSums==='function') refreshInvoiceSums();
   } else if(!existing && template && template.lines && template.lines.length){
     // New invoice pre-filled from a cancelled one ("cancel and create new").
     template.lines.forEach(l=>addInvoiceRow(Object.assign({}, l)));
@@ -479,7 +485,15 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     this.value='';
   };
   if($('#addRow')) $('#addRow').onclick=()=>addInvoiceRow({tax:+$('#ft').value||19,kind:'parts'});
-  if($('#addLabor')) $('#addLabor').onclick=()=>addInvoiceRow({name:'Arbeitswert',qty:1,price:rate,tax:+$('#ft').value||19,kind:'labor'});
+  if($('#addLabor')) $('#addLabor').onclick=()=>{ addInvoiceRow({name:laborText(),qty:1,price:rate,tax:+$('#ft').value||19,kind:'labor'}); refreshInvoiceSums(); };
+  // Quick entry: choosing labour writes the default text into the description (selected, so typing replaces it);
+  // back to parts removes it again if it was not changed.
+  const qArt=$('#qArt'), qName=$('#qName');
+  const fillLabor=()=>{ if(!qArt||!qName) return;
+    if(qArt.value==='labor'){ if(!qName.value.trim()){ qName.value=laborText(); try{ qName.focus(); qName.select(); }catch(e){} } }
+    else if(qName.value.trim()===laborText()) qName.value='';
+  };
+  if(qArt) qArt.addEventListener('change',fillLabor);
   const doFetch=()=>{
     const sku=$('#katySku').value.trim();
     const kind=$('#qArt')?.value||'parts';
@@ -494,7 +508,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     } else {
       const tax=+$('#ft').value||19;
       const plain=()=>{
-        addInvoiceRow({sku,name:typed||sku,qty,price:0,tax,kind});
+        addInvoiceRow({sku,name:typed||sku,qty,price:kind==='labor'?rate:0,tax,kind});
         if($('#katyHint')) $('#katyHint').textContent=sku?t('notFoundLocal'):'';
         if(sku) openWebSearch(sku);
         refreshInvoiceSums();
@@ -511,7 +525,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
         }).catch(plain);
       } else plain();
     }
-    $('#katySku').value=''; if($('#qName')) $('#qName').value=''; $('#katySku').focus();
+    $('#katySku').value=''; if($('#qName')) $('#qName').value=''; fillLabor(); $('#katySku').focus();
   };
   if($('#katyFetch')) $('#katyFetch').onclick=doFetch;
   if($('#fmk')){ $('#fmk').addEventListener('input',()=>setPartsMarkup($('#fmk').value)); }
