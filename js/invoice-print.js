@@ -263,7 +263,7 @@ function buildWorkshopRechnung(x){
   // bottom of an A4 sheet. Styles: js/print.js.
   return `<div class="rechnung tpl-tabah" dir="ltr" lang="de"><table class="pg"><tbody><tr><td><div class="rh-main">
       ${head}
-      ${(!x.stornoOf)?`<div class="rh-title" style="margin:8px 0 0;font-weight:700;font-size:20px">${x.type==='Barverkauf'?'Barverkauf / Rechnung':'Rechnung'} Nr. ${esc(x.number||'')}</div>`:''}
+      ${(!x.stornoOf)?`<div class="rh-title" style="margin:8px 0 0;font-weight:700;font-size:20px">${x.lifecycle==='draft'&&!x.number?'ENTWURF – noch keine Rechnung (die Nummer wird beim Ausstellen vergeben)':(x.type==='Barverkauf'?'Barverkauf / Rechnung':'Rechnung')+' Nr. '+esc(x.number||'')}</div>`:''}
       ${x.stornoOf?`<div class="rh-storno" style="margin:6px 0 10px;font-weight:700;font-size:15px">Stornorechnung Nr. ${esc(x.number||'')} zur Rechnung Nr. ${esc(x.stornoOfNumber||'')}${x.stornoOfDate?' vom '+deDate(x.stornoOfDate):''}</div>`:''}
       ${x.status==='storno'?`<div class="rh-storno" style="margin:6px 0 10px;font-weight:700;font-size:15px;color:#a40000">STORNIERT${x.stornoBy?' durch Stornorechnung Nr. '+esc(x.stornoBy):''}${x.stornoAt?' am '+deDate(x.stornoAt):''}</div>`:''}
       <div class="rh-grid">${customerBlock(cust)}<div class="rh-meta">${metaTbl(m)}</div></div>

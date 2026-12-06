@@ -384,11 +384,12 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     if(wasDraft){ obj.serviceDate=existing.serviceDate; obj.draftAt=existing.draftAt; if(existing.source) obj.source=existing.source; }
     const arUi=db.settings.uiLang==='ar';
     if(draftMode){
-      if(!obj.number){ obj.number=await reserveInvoiceNumber(existing||obj); if(existing) obj.numberRequest=existing.numberRequest; obj.numberSource=(existing||obj).numberSource; }
+      // No number for a draft (owner 06.12.2026): it gets the next free number when it is issued.
+      if(existing&&existing.number){ obj.numberRequest=existing.numberRequest; obj.numberSource=existing.numberSource; }
       obj.lifecycle='draft'; obj.draftAt=obj.draftAt||new Date().toISOString(); obj.date=obj.draftAt; obj.serviceDate=obj.serviceDate||todayISO();
       const di=db.invoices.findIndex(x=>x.id===obj.id); if(di>=0) db.invoices[di]=obj; else db.invoices.push(obj);
-      upsertInvoiceCloud(obj); audit(wasDraft?'invoice.draft.update':'invoice.draft', obj.number);
-      save(); closeModal(); render(); toast((arUi?'حُفظت المسودة · ':'Entwurf gespeichert · ')+obj.number);
+      upsertInvoiceCloud(obj); audit(wasDraft?'invoice.draft.update':'invoice.draft', obj.number||'Entwurf');
+      save(); closeModal(); render(); toast((arUi?'حُفظت المسودة':'Entwurf gespeichert')+(obj.number?' · '+obj.number:''));
       return;
     }
     if(WP.InvoiceDrafts && WP.InvoiceDrafts.needsLabor(obj, kind)){

@@ -909,7 +909,7 @@ function estimates(){
 function invoices(){
  const filter=session.customerFilter||'';
  const payFilter=session.invoiceFilter||'';
- let rows=companyRows('invoices');
+ let rows=companyRows('invoices').filter(x=>!(x.lifecycle==='void'&&!x.number));   // discarded drafts without number
  if(filter) rows=rows.filter(x=>x.customerId===filter || (vehicleOf(x.vehicleId)||{}).customerId===filter);
  if(payFilter==='unpaid') rows=rows.filter(x=>x.status!=='storno' && !x.stornoOf && !x.paid && !['cash','card'].includes(x.payment));
  const cust=filter && db.customers.find(c=>c.id===filter);
@@ -917,9 +917,9 @@ function invoices(){
  $('#content').innerHTML=head(title,`<div class="toolbar"><button class="btn ok" id="scanInv">📷 ${t('scanSchein')}</button><button class="btn primary" id="inv">${t('createInvoice')}</button><button class="btn" id="bar">${t('cashSale')}</button>${filter||payFilter?`<button class="btn" id="clrCust">${t('allInvoices')}</button>`:''}</div>`)+
  listShareBar('invoices')+
  table([t('invoiceNo'),t('type'),t('vehicle'),t('total'),t('payment'),t('design')],rows.map(x=>[
-  esc(x.number||x.id)+(x.lifecycle==='draft'?' <span class="badge bad">'+(db.settings.uiLang==='ar'?'مسودة':'ENTWURF')+'</span>':'')+(x.lifecycle==='void'?' <span class="badge">'+(db.settings.uiLang==='ar'?'ملغاة':'VERWORFEN')+'</span>':'')+(x.status==='storno'?' · STORNO'+(x.stornoBy?' ('+esc(x.stornoBy)+')':''):'')+(x.stornoOfNumber?' → '+esc(x.stornoOfNumber):'')+(x.replacedBy?' · ersetzt durch '+esc(x.replacedBy):'')+(x.replacesNumber?' · ersetzt '+esc(x.replacesNumber):''), esc(x.type||''), esc(vehicleName(x.vehicleId))||'—', money(x.total), esc(payLabel(x.payment||'-')),
+  esc(x.number||(x.lifecycle==='draft'?'—':x.id))+(x.lifecycle==='draft'?' <span class="badge bad">'+(db.settings.uiLang==='ar'?'مسودة':'ENTWURF')+'</span>':'')+(x.lifecycle==='void'?' <span class="badge">'+(db.settings.uiLang==='ar'?'ملغاة':'VERWORFEN')+'</span>':'')+(x.status==='storno'?' · STORNO'+(x.stornoBy?' ('+esc(x.stornoBy)+')':''):'')+(x.stornoOfNumber?' → '+esc(x.stornoOfNumber):'')+(x.replacedBy?' · ersetzt durch '+esc(x.replacedBy):'')+(x.replacesNumber?' · ersetzt '+esc(x.replacesNumber):''), esc(x.type||''), esc(vehicleName(x.vehicleId))||'—', money(x.total), esc(payLabel(x.payment||'-')),
   `<button class="btn small primary" onclick="previewInvoice('${x.id}')">${t('preview')}</button>
-   ${x.lifecycle==='draft'?`<button class="btn small primary" onclick="openDraft('${x.id}')">${db.settings.uiLang==='ar'?'إكمال وحفظ':'Fertigstellen'}</button>`:''}
+   ${x.lifecycle==='draft'?`<button class="btn small primary" onclick="openDraft('${x.id}')">${db.settings.uiLang==='ar'?'إكمال وحفظ':'Fertigstellen'}</button><button class="btn small bad" onclick="discardDraft('${x.id}')">${db.settings.uiLang==='ar'?'إلغاء':'Verwerfen'}</button>`:''}
    ${(window.WP&&WP.InvoiceLifecycle&&!WP.InvoiceLifecycle.canCancel(x))?'':`<button class="btn small" onclick="editInvoice('${x.id}')">${t('stornoNew')}</button>
    <button class="btn small bad" onclick="deleteInvoice('${x.id}')">Storno</button>`}
    <button class="btn small" onclick="exportPrint('invoices','${x.id}')">${t('print')}</button>
