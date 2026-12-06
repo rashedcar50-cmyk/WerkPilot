@@ -57,13 +57,25 @@
     return '<div class="hd"><div><div class="snd">'+esc(w.name)+' · '+esc(w.address)+'</div><div class="addr">'+addressBlock(to)+'</div></div>'+
       '<div><div class="brand">Teiltool24.de</div><table class="meta">'+rows.map(r=>'<tr><td>'+esc(r[0])+'</td><td>'+esc(r[1])+'</td></tr>').join('')+'</table></div></div>';
   }
+  // Skonto per VAT rate (negative gross), from the difference between full and discounted line totals.
+  function skontoLines(o){
+    if(!o||!o.skonto) return null;
+    const by={};
+    (o.lines||[]).forEach(l=>{ const full=num(l.price)*(Number(l.qty)||0), d=r2(num(l.total)-full);
+      if(d<0){ const rate=Number(l.vat)||DEFAULT_VAT; by[rate]=r2((by[rate]||0)+d); } });
+    const rows=Object.keys(by).map(Number).sort((a,b)=>b-a).map(rate=>({rate,gross:by[rate]}));
+    return rows.length?rows:null;
+  }
   function invoiceHtml(o,inv){
     const w=seller(o), c=o.customerInfo||{}, t=vatTable(o);
     const delivered=(o.fulfillments||[]).map(f=>f.date).filter(Boolean).sort()[0];
     const rows=[['Rechnungsnummer',inv.nr],['Rechnungsdatum',deDate(inv.date)],['Bestellnummer',o.name],['Bestelldatum',deDate(o.date)],
       ['Kundennummer',c.nr||'–'],['Lieferdatum',delivered?deDate(delivered):'entspricht Rechnungsdatum']];
+    // Vorkasse Skonto (o.skonto, e.g. "2,5"): articles at their full price, the Skonto as its own line per VAT rate.
+    const sk=skontoLines(o);
     const items=(o.lines||[]).map((l,i)=>'<tr><td>'+(i+1)+'</td><td>'+esc(artNo(l.sku))+'</td><td>'+esc(l.name)+'</td><td class="n">'+esc(l.qty)+'</td>'+
-      '<td class="n">'+eur(num(l.price))+'</td><td class="n">'+esc(String(Number(l.vat)||DEFAULT_VAT))+' %</td><td class="n">'+eur(num(l.total)||num(l.price)*l.qty)+'</td></tr>').join('')+
+      '<td class="n">'+eur(num(l.price))+'</td><td class="n">'+esc(String(Number(l.vat)||DEFAULT_VAT))+' %</td><td class="n">'+eur(sk?r2(num(l.price)*(Number(l.qty)||0)):(num(l.total)||num(l.price)*l.qty))+'</td></tr>').join('')+
+      (sk||[]).map(x=>'<tr><td></td><td></td><td><b>Skonto '+esc(o.skonto)+' % (Zahlung per Vorkasse)</b></td><td class="n">1</td><td class="n">'+eur(x.gross)+'</td><td class="n">'+x.rate+' %</td><td class="n"><b>'+eur(x.gross)+'</b></td></tr>').join('')+
       (o.shippingLines||[]).filter(s=>num(s.total)>0).map(s=>'<tr><td></td><td></td><td>Versand: '+esc(s.title)+'</td><td class="n">1</td><td class="n">'+eur(num(s.total))+'</td><td class="n">'+(Number(s.vat)||DEFAULT_VAT)+' %</td><td class="n">'+eur(num(s.total))+'</td></tr>').join('')+
       (t.discount?'<tr><td></td><td></td><td>Rabatt'+(o.pickup?' (Abholung)':'')+'</td><td class="n">1</td><td class="n">'+eur(t.discount)+'</td><td class="n">'+DEFAULT_VAT+' %</td><td class="n">'+eur(t.discount)+'</td></tr>':'');
     const paid=o.paid==='PAID'||o.paid==='PARTIALLY_REFUNDED';
@@ -77,6 +89,7 @@
       '<p class="note">'+(paid?'Der Betrag wurde bereits'+(how?' per '+esc(how):'')+' bezahlt. Vielen Dank für Ihren Einkauf.':
         (o.onAccount?'Kauf auf Rechnung. Bitte zahlen Sie den Betrag ohne Abzug'+(o.due?' bis zum '+deDate(o.due):' innerhalb von 7 Tagen')+' per Überweisung unter Angabe der Rechnungsnummer.':
         'Zahlungsart: '+esc(how||'–')+'. Bitte zahlen Sie den offenen Betrag '+(o.pickup?'bei Abholung':'sofort ohne Abzug')+' unter Angabe der Rechnungsnummer.'))+
+      (sk?'<br>Für die Zahlung per Vorkasse wurde Ihnen ein Skonto von '+esc(o.skonto)+' % auf alle Artikel gewährt; er ist im Gesamtbetrag bereits abgezogen.':'')+
       '<br>Gelieferte Ware bleibt bis zur vollständigen Bezahlung unser Eigentum.</p>'+footer(w);
   }
   function deliveryHtml(o){
