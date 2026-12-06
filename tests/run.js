@@ -2133,7 +2133,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.73\.0'/.test(ih) && /supplier-orders\.js\?v=1\.73\.0/.test(ih) && /baymeister-v1\.73\.0/.test(sw) && /supplier-orders\.js\?v=1\.73\.0/.test(sw),'version 1.73.0 in index and service worker');
+  assert(/CUR='1\.73\.1'/.test(ih) && /supplier-orders\.js\?v=1\.73\.1/.test(ih) && /baymeister-v1\.73\.1/.test(sw) && /supplier-orders\.js\?v=1\.73\.1/.test(sw),'version 1.73.1 in index and service worker');
 }
 // ---- Shop control page (1.70.2): owner only, nothing for workshops ----
 {
@@ -2153,7 +2153,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8'), appS=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
   assert(/if\(section==='shopAdmin'\) return false;/.test(look) && /isDev\(\)\?\[[^\n]*\['shopAdmin'/.test(appS),'only the developer role sees and may open the shop page');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/shop-admin\.js\?v=1\.73\.0/.test(ih) && /shop-admin\.js\?v=1\.73\.0/.test(sw) && /baymeister-v1\.73\.0/.test(sw),'shop page loaded and cached with version 1.73.0');
+  assert(/shop-admin\.js\?v=1\.73\.1/.test(ih) && /shop-admin\.js\?v=1\.73\.1/.test(sw) && /baymeister-v1\.73\.1/.test(sw),'shop page loaded and cached with version 1.73.1');
 }
 // ---- Shop documents (1.70.2): invoice with VAT per rate, delivery note without prices or supplier prefixes ----
 {
@@ -2175,9 +2175,9 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const adm=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
   assert(/action:'invoice'/.test(adm) && /WP\.ShopDocs\.delivery\(o\)/.test(adm) && /action:'return_open'/.test(adm) && /action:'refund'/.test(adm),'shop page offers invoice, delivery note, return and refund');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('shop-docs.js?v=1.73.0')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.73\.0/.test(sw),'documents module loaded before the shop page, version 1.73.0');
+  assert(ih.indexOf('shop-docs.js?v=1.73.1')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.73\.1/.test(sw),'documents module loaded before the shop page, version 1.73.1');
 }
-// ---- Werkstattkonten (1.73.0): workshops on account — open items, payments oldest first, statement ----
+// ---- Werkstattkonten (1.73.1): workshops on account — open items, payments oldest first, statement ----
 {
   const src=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
   const pages={};
@@ -2204,7 +2204,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const inv=D.invoiceHtml(o,{nr:'RE-1006',date:'2026-12-05'});
   assert(/Kauf auf Rechnung/.test(inv) && /bis zum 12\.12\.2026/.test(inv) && !/sofort ohne Abzug/.test(inv),'invoice of an order on account names the due date instead of "pay at once"');
 }
-// ---- Labour default text in the quick entry; totals of an opened draft (1.73.0) ----
+// ---- Labour default text in the quick entry; totals of an opened draft (1.73.1) ----
 {
   const ie=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), ap=fs.readFileSync(path.join(root,'js/app.js'),'utf8'), co=fs.readFileSync(path.join(root,'js/core.js'),'utf8'), i18=fs.readFileSync(path.join(root,'i18n.js'),'utf8');
   const lt=new Function('workshop',ie.match(/const LABOR_TEXT_DEFAULT=[^\n]*\n/)[0]+ie.match(/function laborText\(\)[^\n]*\n/)[0]+'return laborText();');
@@ -2213,6 +2213,14 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/addInvoiceRow\(\{name:laborText\(\),qty:1,price:rate/.test(ie) && /price:kind==='labor'\?rate:0/.test(ie),'the labour button and a labour quick entry use the text and the hourly rate');
   assert(/existing\.lines\.forEach\(l=>addInvoiceRow\(l\)\);\n[^\n]*\n\s*if\(typeof refreshInvoiceSums==='function'\) refreshInvoiceSums\(\);/.test(ie),'an opened draft (Teiltool cart) shows its totals at once');
   assert(/id="wlabortext"/.test(ap) && /laborText:\$\('#wlabortext'\)/.test(ap) && /'laborText'\]/.test(co) && (i18.match(/laborTextLbl:/g)||[]).length===3,'settings: own labour text per workshop, labelled in en/de/ar');
+}
+// ---- Unsaved invoice is not lost on Cancel; preview buttons beside Cancel (1.73.1) ----
+{
+  const ie=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), css=fs.readFileSync(path.join(root,'css/app.css'),'utf8');
+  assert(/guardUnsavedInvoice\(!existing\);/.test(ie) && /\['#mcancel','#xmod'\]\.forEach\(sel=>\{ const b=\$\(sel\); if\(b\) b\.onclick=ask; \}\);/.test(ie),'Cancel and ✕ of the invoice editor ask first');
+  assert(/\(isNew && collectInvoiceRows\(\)\.length>0\) \|\| \(start!=='' && invoiceState\(\)!==start\)/.test(ie),'a new invoice with lines (Teiltool cart) or a changed one counts as unsaved; an untouched one closes at once');
+  assert(/id="uvDraft"/.test(ie) && /\$\('#mdraft'\)\.click\(\)/.test(ie) && /id="uvDrop"/.test(ie) && /id="uvBack"/.test(ie),'choices: save as draft, close without saving, back');
+  assert(/cancel\.parentElement\.insertBefore\(c,cancel\)/.test(ie) && !/min-height:70vh/.test(ie) && /\.prev-foot\{/.test(css),'preview: print/PDF/download/XML/mail in one row with Cancel, under the invoice');
 }
 // ---- Public name WerkPilot for search engines, access by invitation only (1.70.2) ----
 {
@@ -2378,7 +2386,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
     assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
     const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-    assert(/js\/e-invoice\.js\?v=1\.73\.0/.test(ih2) && /js\/e-invoice\.js\?v=1\.73\.0/.test(sw2), 'the e-invoice module is loaded and cached');
+    assert(/js\/e-invoice\.js\?v=1\.73\.1/.test(ih2) && /js\/e-invoice\.js\?v=1\.73\.1/.test(sw2), 'the e-invoice module is loaded and cached');
   }
   // Cash book with TSE connector -- owner 29.11.2026
   {
@@ -2440,7 +2448,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/setInterval\(function\(\)\{ try\{ W\.cashAutoClose\(\)/.test(cashSrc) && /WP\.pages\.cashbook=cashPage/.test(cashSrc) && /\['cashbook', 'Kassenbuch'\]/.test(fs.readFileSync(path.join(root,'js/app.js'),'utf8')), 'the app checks the 23:00 closing every minute and has a cash book page');
     assert(/\.from\('cash_entries'\)\.insert/.test(cashSrc) && !/\.from\('cash_entries'\)\.(update|delete|upsert)/.test(cashSrc) && !/\.from\('cash_closings'\)\.(update|delete|upsert)/.test(cashSrc), 'the cloud copy of the cash book is insert only');
     const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
-    assert(/js\/cash\.js\?v=1\.73\.0/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
+    assert(/js\/cash\.js\?v=1\.73\.1/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
   }
   {
     const appSrcT=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
@@ -2490,7 +2498,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const pr=TB.purchaseRows([k], TB.period('2026-12'));
   assert(pr.length===1 && pr[0].total===-23.8 && pr[0].vat===-3.8 && pr[0].vatKnown, 'a correction reduces purchases and input VAT in the tax book');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('teiltool-belege.js?v=1.73.0')>ih.indexOf('shop-docs.js') && /teiltool-belege\.js\?v=1\.73\.0/.test(sw), 'module loaded after the documents and cached');
+  assert(ih.indexOf('teiltool-belege.js?v=1.73.1')>ih.indexOf('shop-docs.js') && /teiltool-belege\.js\?v=1\.73\.1/.test(sw), 'module loaded after the documents and cached');
 }
 // ---- Invitation / new password links (1.70.2, owner 04.12.2026): straight to "Passwort festlegen" ----
 {
