@@ -3,7 +3,7 @@
 // with the cloud login); workshops using WerkPilot never see this page. Nothing is stored on the device.
 (function(){
   const API='https://teiltool-fahrzeugsuche.onrender.com';
-  const state={tab:'orders',filter:'open',q:'',cq:'',orders:null,next:null,customers:null,cnext:null,overview:null,loading:false,error:''};
+  const state={tab:'orders',filter:'open',q:'',cq:'',orders:null,next:null,customers:null,cnext:null,overview:null,accounts:null,loading:false,error:''};
   // Page texts: German, with Arabic for the owner's interface language.
   const AR={shopAdmin:'المتجر',saOverview:'نظرة عامة',saOrders:'الطلبات',saCustomers:'الزبائن',saToday:'طلبات اليوم',saTodaySum:'مبيعات اليوم',
     saOpen:'مفتوحة',saUnpaid:'غير مدفوعة',saDone:'منجزة',saCancelled:'ملغاة',saAll:'الكل',saSearch:'بحث (رقم الطلب، الاسم، البريد)',
@@ -20,7 +20,13 @@
     saCustomers2:'عدد الزبائن',saWeek:'هذا الأسبوع',saMonth:'هذا الشهر',saReturns:'مرتجعات',saInvoice:'الفاتورة',saDelivery2:'ليفرشاين',
     saDeliveries:'طباعة ليفرشاين للطلبات المفتوحة',saReturnOpen:'فتح مرتجع',saReturnClose:'إغلاق المرتجع (البضاعة وصلت)',saRefund2:'إعادة المبلغ',
     saShippingCost:'أعد تكلفة الشحن أيضاً',saChoose:'اختر القطع والعدد',saNoPay:'لا يوجد دفع إلكتروني: سجّل الإرجاع فقط وأعد المبلغ نقداً.',
-    saReturnsTitle:'المرتجعات',saInvoiceAsk:'إنشاء رقم فاتورة لهذا الطلب؟ يبقى ثابتاً بعد ذلك.',saHint:'كل البيانات مباشرة من المتجر. هذه الصفحة تظهر لك فقط.'};
+    saReturnsTitle:'المرتجعات',saInvoiceAsk:'إنشاء رقم فاتورة لهذا الطلب؟ يبقى ثابتاً بعد ذلك.',saHint:'كل البيانات مباشرة من المتجر. هذه الصفحة تظهر لك فقط.',
+    saAccounts:'حسابات الورش',saLimit:'حد التداول',saAvail:'المتاح',saOverdue:'متأخرة',saBlocked:'موقوف',saOk:'سليم',saCredit:'رصيد دائن',
+    saDue:'تاريخ الاستحقاق',saBooked:'دفعة',saBookPay:'تسجيل دفعة',saAmount:'المبلغ',saPayDate:'تاريخ الدفع',saPayWay:'طريقة الدفع',saRef:'البيان / المرجع',
+    saSettles:'ستُسدَّد',saCreditAfter:'الرصيد بعدها',saStatement:'كشف حساب',saSetLimit:'تغيير الحد',saLimitHint:'فارغ = الحد الافتراضي',
+    saBlock:'إيقاف الشراء بالآجل',saUnblock:'إلغاء الإيقاف',saPayments:'الدفعات المسجّلة',saNoWorkshops:'لا توجد ورش مفعّلة بعد (وسم ws-m… على الزبون).',
+    saDuplicate:'هذه الدفعة مسجّلة من قبل (نفس التاريخ والمبلغ والبيان). تسجيلها مرة أخرى؟',saPayFailed:'لم تُعلَّم كمدفوعة في المتجر — علّمها يدوياً من الطلب:',
+    saOpenTotal:'مجموع المفتوح',saOnAccount:'على الحساب',saOldestFirst:'تُخصم الدفعة من أقدم فاتورة أولاً. ما لا يغطي فاتورة كاملة يبقى رصيداً دائناً.'};
   const L=(k,de)=>{ try{ const v=t(k); if(v&&v!==k) return v; if(((db.settings||{}).uiLang)==='ar'&&AR[k]) return AR[k]; }catch(e){} return de; };
   const isAr=()=>{ try{ return ((db.settings||{}).uiLang)==='ar'; }catch(e){ return false; } };
   const PAY={PENDING:['offen','بانتظار الدفع'],AUTHORIZED:['autorisiert','مُفوَّض'],PAID:['bezahlt','مدفوع'],PARTIALLY_PAID:['teilweise bezahlt','مدفوع جزئياً'],
@@ -51,7 +57,7 @@
     if(r.status===401) return L('saLogin','Bitte mit dem Cloud-Konto anmelden.');
     if(r.status===403) return L('ownerOnly','Nur Inhaber');
     if(r.status===503) return L('saSetup','Die Verbindung zum Shop ist noch nicht eingerichtet.');
-    if(r.data&&r.data.message&&r.status===422) return r.data.message;
+    if(r.data&&r.data.message&&(r.status===422||r.status===400||r.status===404||(r.status===409&&r.data.error!=='scope'))) return r.data.message;
     return L('saOffline','Der Server antwortet nicht. Bitte in einer Minute erneut versuchen.');
   }
   async function loadOverview(){
@@ -106,16 +112,19 @@
         <input id="saQ" placeholder="${esc(L('saSearch','Suche (Bestellnr., Name, E-Mail)'))}" value="${esc(state.q)}" style="min-width:220px">
         ${state.filter==='open'&&state.orders&&state.orders.some(o=>!o.cancelled)?`<button class="btn" id="saSlips">🖨 ${L('saDeliveries','Lieferscheine aller offenen Bestellungen')}</button>`:''}</div>`+
         (state.orders?orderTable(state.orders):'')+(state.next&&!state.loading?`<button class="btn" id="saMore">${L('saMore','Mehr laden')}</button>`:'');
+    } else if(state.tab==='konten'){
+      body=accountsView();
     } else {
       body=`<div class="toolbar"><input id="saCQ" placeholder="${esc(L('saCSearch','Suche (Name, E-Mail, Telefon, TT-…)'))}" value="${esc(state.cq)}" style="min-width:260px"></div>`+
         (state.customers?customerTable(state.customers):'')+(state.cnext&&!state.loading?`<button class="btn" id="saCMore">${L('saMore','Mehr laden')}</button>`:'');
     }
-    host.innerHTML=head(L('shopAdmin','Shop'),`<div class="toolbar">${tab('orders',L('saOrders','Bestellungen'))}${tab('customers',L('saCustomers','Kunden'))}<button class="btn" id="saReload" ${state.loading?'disabled':''}>↻ ${L('saReload','Aktualisieren')}</button></div>`)+
+    host.innerHTML=head(L('shopAdmin','Shop'),`<div class="toolbar">${tab('orders',L('saOrders','Bestellungen'))}${tab('customers',L('saCustomers','Kunden'))}${tab('konten',L('saAccounts','Werkstattkonten'))}<button class="btn" id="saReload" ${state.loading?'disabled':''}>↻ ${L('saReload','Aktualisieren')}</button></div>`)+
       `<div class="card so-hint">${L('saHint','Alle Daten kommen direkt aus dem Shop. Diese Seite sehen nur Sie.')}</div>`+stats()+
       (state.error?`<div class="alert bad">${esc(state.error)}</div>`:'')+(state.loading?`<div class="card muted">${L('saLoading','Wird geladen …')}</div>`:'')+body;
-    host.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ state.tab=b.dataset.tab; state.error=''; if(state.tab==='customers'&&!state.customers) loadCustomers(); else draw(); });
+    host.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ state.tab=b.dataset.tab; state.error=''; if(state.tab==='customers'&&!state.customers) loadCustomers(); else if(state.tab==='konten'&&!state.accounts) loadAccounts(); else draw(); });
     host.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{ state.filter=b.dataset.filter; loadOrders(); });
-    const re=document.getElementById('saReload'); if(re) re.onclick=()=>state.tab==='orders'?loadOrders():loadCustomers();
+    const re=document.getElementById('saReload'); if(re) re.onclick=()=>state.tab==='orders'?loadOrders():state.tab==='konten'?loadAccounts():loadCustomers();
+    host.querySelectorAll('[data-account]').forEach(r=>r.onclick=()=>openAccount(r.dataset.account));
     const q=document.getElementById('saQ'); if(q) q.onkeydown=e=>{ if(e.key==='Enter'){ state.q=q.value.trim(); loadOrders(); } };
     const cq=document.getElementById('saCQ'); if(cq) cq.onkeydown=e=>{ if(e.key==='Enter'){ state.cq=cq.value.trim(); loadCustomers(); } };
     const mo=document.getElementById('saMore'); if(mo) mo.onclick=()=>loadOrders(true);
@@ -257,6 +266,88 @@
         ()=>act({action:del?'delete_customer':'erase_customer',id:c.id},()=>loadCustomers()));
     });
   }
+  // ---- Werkstattkonten: workshops buying on account (server: werkstattkauf.py). Open items per workshop, payments
+  // booked oldest invoice first (the rest stays as credit), own trade limit, block, account statement.
+  const today=()=>{ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+  const deD=s=>{ const m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})/); return m?m[3]+'.'+m[2]+'.'+m[1]:''; };
+  const money=v=>eur({amount:v});
+  async function loadAccounts(){
+    state.loading=true; state.error=''; draw();
+    const r=await api('/wp/shop/konten');
+    if(r.ok) state.accounts=r.data; else state.error=errText(r);
+    state.loading=false; draw();
+  }
+  function accountsView(){
+    const a=state.accounts; if(!a) return '';
+    const box=(n,l)=>`<div class="sa-stat"><b>${esc(String(n))}</b><span>${esc(l)}</span></div>`;
+    const head2=`<div class="sa-stats">${box(money(a.offen),L('saOpenTotal','offen gesamt'))}${box(a.ueberfaellig,L('saOverdue','überfällig'))}${box((a.konten||[]).length,L('saAccounts','Werkstattkonten'))}${box(money(a.standardlimit)+' · '+a.zahlungsziel+' T.',L('saLimit','Handelslimit'))}</div>`;
+    if(!(a.konten||[]).length) return head2+`<div class="card muted">${L('saNoWorkshops','Noch keine freigeschaltete Werkstatt (Kunden-Tag ws-m…).')}</div>`;
+    return head2+`<div class="table-wrap"><table class="sa-table"><thead><tr><th>${L('saCustomer','Werkstatt')}</th><th>${L('saLimit','Limit')}</th><th>${L('saOpen','offen')}</th><th>${L('saAvail','verfügbar')}</th><th>${L('saOverdue','überfällig')}</th><th></th></tr></thead><tbody>`+
+      a.konten.map(k=>`<tr class="sa-row" data-account="${esc(k.kunde)}"><td><b>${esc(k.name)}</b>${k.firma?`<br><small>${esc(k.firma)}</small>`:''}${k.ort?`<br><small>${esc(k.ort)}</small>`:''}<br><small>${esc(k.code)}</small></td>
+        <td>${esc(money(k.limit))}</td><td>${esc(money(k.offen))}${Number(k.guthaben)>0?`<br><small>${L('saCredit','Guthaben')} ${esc(money(k.guthaben))}</small>`:''}</td><td>${esc(money(k.verfuegbar))}</td>
+        <td>${k.ueberfaellig?`<span class="so-pill bad">${esc(String(k.ueberfaellig))}</span>`:'0'}</td>
+        <td>${k.sperre?`<span class="so-pill bad">${L('saBlocked','gesperrt')}</span>`:k.gesperrt?`<span class="so-pill warn">${esc(k.grund)}</span>`:`<span class="so-pill ok">${L('saOk','ok')}</span>`}</td></tr>`).join('')+'</tbody></table></div>';
+  }
+  // Which invoices a payment would settle: oldest first, whole invoices only (as the server books it).
+  function settles(rows,amount){
+    let pot=Math.round((Number(amount)||0)*100); const out=[];
+    for(const r of rows||[]){ const o=Math.round((Number(r.offen)||0)*100); if(o<=0) continue; if(o>pot) break; pot-=o; out.push(r.name); }
+    return {names:out,rest:pot/100};
+  }
+  async function openAccount(id){
+    modal(L('saAccounts','Werkstattkonto'),`<div class="muted">${L('saLoading','Wird geladen …')}</div>`);
+    const r=await api('/wp/shop/konto?id='+encodeURIComponent(id));
+    if(!r.ok){ modal(L('saAccounts','Werkstattkonto'),`<div class="alert bad">${esc(errText(r))}</div>`); return; }
+    const a=r.data, WAY={ueberweisung:'Überweisung',bar:'bar',lastschrift:'Lastschrift',verrechnung:'Verrechnung'};
+    const open=(a.rechnungen||[]).map(x=>`<tr class="sa-row" data-order="${esc(x.id)}"><td><b>${esc(x.name)}</b></td><td>${esc(deD(x.datum))}</td><td>${esc(deD(x.faellig))}${x.ueberfaellig?` <span class="so-pill bad">${L('saOverdue','überfällig')}</span>`:''}</td><td>${esc(money(x.betrag))}</td><td><b>${esc(money(x.offen))}</b></td></tr>`).join('');
+    const pays=(a.zahlungen||[]).slice().reverse().map(p=>`<tr><td>${esc(deD(p.datum))}</td><td>${esc(money(p.betrag))}</td><td>${esc(WAY[p.art]||p.art||'')}</td><td>${esc(p.referenz||'')}</td><td>${esc((p.rechnungen||[]).join(', ')||'–')}</td></tr>`).join('');
+    modal(esc(a.name)+' · '+esc(a.code),`
+      <div class="sa-stats"><div class="sa-stat"><b>${esc(money(a.offen))}</b><span>${L('saOpen','offen')}</span></div><div class="sa-stat"><b>${esc(money(a.verfuegbar))}</b><span>${L('saAvail','verfügbar')}</span></div>
+        <div class="sa-stat"><b>${esc(money(a.limit))}</b><span>${L('saLimit','Handelslimit')}</span></div><div class="sa-stat"><b>${esc(money(a.guthaben))}</b><span>${L('saCredit','Guthaben')}</span></div></div>
+      ${a.gesperrt?`<div class="alert ${a.sperre||a.ueberfaellig?'bad':''}">${esc(a.grund)}</div>`:''}
+      <h3>${L('saOpen','Offene Posten')}</h3>${open?`<div class="table-wrap"><table class="sa-table"><thead><tr><th>${L('saOrder','Bestellung')}</th><th>${L('saDate','Datum')}</th><th>${L('saDue','fällig')}</th><th>${L('saTotal','Betrag')}</th><th>${L('saOpen','offen')}</th></tr></thead><tbody>${open}</tbody></table></div>`:`<div class="card muted">${L('saNone','Keine Einträge.')}</div>`}
+      <h3>${L('saPayments','Gebuchte Zahlungen')} (${esc(deD(a.von))} – ${esc(deD(a.bis))})</h3>${pays?`<div class="table-wrap"><table class="sa-table"><thead><tr><th>${L('saDate','Datum')}</th><th>${L('saAmount','Betrag')}</th><th>${L('saPayWay','Art')}</th><th>${L('saRef','Verwendungszweck')}</th><th>${L('saSettles','ausgeglichen')}</th></tr></thead><tbody>${pays}</tbody></table></div>`:`<div class="card muted">${L('saNone','Keine Einträge.')}</div>`}
+      <div class="toolbar"><button class="btn primary" data-wact="pay">💶 ${L('saBookPay','Zahlung buchen')}</button>
+        <button class="btn" data-wact="statement">🖨 ${L('saStatement','Kontoauszug')}</button>
+        <button class="btn" data-wact="limit">${L('saSetLimit','Limit ändern')}</button>
+        <button class="btn ${a.sperre?'ok':'bad'}" data-wact="block">${a.sperre?L('saUnblock','Sperre aufheben'):L('saBlock','Rechnungskauf sperren')}</button>
+        <a class="btn ghost" href="https://admin.shopify.com/store/kfcjjs-ri/customers/${esc(num(a.kunde))}" target="_blank" rel="noopener">${L('saOpenShopify','In Shopify öffnen')}</a></div>`);
+    document.querySelectorAll('#modalRoot [data-order]').forEach(rw=>rw.onclick=()=>openOrder(rw.dataset.order));
+    const back=()=>{ openAccount(a.kunde); loadAccounts(); };
+    document.querySelectorAll('#modalRoot [data-wact]').forEach(b=>b.onclick=()=>{
+      const k=b.dataset.wact;
+      if(k==='statement') return WP.ShopDocs.statement(a);
+      if(k==='pay') return payForm(a,back);
+      if(k==='limit') return modal(L('saSetLimit','Limit ändern')+' – '+esc(a.name),`<div class="field"><label>${L('saLimit','Handelslimit')} (EUR)</label><input id="saLim" inputmode="decimal" value="${esc(a.limit)}"><small class="muted">${L('saLimitHint','leer = Standardlimit')}</small></div>`,
+        ()=>act({action:'ws_limit',id:a.kunde,limit:($('#saLim').value||'').trim()},back),L('saSetLimit','Speichern'));
+      if(k==='block') return askConfirm(a.sperre?L('saUnblock','Sperre aufheben'):L('saBlock','Rechnungskauf sperren'),a.name,()=>act({action:'ws_sperre',id:a.kunde,gesperrt:!a.sperre},back));
+    });
+  }
+  function payForm(a,after){
+    modal(L('saBookPay','Zahlung buchen')+' – '+esc(a.name),`<p class="muted">${L('saOldestFirst','Die Zahlung wird auf die älteste offene Rechnung angerechnet. Was keine ganze Rechnung deckt, bleibt als Guthaben.')}</p>
+      <div class="field"><label>${L('saAmount','Betrag')} (EUR)</label><input id="saAmt" inputmode="decimal" placeholder="0,00"></div>
+      <div class="field"><label>${L('saPayDate','Zahlungsdatum')}</label><input id="saDay" type="date" value="${today()}" max="${today()}"></div>
+      <div class="field"><label>${L('saPayWay','Zahlungsart')}</label><select id="saWay"><option value="ueberweisung">Überweisung</option><option value="bar">bar</option><option value="lastschrift">Lastschrift</option><option value="verrechnung">Verrechnung</option></select></div>
+      <div class="field"><label>${L('saRef','Verwendungszweck')}</label><input id="saRefx" maxlength="80"></div>
+      <div class="card" id="saPrev"></div>`,
+      ()=>{ const amt=String($('#saAmt').value||'').trim().replace(/\./g,'').replace(',','.');
+        if(!(Number(amt)>0)) return toast(L('saAmount','Betrag')+'?');
+        const body={action:'ws_zahlung',id:a.kunde,betrag:amt,datum:$('#saDay').value,art:$('#saWay').value,referenz:($('#saRefx').value||'').trim()};
+        const send=again=>api('/wp/shop/action',again?Object.assign({},body,{erneut:true}):body).then(r=>{
+          if(r.status===409&&r.data&&r.data.error==='duplicate') return askConfirm(L('saBookPay','Zahlung buchen'),L('saDuplicate','Diese Zahlung ist schon gebucht. Trotzdem noch einmal buchen?'),()=>send(true));
+          if(!r.ok) return toast(errText(r));
+          const d=r.data;
+          toast(money(d.betrag)+(d.bezahlt.length?' → '+d.bezahlt.join(', '):'')+(Number(d.guthaben)>0?' · '+L('saCredit','Guthaben')+' '+money(d.guthaben):''));
+          if(d.fehler&&d.fehler.length) toast(L('saPayFailed','Im Shop nicht als bezahlt markiert – bitte in der Bestellung nachholen:')+' '+d.fehler.join(', '));
+          closeModal(); after();
+        });
+        send(false); },L('saBookPay','Zahlung buchen'));
+    const prev=()=>{ const amt=Number(String($('#saAmt').value||'').trim().replace(/\./g,'').replace(',','.'))||0, s=settles(a.rechnungen,amt);
+      $('#saPrev').innerHTML=`${L('saSettles','Ausgeglichen werden')}: <b>${esc(s.names.join(', ')||'–')}</b><br>${L('saCreditAfter','Guthaben danach')}: <b>${esc(money(s.rest+(Number(a.guthaben)||0)))}</b>`; };
+    $('#saAmt').oninput=prev; prev();
+  }
+  WP.ShopAccounts={settles};
+
   // The company data on Teiltool invoices come from the owner's workshop profile; they are copied to the shop so a
   // workshop opening its Teiltool-Belege sees the same seller (once per session, when the page opens).
   let sellerSent=false;

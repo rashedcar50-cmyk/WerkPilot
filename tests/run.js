@@ -2133,7 +2133,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.71\.0'/.test(ih) && /supplier-orders\.js\?v=1\.71\.0/.test(ih) && /baymeister-v1\.71\.0/.test(sw) && /supplier-orders\.js\?v=1\.71\.0/.test(sw),'version 1.71.0 in index and service worker');
+  assert(/CUR='1\.73\.0'/.test(ih) && /supplier-orders\.js\?v=1\.73\.0/.test(ih) && /baymeister-v1\.73\.0/.test(sw) && /supplier-orders\.js\?v=1\.73\.0/.test(sw),'version 1.73.0 in index and service worker');
 }
 // ---- Shop control page (1.70.2): owner only, nothing for workshops ----
 {
@@ -2153,7 +2153,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8'), appS=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
   assert(/if\(section==='shopAdmin'\) return false;/.test(look) && /isDev\(\)\?\[[^\n]*\['shopAdmin'/.test(appS),'only the developer role sees and may open the shop page');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/shop-admin\.js\?v=1\.71\.0/.test(ih) && /shop-admin\.js\?v=1\.71\.0/.test(sw) && /baymeister-v1\.71\.0/.test(sw),'shop page loaded and cached with version 1.71.0');
+  assert(/shop-admin\.js\?v=1\.73\.0/.test(ih) && /shop-admin\.js\?v=1\.73\.0/.test(sw) && /baymeister-v1\.73\.0/.test(sw),'shop page loaded and cached with version 1.73.0');
 }
 // ---- Shop documents (1.70.2): invoice with VAT per rate, delivery note without prices or supplier prefixes ----
 {
@@ -2175,7 +2175,44 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const adm=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
   assert(/action:'invoice'/.test(adm) && /WP\.ShopDocs\.delivery\(o\)/.test(adm) && /action:'return_open'/.test(adm) && /action:'refund'/.test(adm),'shop page offers invoice, delivery note, return and refund');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('shop-docs.js?v=1.71.0')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.71\.0/.test(sw),'documents module loaded before the shop page, version 1.71.0');
+  assert(ih.indexOf('shop-docs.js?v=1.73.0')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.73\.0/.test(sw),'documents module loaded before the shop page, version 1.73.0');
+}
+// ---- Werkstattkonten (1.73.0): workshops on account — open items, payments oldest first, statement ----
+{
+  const src=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
+  const pages={};
+  const sb={window:{WP:{pages}}, console, document:{getElementById(){return null;}}, session:{page:'shopAdmin'}, t:k=>k,
+    esc:s=>String(s==null?'':s), toast(){}, render(){}, isDev:()=>false, db:{settings:{}}, Date, JSON, Object, Number, String, Math};
+  vm.createContext(sb); vm.runInContext('var WP=window.WP;'+src, sb);
+  const st=sb.window.WP.ShopAccounts.settles;
+  const rows=[{name:'#1001',offen:'40.00'},{name:'#1002',offen:'60.00'},{name:'#1003',offen:'70.00'}];
+  let r=st(rows,105); assert(r.names.join()==='#1001,#1002' && r.rest===5,'payment preview: whole invoices oldest first, the rest stays credit');
+  r=st(rows,39.99); assert(r.names.length===0 && r.rest===39.99,'an amount below the oldest invoice settles nothing (credit only)');
+  r=st([{name:'#1',offen:'0.00'},{name:'#2',offen:'10.10'}],10.1); assert(r.names.join()==='#2' && r.rest===0,'invoices already covered by credit are skipped; cents exact');
+  assert(/'\/wp\/shop\/konten'/.test(src) && /action:'ws_zahlung'/.test(src) && /action:'ws_limit'/.test(src) && /action:'ws_sperre'/.test(src) && /erneut:true/.test(src),'accounts page: list, payment (with duplicate confirm), limit and block go to our server');
+  assert(/data-tab="\$\{id\}"/.test(src) && /tab\('konten'/.test(src),'third tab Werkstattkonten on the shop page');
+  const ds=fs.readFileSync(path.join(root,'js/shop-docs.js'),'utf8');
+  const sd={window:{}, console, workshopInfo:()=>({name:'Tabah UG',address:'Hans-Koch-Ring 12',iban:'DE00 TEST'}), Math, Number, String, Object, JSON};
+  sd.window.window=sd.window; vm.createContext(sd); vm.runInContext('var window=this.window, workshopInfo=this.workshopInfo;'+ds, sd);
+  const D=sd.window.WP.ShopDocs;
+  const html=D.statementHtml({name:'Werkstatt <Nord>',von:'2026-11-01',bis:'2026-12-06',limit:'1000.00',offen:'60.00',verfuegbar:'940.00',guthaben:'5.00',zahlungsziel:7,
+    anschrift:{company:'KFZ Nord',address1:'Weg 1',zip:'21493',city:'Schwarzenbek'},
+    rechnungen:[{name:'#1002',datum:'2026-11-20',faellig:'2026-11-27',betrag:'60.00',offen:'60.00',ueberfaellig:true}],
+    zahlungen:[{datum:'2026-12-01',betrag:'40.00',art:'ueberweisung',referenz:'RE <1001>',rechnungen:['#1001']}]});
+  assert(/Kontoauszug/.test(html) && /keine Rechnung/.test(html) && /27\.11\.2026 <b>überfällig/.test(html) && /Werkstatt &lt;Nord&gt;/.test(html) && /RE &lt;1001&gt;/.test(html) && /940,00/.test(html) && /Guthaben/.test(html) && /KFZ Nord/.test(html),'statement: open items with due date, payments, credit, available limit; escaped');
+  const o={name:'#1006',date:'2026-12-05T10:00:00Z',paid:'PENDING',onAccount:true,due:'2026-12-12',payment:['manual'],total:{amount:'2.56'},lines:[{name:'X',sku:'1',qty:2,price:{amount:'1.28'},total:{amount:'2.56'},vat:19}],shippingLines:[]};
+  const inv=D.invoiceHtml(o,{nr:'RE-1006',date:'2026-12-05'});
+  assert(/Kauf auf Rechnung/.test(inv) && /bis zum 12\.12\.2026/.test(inv) && !/sofort ohne Abzug/.test(inv),'invoice of an order on account names the due date instead of "pay at once"');
+}
+// ---- Labour default text in the quick entry; totals of an opened draft (1.73.0) ----
+{
+  const ie=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), ap=fs.readFileSync(path.join(root,'js/app.js'),'utf8'), co=fs.readFileSync(path.join(root,'js/core.js'),'utf8'), i18=fs.readFileSync(path.join(root,'i18n.js'),'utf8');
+  const lt=new Function('workshop',ie.match(/const LABOR_TEXT_DEFAULT=[^\n]*\n/)[0]+ie.match(/function laborText\(\)[^\n]*\n/)[0]+'return laborText();');
+  assert(lt(()=>({}))==='Arbeitswert: Aus- und Einbau, Funktionsprüfung' && lt(()=>({laborText:'  Inspektion nach Herstellervorgabe '}))==='Inspektion nach Herstellervorgabe','labour text: the workshop\'s own text, else a short default');
+  assert(/qArt\.addEventListener\('change',fillLabor\)/.test(ie) && /qName\.value=laborText\(\); try\{ qName\.focus\(\); qName\.select\(\);/.test(ie) && /else if\(qName\.value\.trim\(\)===laborText\(\)\) qName\.value='';/.test(ie),'choosing labour writes the text (selected, editable); back to parts removes it if unchanged');
+  assert(/addInvoiceRow\(\{name:laborText\(\),qty:1,price:rate/.test(ie) && /price:kind==='labor'\?rate:0/.test(ie),'the labour button and a labour quick entry use the text and the hourly rate');
+  assert(/existing\.lines\.forEach\(l=>addInvoiceRow\(l\)\);\n[^\n]*\n\s*if\(typeof refreshInvoiceSums==='function'\) refreshInvoiceSums\(\);/.test(ie),'an opened draft (Teiltool cart) shows its totals at once');
+  assert(/id="wlabortext"/.test(ap) && /laborText:\$\('#wlabortext'\)/.test(ap) && /'laborText'\]/.test(co) && (i18.match(/laborTextLbl:/g)||[]).length===3,'settings: own labour text per workshop, labelled in en/de/ar');
 }
 // ---- Public name WerkPilot for search engines, access by invitation only (1.70.2) ----
 {
@@ -2191,7 +2228,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const fit=new Function(ap.match(/function logoFit[^\n]*\n/)[0]+'return logoFit;')();
     assert(fit(1800,600,900,360).w===900 && fit(1800,600,900,360).h===300 && fit(400,400,900,360).h===360 && fit(100,50,900,360).w===100,'logos are scaled down, never up');
     const pr=fs.readFileSync(path.join(root,'js/invoice-print.js'),'utf8'), co=fs.readFileSync(path.join(root,'js/core.js'),'utf8'), i18=fs.readFileSync(path.join(root,'i18n.js'),'utf8');
-    assert(/w\.logo\?`<div class="ta-head"><img class="ta-logo" src="\$\{w\.logo\}"/.test(pr) && /logo: \/\^data:image/.test(pr) && /'workshopLogo'\];/.test(co),'the uploaded logo is the letterhead of the workshop\'s invoices');
+    assert(/w\.logo\?`<div class="ta-head"><img class="ta-logo" src="\$\{w\.logo\}"/.test(pr) && /logo: \/\^data:image/.test(pr) && /'workshopLogo'[,\]]/.test(co),'the uploaded logo is the letterhead of the workshop\'s invoices');
     assert(/id="wlogoFile" accept="image\/png,image\/jpeg,image\/webp"/.test(ap) && (i18.match(/wsLogoPick:'/g)||[]).length===3,'settings offer the logo upload in en/de/ar'); }
   // Workshop details in the cloud, same on every device (1.70.2)
   { const cl=fs.readFileSync(path.join(root,'js/cloud.js'),'utf8'), co=fs.readFileSync(path.join(root,'js/core.js'),'utf8'), sq=fs.readFileSync(path.join(root,'supabase/workshop-profile/migration-workshop-profiles.sql'),'utf8');
@@ -2341,7 +2378,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
     assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
     const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-    assert(/js\/e-invoice\.js\?v=1\.71\.0/.test(ih2) && /js\/e-invoice\.js\?v=1\.71\.0/.test(sw2), 'the e-invoice module is loaded and cached');
+    assert(/js\/e-invoice\.js\?v=1\.73\.0/.test(ih2) && /js\/e-invoice\.js\?v=1\.73\.0/.test(sw2), 'the e-invoice module is loaded and cached');
   }
   // Cash book with TSE connector -- owner 29.11.2026
   {
@@ -2403,7 +2440,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/setInterval\(function\(\)\{ try\{ W\.cashAutoClose\(\)/.test(cashSrc) && /WP\.pages\.cashbook=cashPage/.test(cashSrc) && /\['cashbook', 'Kassenbuch'\]/.test(fs.readFileSync(path.join(root,'js/app.js'),'utf8')), 'the app checks the 23:00 closing every minute and has a cash book page');
     assert(/\.from\('cash_entries'\)\.insert/.test(cashSrc) && !/\.from\('cash_entries'\)\.(update|delete|upsert)/.test(cashSrc) && !/\.from\('cash_closings'\)\.(update|delete|upsert)/.test(cashSrc), 'the cloud copy of the cash book is insert only');
     const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
-    assert(/js\/cash\.js\?v=1\.71\.0/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
+    assert(/js\/cash\.js\?v=1\.73\.0/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
   }
   {
     const appSrcT=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
@@ -2453,7 +2490,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const pr=TB.purchaseRows([k], TB.period('2026-12'));
   assert(pr.length===1 && pr[0].total===-23.8 && pr[0].vat===-3.8 && pr[0].vatKnown, 'a correction reduces purchases and input VAT in the tax book');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('teiltool-belege.js?v=1.71.0')>ih.indexOf('shop-docs.js') && /teiltool-belege\.js\?v=1\.71\.0/.test(sw), 'module loaded after the documents and cached');
+  assert(ih.indexOf('teiltool-belege.js?v=1.73.0')>ih.indexOf('shop-docs.js') && /teiltool-belege\.js\?v=1\.73\.0/.test(sw), 'module loaded after the documents and cached');
 }
 // ---- Invitation / new password links (1.70.2, owner 04.12.2026): straight to "Passwort festlegen" ----
 {
