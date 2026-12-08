@@ -289,6 +289,7 @@ async function loadVehiclesFromCloud(){
       emissionClass:r.emission_class||'', emissionCode:r.emission_code||'', specialNotes:r.special_notes||'',
       maxWeightNational:r.max_weight_national||'', unladenWeight:r.unladen_weight||'',
       tireAxle1:r.tire_axle1||'', tireAxle2:r.tire_axle2||'', dateK:r.date_k||'',
+      gearboxCode:r.gearbox_code||'', brakeCodeFront:r.brake_code_front||'', brakeCodeRear:r.brake_code_rear||'',
       ocrRaw: r.ocr_raw ? (typeof r.ocr_raw==='string'?r.ocr_raw:JSON.stringify(r.ocr_raw)) : ''
     })));
     // a picture that is only in the cloud (e.g. too large for this device's storage before) is kept
@@ -313,6 +314,7 @@ async function upsertVehicleCloud(v){
       emission_class:v.emissionClass||'', emission_code:v.emissionCode||'', special_notes:v.specialNotes||'',
       max_weight_national:v.maxWeightNational||'', unladen_weight:v.unladenWeight||'',
       tire_axle1:v.tireAxle1||'', tire_axle2:v.tireAxle2||'', date_k:v.dateK||'',
+      gearbox_code:v.gearboxCode||'', brake_code_front:v.brakeCodeFront||'', brake_code_rear:v.brakeCodeRear||'',
       ocr_raw:v.ocrRaw||''};
     // an empty photo is never sent: it would delete the picture already in the cloud
     if(v.photo && v.photo.length<180000) row.photo=v.photo;

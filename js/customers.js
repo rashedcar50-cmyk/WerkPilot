@@ -324,6 +324,9 @@ function vehicleModal(prefill={}){
    <div class="field"><label>${t('fuel')}</label><input id="fuel" value="${esc(prefill.fuel_type||'')}"></div>
    <div class="field"><label>${t('engineCode')}</label><input id="en" dir="ltr" value="${esc(prefill.engine||'')}"></div>
    <div class="field"><label>${t('paintCode')}</label><input id="pa" value="${esc(prefill.paint||'')}"></div>
+   <div class="field"><label>${t('gearboxCode')}</label><input id="vgear" dir="ltr" value="${esc(prefill.gearboxCode||'')}"></div>
+   <div class="field"><label>${t('brakeCodeFront')}</label><input id="vbrkf" dir="ltr" value="${esc(prefill.brakeCodeFront||'')}"></div>
+   <div class="field"><label>${t('brakeCodeRear')}</label><input id="vbrkr" dir="ltr" value="${esc(prefill.brakeCodeRear||'')}"></div>
    <div class="field"><label>${t('nextService')}</label><input id="vnext" class="latnum" inputmode="decimal" lang="de" value="${esc(prefill.nextServiceKm||'')}"></div>
   </div>
  </div>
@@ -381,6 +384,7 @@ function vehicleModal(prefill={}){
    emissionClass:$('#vemclass')?.value.trim()||'',emissionCode:$('#vemcode')?.value.trim()||'',
    specialNotes:$('#vnotes')?.value.trim()||'',maxWeightNational:$('#vweightnat')?.value||'',unladenWeight:$('#vunladen')?.value||'',
    tireAxle1:$('#vtire1')?.value.trim()||'',tireAxle2:$('#vtire2')?.value.trim()||'',dateK:$('#vdatek')?.value.trim()||'',
+   gearboxCode:$('#vgear')?.value.trim().toUpperCase()||'',brakeCodeFront:$('#vbrkf')?.value.trim().toUpperCase()||'',brakeCodeRear:$('#vbrkr')?.value.trim().toUpperCase()||'',
    catalogVehicleId:$('#ttCatId')?.value||'',catalogProvider:$('#ttCatId')?.value?'tecdoc':'',
    ocrRaw:prefill.ocrRaw||''};
   if(prefill.id){ const i=db.vehicles.findIndex(x=>x.id===prefill.id); if(i>=0) db.vehicles[i]=v; audit('vehicle.update',v.plate||v.vin); save(); upsertVehicleCloud(v); closeModal(); render(); }
