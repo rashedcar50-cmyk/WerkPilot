@@ -191,6 +191,10 @@ alter table vehicles add column if not exists typ4 text;
 alter table vehicles add column if not exists emission_class text;
 alter table vehicles add column if not exists emission_code text;
 alter table vehicles add column if not exists special_notes text;
+-- Getriebe- und Bremsencode (Eigentuemer 08.12.2026), vom Hersteller-Aufkleber / PR-Code
+alter table vehicles add column if not exists gearbox_code text;
+alter table vehicles add column if not exists brake_code_front text;
+alter table vehicles add column if not exists brake_code_rear text;
 alter table vehicles add column if not exists max_weight_national text;
 alter table vehicles add column if not exists unladen_weight text;
 alter table vehicles add column if not exists tire_axle1 text;
