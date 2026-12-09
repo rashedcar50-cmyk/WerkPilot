@@ -90,7 +90,7 @@ function repairDesk(rid){
  $('#content').innerHTML=head(t('jobCard'),`<button class="btn ghost" id="backRep">${t('back')}</button>`)+`
  <div class="card">
   <div class="row" style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
-    <div><b>${esc(vehicleName(r.vehicleId))}</b><div class="muted">${esc(c?.name||'')} · ${esc(c?.phone||'')}</div></div>
+    <div><b>${esc(vehicleName(r.vehicleId))}</b><div class="muted">${esc(c?.name||'')} · ${esc(c?.phone||'')}</div>${(window.WP&&WP.Staff)?WP.Staff.actorLine(r):''}</div>
     ${v&&v.photo?`<img class="car-thumb" src="${v.photo}">`:''}
   </div>
   <div class="steps">${sts.map(s=>`<button class="btn small ${r.status===s?'primary':''}" onclick="setRepairStatus('${r.id}','${s}')">${stLabel(s)}</button>`).join('')}</div>

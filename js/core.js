@@ -469,7 +469,7 @@ function applyCloudMemberships(profile, rows, meta, companies){
   return profile;
 }
 function roleForCompany(profile, cid){
-  const ok=['developer','manager','accountant','mechanic','warehouse'];
+  const ok=['developer','manager','office','accountant','mechanic','warehouse'];
   const r=profile&&profile.roles&&profile.roles[cid];
   return ok.includes(r)?r:(profile&&profile.role);
 }

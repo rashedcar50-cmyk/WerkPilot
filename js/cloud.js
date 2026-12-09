@@ -365,7 +365,8 @@ async function loadRepairsFromCloud(){
       status:r.status||'intake', km:r.km||'', fuel:r.fuel||'', date:r.repair_date||'',
       jobs: r.jobs? (typeof r.jobs==='string'? JSON.parse(r.jobs||'[]'):r.jobs):[],
       parts: r.parts? (typeof r.parts==='string'? JSON.parse(r.parts||'[]'):r.parts):[],
-      photos: r.photos? (typeof r.photos==='string'? JSON.parse(r.photos||'[]'):r.photos):[]
+      photos: r.photos? (typeof r.photos==='string'? JSON.parse(r.photos||'[]'):r.photos):[],
+      createdBy:r.created_by||'', updatedBy:r.updated_by||''
     })));
     repushLocalWinners(localWon, upsertRepairCloud);
     return true;
@@ -441,7 +442,8 @@ async function loadInvoicesFromCloud(){
         repairId:meta.repairLocalId||'', number:r.invoice_number||'', type:meta.type||'Rechnung',
         parts:meta.parts||0, labor:meta.labor||0, discount:meta.discount||0, tax:meta.taxPercent||19,
         net:r.subtotal||0, total:r.total_amount||0, payment:meta.payment||'', paid,
-        date:r.issue_date||'', updatedAt:r.updated_at||r.issue_date||'', lines: meta.lines||[]
+        date:r.issue_date||'', updatedAt:r.updated_at||r.issue_date||'', lines: meta.lines||[],
+        createdBy:r.created_by||'', updatedBy:r.updated_by||''
       });
     }));
     repushLocalWinners(localWon, upsertInvoiceCloud);
@@ -584,6 +586,19 @@ async function loadExpensesFromCloud(){
    Fixed by retrying every record (in the current company) that has
    no cloudId yet or still carries a syncError, using the exact same
    upsert function a normal save would call, before the usual pull. */
+// Which synced tables the signed-in role may read and write (same areas as the database rules in
+// supabase/staff/migration-staff.sql). A staff device never pulls or pushes the others.
+const CLOUD_TABLE_SECTION={customers:'customers', vehicles:'vehicles', repairs:'repairs', appointments:'appointments',
+  invoices:'invoices', purchases:'purchases', inventory:'inventory', expenses:'expenses'};
+function cloudTableAllowed(table){
+  try{
+    if(typeof session==='undefined' || !session || !session.user || typeof roleCan!=='function') return true;
+    const sec=CLOUD_TABLE_SECTION[table]; return !sec || roleCan(sec);
+  }catch(e){ return true; }
+}
+function cloudOwnerRole(){
+  try{ return typeof session==='undefined' || !session || !session.user || ['manager','developer'].includes(session.user.role); }catch(e){ return true; }
+}
 function cloudSyncTables(){
   return [
     ['customers', upsertCustomerCloud], ['vehicles', upsertVehicleCloud],
@@ -606,6 +621,7 @@ async function retryPendingCloud(manual){
   const companyId = session && session.company && session.company.id;
   if(!companyId) return;
   for(const [table, fn] of cloudSyncTables()){
+    if(!cloudTableAllowed(table)) continue;
     const pending = (db[table]||[]).filter(x => x.companyId===companyId && (!x.cloudId || x.syncError));
     const toRetry = manual ? pending : pending.filter(x => !['company','auth'].includes(classifySyncError(x.syncError)));
     await Promise.all(toRetry.map(rec => fn(rec).catch(e => console.warn('retryPendingCloud', table, e))));
@@ -696,6 +712,7 @@ function mergeWorkshopProfile(local, remote){
 const _wpProf={snap:{}, ready:{}, timer:null};
 function wpProfileSnap(p){ const o=Object.assign({},p||{}); delete o._updatedAt; return JSON.stringify(o); }
 async function pushWorkshopProfile(cid){
+  if(!cloudOwnerRole()) return false;              // staff read the workshop details, only the owner changes them
   try{
     const sb=window.supabaseClient, co=(db.companies||[]).find(c=>c.id===cid); if(!sb||!co||!co.profile) return false;
     if(!co.profile._updatedAt) co.profile._updatedAt=new Date().toISOString();
@@ -758,6 +775,7 @@ function backupAllowed(todayCounts, newCounts, manual){
 // and the cash book are never removed, rows that a restore removes stay away after the next sync.
 function applyWorkshopPack(store, cid, pack){ WP.Backup.apply(store, cid, pack); return store; }
 async function backupWorkshopToCloud(manual){
+  if(!cloudOwnerRole()) return false;              // a staff device holds only part of the data: never its snapshot
   try{
     const sb=window.supabaseClient, co=(typeof session!=='undefined'&&session)?session.company:null; if(!sb||!co) return false;
     const cid=co.id, day=new Date().toISOString().slice(0,10);
@@ -810,12 +828,12 @@ function syncAllCloud(manual){
      everything else (which has no inter-dependencies among itself). */
   _cloudSyncInFlight = retryPendingCloud(manual)
     .then(()=>syncWorkshopProfile().catch(()=>false))
-    .then(()=>loadCustomersFromCloud())
-    .then(()=>loadVehiclesFromCloud())
+    .then(()=>cloudTableAllowed('customers')?loadCustomersFromCloud():false)
+    .then(()=>cloudTableAllowed('vehicles')?loadVehiclesFromCloud():false)
     .then(()=>Promise.all([
-      loadPurchasesFromCloud(), loadInventoryFromCloud(), loadExpensesFromCloud(),
-      loadRepairsFromCloud(), loadAppointmentsFromCloud(), loadInvoicesFromCloud()
-    ]))
+      ['purchases',loadPurchasesFromCloud], ['inventory',loadInventoryFromCloud], ['expenses',loadExpensesFromCloud],
+      ['repairs',loadRepairsFromCloud], ['appointments',loadAppointmentsFromCloud], ['invoices',loadInvoicesFromCloud]
+    ].map(([table,load])=>cloudTableAllowed(table)?load():false)))
     .then(function(ok){
       if(db && db.settings) db.settings.lastCloudSync=new Date().toISOString();
       save();

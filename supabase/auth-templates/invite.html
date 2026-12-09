@@ -5,8 +5,10 @@
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:8px;overflow:hidden">
 <tr><td style="padding:22px 28px;background:#12324f;color:#ffffff;font-size:20px;font-weight:bold">WerkPilot <span style="font-weight:normal;font-size:14px;opacity:.85">&middot; Werkstattsoftware von Teiltool24.de</span></td></tr>
 <tr><td style="padding:26px 28px;font-size:15px;line-height:1.6">
-<p>Guten Tag,</p>
-<p>für Ihre Werkstatt <b>{{ .Data.workshopName }}</b> wurde ein Zugang zu <b>WerkPilot</b> eingerichtet, der Werkstattsoftware von Teiltool24.de. Damit erstellen Sie Rechnungen mit Ihrem eigenen Logo, verwalten Kunden und Fahrzeuge und bestellen Teile direkt bei Teiltool24.de.</p>
+{{ if .Data.staffName }}<p>Guten Tag {{ .Data.staffName }},</p>
+<p>die Werkstatt <b>{{ .Data.workshopName }}</b> hat für Sie einen <b>Mitarbeiter-Zugang</b> zu <b>WerkPilot</b> eingerichtet, der Werkstattsoftware von Teiltool24.de. Was Sie im Programm sehen und bearbeiten können, legt Ihre Werkstatt fest.</p>
+{{ else }}<p>Guten Tag,</p>
+<p>für Ihre Werkstatt <b>{{ .Data.workshopName }}</b> wurde ein Zugang zu <b>WerkPilot</b> eingerichtet, der Werkstattsoftware von Teiltool24.de. Damit erstellen Sie Rechnungen mit Ihrem eigenen Logo, verwalten Kunden und Fahrzeuge und bestellen Teile direkt bei Teiltool24.de.</p>{{ end }}
 <p><b>Ihr Anmeldename:</b> {{ .Email }}</p>
 <p><b>So geht es:</b></p>
 <ol style="padding-left:20px;margin:0 0 8px">
