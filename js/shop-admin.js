@@ -86,8 +86,8 @@
 
   function stats(){
     const o=state.overview; if(!o) return '';
-    const box=(n,l)=>`<div class="sa-stat"><b>${esc(String(n))}</b><span>${esc(l)}</span></div>`;
-    return `<div class="sa-stats">${box(o.todayOrders,L('saToday','Bestellungen heute'))}${box(eur({amount:o.todayTotal}),L('saTodaySum','Umsatz heute'))}${box(eur({amount:o.weekTotal})+' · '+o.weekOrders,L('saWeek','diese Woche'))}${box(eur({amount:o.monthTotal})+' · '+o.monthOrders,L('saMonth','dieser Monat'))}${box(o.open,L('saOpen','offen'))}${box(o.unpaid,L('saUnpaid','unbezahlt'))}${box(o.returns||0,L('saReturns','Rücksendungen'))}${box(o.customers,L('saCustomers2','Kunden'))}</div>`;
+    const box=(n,l,tab)=>tab?`<button type="button" class="sa-stat sa-stat-link" data-tab="${tab}" title="${esc(l)}"><b>${esc(String(n))}</b><span>${esc(l)} ›</span></button>`:`<div class="sa-stat"><b>${esc(String(n))}</b><span>${esc(l)}</span></div>`;
+    return `<div class="sa-stats">${box(o.todayOrders,L('saToday','Bestellungen heute'))}${box(eur({amount:o.todayTotal}),L('saTodaySum','Umsatz heute'))}${box(eur({amount:o.weekTotal})+' · '+o.weekOrders,L('saWeek','diese Woche'))}${box(eur({amount:o.monthTotal})+' · '+o.monthOrders,L('saMonth','dieser Monat'))}${box(o.open,L('saOpen','offen'))}${box(o.unpaid,L('saUnpaid','unbezahlt'))}${box(o.returns||0,L('saReturns','Rücksendungen'))}${box(o.customers,L('saCustomers2','Kunden'),'customers')}</div>`;
   }
   function orderTable(list){
     if(!list.length) return `<div class="card muted">${L('saNone','Keine Einträge.')}</div>`;
