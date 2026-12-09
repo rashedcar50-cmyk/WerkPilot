@@ -337,17 +337,22 @@
   // A TSE adapter registers itself as WP.CashTse = {name, sign(entry) -> Promise<tse data>}.
   W.cashStatus=function(){ return C.status(typeof workshop==='function'?workshop():{}, WP.CashTse||null); };
 
+  // Staff without the cash book (mechanic, warehouse) never close, push or pull it on their device.
+  function cashAllowed(){ try{ return typeof roleCan!=='function' || typeof session==='undefined' || !session || !session.user || roleCan('cashbook'); }catch(e){ return true; } }
   W.cashPushCloud=async function(){
+    if(!cashAllowed()) return false;
     var b=W.cashBook(); if(!W.supabaseClient || !b || (typeof navigator!=='undefined' && navigator.onLine===false)) return false;
     var ok=await C.pushCloud(W.supabaseClient, b); save(); return ok;
   };
   W.cashPullCloud=async function(){
+    if(!cashAllowed()) return false;
     var b=W.cashBook(); if(!W.supabaseClient || !b || (typeof navigator!=='undefined' && navigator.onLine===false)) return false;
     var ok=await C.pullCloud(W.supabaseClient, b); save(); return ok;
   };
 
   // 23:00 closing: checked every minute while the app is open and once at start.
   W.cashAutoClose=function(){
+    if(!cashAllowed()) return [];
     var b=W.cashBook(); if(!b || !b.entries.length) return [];
     var tz=(typeof workshop==='function' && workshop().cashTimeZone) || 'Europe/Berlin';
     var made=[]; try{ made=C.autoClose(b, new Date().toISOString(), {timeZone:tz}); }catch(e){ made=[]; }

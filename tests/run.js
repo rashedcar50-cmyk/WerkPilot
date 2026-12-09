@@ -2137,7 +2137,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.74\.4'/.test(ih) && /supplier-orders\.js\?v=1\.74\.4/.test(ih) && /baymeister-v1\.74\.4/.test(sw) && /supplier-orders\.js\?v=1\.74\.4/.test(sw),'version 1.74.4 in index and service worker');
+  assert(/CUR='1\.75\.0'/.test(ih) && /supplier-orders\.js\?v=1\.75\.0/.test(ih) && /baymeister-v1\.75\.0/.test(sw) && /supplier-orders\.js\?v=1\.75\.0/.test(sw),'version 1.75.0 in index and service worker');
 }
 // ---- Shop control page (1.70.2): owner only, nothing for workshops ----
 {
@@ -2157,7 +2157,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8'), appS=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
   assert(/if\(section==='shopAdmin'\) return false;/.test(look) && /isDev\(\)\?\[[^\n]*\['shopAdmin'/.test(appS),'only the developer role sees and may open the shop page');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/shop-admin\.js\?v=1\.74\.4/.test(ih) && /shop-admin\.js\?v=1\.74\.4/.test(sw) && /baymeister-v1\.74\.4/.test(sw),'shop page loaded and cached with version 1.74.4');
+  assert(/shop-admin\.js\?v=1\.75\.0/.test(ih) && /shop-admin\.js\?v=1\.75\.0/.test(sw) && /baymeister-v1\.75\.0/.test(sw),'shop page loaded and cached with version 1.75.0');
 }
 // ---- Shop documents (1.70.2): invoice with VAT per rate, delivery note without prices or supplier prefixes ----
 {
@@ -2184,7 +2184,51 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const adm=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
   assert(/action:'invoice'/.test(adm) && /WP\.ShopDocs\.delivery\(o\)/.test(adm) && /action:'return_open'/.test(adm) && /action:'refund'/.test(adm),'shop page offers invoice, delivery note, return and refund');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('shop-docs.js?v=1.74.4')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.74\.4/.test(sw),'documents module loaded before the shop page, version 1.74.4');
+  assert(ih.indexOf('shop-docs.js?v=1.75.0')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.75\.0/.test(sw),'documents module loaded before the shop page, version 1.75.0');
+}
+// ---- Staff logins with roles (1.75.0, owner 09.12.2026) ----
+{
+  const lk=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
+  const grab=(src,name)=>{ const i=src.indexOf('function '+name+'('); let d=0,j=src.indexOf('{',i); for(let k=j;k<src.length;k++){ if(src[k]==='{')d++; else if(src[k]==='}'){ d--; if(!d) return src.slice(i,k+1); } } };
+  const ctx={session:{user:{role:'mechanic'}}}; vm.createContext(ctx);
+  vm.runInContext(grab(lk,'roleCan')+';'+grab(lk,'canEdit')+';'+grab(lk,'isWorkshopOwner')+';this.roleCan=roleCan;this.canEdit=canEdit;this.own=isWorkshopOwner;', ctx);
+  const can=(r,s)=>{ ctx.session.user.role=r; return ctx.roleCan(s); };
+  assert(can('mechanic','repairs') && can('mechanic','vehicles') && can('mechanic','appointments') && !can('mechanic','invoices') && !can('mechanic','estimates') && !can('mechanic','inventory') && !can('mechanic','cashbook') && !can('mechanic','employees') && !can('mechanic','reports'), 'staff: a mechanic opens jobs, vehicles and appointments only -- no prices, invoices or cash');
+  assert(can('office','invoices') && can('office','estimates') && can('office','cashbook') && can('office','inventory') && !can('office','expenses') && !can('office','taxbook') && !can('office','employees') && !can('office','settings') && !can('office','reports'), 'staff: the office works with customers, invoices, stock and cash, not with expenses, tax book, payroll or settings');
+  assert(can('manager','employees') && can('manager','settings') && can('developer','studio'), 'staff: the owner keeps every page');
+  ctx.session.user.role='office'; const oe=ctx.canEdit(), oo=ctx.own(); ctx.session.user.role='mechanic'; const me=ctx.canEdit(); ctx.session.user.role='manager'; const mo=ctx.own();
+  assert(oe && !oo && !me && mo, 'staff: the office may edit, the mechanic not; only the owner manages logins');
+  const ap=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
+  assert(/!roleCan\(session\.page\)\) session\.page='dashboard'/.test(ap), 'staff: a page the role may not open falls back to the start page');
+  assert(/roleCan\('invoices'\)\?kpi\('invoices'/.test(ap) && /roleCan\('reports'\)\?kpi\('invoices',t\('sales'\)/.test(ap) && /low\.length&&roleCan\('inventory'\)/.test(ap) && /!roleCan\('reports'\)\?'':\(\(\)=>\{const list=issuedInvoices\(\)/.test(ap), 'staff: the start page shows money figures only to roles that may see them');
+  assert(/WP\.Staff\.panel\(\)/.test(ap), 'staff: the logins are managed on the employees page');
+  const cl=fs.readFileSync(path.join(root,'js/cloud.js'),'utf8');
+  assert(/if\(!cloudTableAllowed\(table\)\) continue;/.test(cl) && /map\(\(\[table,load\]\)=>cloudTableAllowed\(table\)\?load\(\):false\)/.test(cl), 'staff: a staff device neither pushes nor pulls tables of other areas');
+  assert(/async function pushWorkshopProfile\(cid\)\{\n  if\(!cloudOwnerRole\(\)\) return false;/.test(cl) && /async function backupWorkshopToCloud\(manual\)\{\n  if\(!cloudOwnerRole\(\)\) return false;/.test(cl), 'staff: only the owner changes the workshop details and writes the daily backup (a staff device holds only part of the data)');
+  const cctx={session:{user:{role:'mechanic'}}}; vm.createContext(cctx);
+  vm.runInContext(grab(lk,'roleCan')+';'+cl.slice(cl.indexOf('const CLOUD_TABLE_SECTION'), cl.indexOf('function cloudSyncTables'))+';this.allowed=cloudTableAllowed;this.owner=cloudOwnerRole;', cctx);
+  assert(cctx.allowed('repairs') && !cctx.allowed('invoices') && !cctx.allowed('expenses') && !cctx.owner(), 'staff: table areas of a mechanic');
+  cctx.session.user.role='developer'; assert(cctx.allowed('invoices') && cctx.allowed('expenses') && cctx.owner(), 'staff: the owner syncs everything');
+  const cs=fs.readFileSync(path.join(root,'js/cash.js'),'utf8');
+  assert(/W\.cashAutoClose=function\(\)\{\n    if\(!cashAllowed\(\)\) return \[\];/.test(cs) && /W\.cashPushCloud=async function\(\)\{\n    if\(!cashAllowed\(\)\) return false;/.test(cs), 'staff: a device without the cash book never closes or sends it');
+  assert(/'office','accountant','mechanic','warehouse'\]/.test(fs.readFileSync(path.join(root,'js/core.js'),'utf8')), 'staff: the office role from the cloud is recognised');
+  const fx=fs.readFileSync(path.join(root,'supabase/functions/workshop-staff/index.ts'),'utf8');
+  assert(/\.in\('role', OWNER_ROLES\)/.test(fx) && /\.eq\('company_id', cid\)\.eq\('user_id', me\)\.eq\('active', true\)/.test(fx) && /return reply\(403, \{ error: 'forbidden' \}\)/.test(fx), 'server: only the owner of THIS workshop manages its logins');
+  assert(/const STAFF_ROLES = \['office', 'mechanic', 'accountant', 'warehouse'\]/.test(fx) && /!STAFF_ROLES\.includes\(role\)/.test(fx) && !/role: 'manager'/.test(fx), 'server: nobody can be made owner through the staff function');
+  assert(/uid === me\) return null/.test(fx) && /OWNER_ROLES\.includes\(m\.role\)\) return null/.test(fx), 'server: an owner login and the caller himself can never be changed');
+  assert(/email_in_use/.test(fx) && /deleteUser\(made\.user\.id\)/.test(fx) && !/\.delete\(\)/.test(fx) && !/console\.log\([^)]*email/.test(fx), 'server: no existing login is reused, a failed membership removes the new login, logins are never deleted, nothing personal is logged');
+  const sq=fs.readFileSync(path.join(root,'supabase/staff/migration-staff.sql'),'utf8');
+  assert(/as restrictive for all to authenticated/.test(sq) && /\('invoices','billing'\)/.test(sq) && /when 'mechanic'   then p_area in \('base','workshop','profile_read'\)/.test(sq), 'database: role rules are added as RESTRICTIVE policies on top of the workshop separation');
+  assert(/replace\(src, 'public\.wp_is_member\(p_company\)', 'public\.wp_staff_can\(p_company, ''billing''\)'\)/.test(sq) && /if n <> 1 then raise exception/.test(sq), 'database: invoice numbers and cancellations need the billing right');
+  assert(/new\.created_by := old\.created_by/.test(sq) && /new\.updated_by := auth\.uid\(\)/.test(sq), 'database: every record keeps who created and who last changed it');
+  assert(/drop policy if exists "wp_companies_all" on public\.companies/.test(sq), 'database: the open legacy policy on companies is removed');
+  const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
+  assert(/js\/staff\.js\?v=1\.75\.0/.test(ih) && /js\/staff\.js\?v=1\.75\.0/.test(sw), 'staff module loaded and cached');
+  const inv=fs.readFileSync(path.join(root,'supabase/auth-templates/invite.html'),'utf8');
+  assert(/\{\{ if \.Data\.staffName \}\}/.test(inv) && /\{\{ else \}\}/.test(inv) && /\{\{ end \}\}/.test(inv), 'invitation mail: own text for a staff login');
+  const st=fs.readFileSync(path.join(root,'js/staff.js'),'utf8');
+  const sctx={}; vm.createContext(sctx); vm.runInContext('var window=this; var db={settings:{uiLang:"de"}}; var session={company:{id:"de"},user:{role:"manager"}}; function esc(s){return String(s);} '+st, sctx);
+  assert(sctx.WP.Staff.roleName('mechanic')==='Mechaniker' && sctx.WP.Staff.actorLine({})==='' , 'staff module: German role names, nothing shown without author data');
 }
 // ---- Shop page: the customer count opens the shop's own customer list (1.74.4) ----
 {
@@ -2416,7 +2460,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
     assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
     const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-    assert(/js\/e-invoice\.js\?v=1\.74\.4/.test(ih2) && /js\/e-invoice\.js\?v=1\.74\.4/.test(sw2), 'the e-invoice module is loaded and cached');
+    assert(/js\/e-invoice\.js\?v=1\.75\.0/.test(ih2) && /js\/e-invoice\.js\?v=1\.75\.0/.test(sw2), 'the e-invoice module is loaded and cached');
   }
   // Cash book with TSE connector -- owner 29.11.2026
   {
@@ -2478,7 +2522,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/setInterval\(function\(\)\{ try\{ W\.cashAutoClose\(\)/.test(cashSrc) && /WP\.pages\.cashbook=cashPage/.test(cashSrc) && /\['cashbook', 'Kassenbuch'\]/.test(fs.readFileSync(path.join(root,'js/app.js'),'utf8')), 'the app checks the 23:00 closing every minute and has a cash book page');
     assert(/\.from\('cash_entries'\)\.insert/.test(cashSrc) && !/\.from\('cash_entries'\)\.(update|delete|upsert)/.test(cashSrc) && !/\.from\('cash_closings'\)\.(update|delete|upsert)/.test(cashSrc), 'the cloud copy of the cash book is insert only');
     const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
-    assert(/js\/cash\.js\?v=1\.74\.4/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
+    assert(/js\/cash\.js\?v=1\.75\.0/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
   }
   {
     const appSrcT=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
@@ -2528,7 +2572,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const pr=TB.purchaseRows([k], TB.period('2026-12'));
   assert(pr.length===1 && pr[0].total===-23.8 && pr[0].vat===-3.8 && pr[0].vatKnown, 'a correction reduces purchases and input VAT in the tax book');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('teiltool-belege.js?v=1.74.4')>ih.indexOf('shop-docs.js') && /teiltool-belege\.js\?v=1\.74\.4/.test(sw), 'module loaded after the documents and cached');
+  assert(ih.indexOf('teiltool-belege.js?v=1.75.0')>ih.indexOf('shop-docs.js') && /teiltool-belege\.js\?v=1\.75\.0/.test(sw), 'module loaded after the documents and cached');
 }
 // ---- Invitation / new password links (1.70.2, owner 04.12.2026): straight to "Passwort festlegen" ----
 {

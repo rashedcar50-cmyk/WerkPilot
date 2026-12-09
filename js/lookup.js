@@ -524,7 +524,9 @@ window.customerName=customerName;
 window.vehicleName=vehicleName;
 function esc(s=''){return String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
 function isDev(){return session?.user?.role==='developer'}
-function canEdit(){return ['manager','developer'].includes(session?.user?.role)}
+function canEdit(){return ['manager','developer','office'].includes(session?.user?.role)}
+// Owner of the workshop (its own login or the platform owner): staff, payroll, settings, backups.
+function isWorkshopOwner(){return ['manager','developer'].includes(session?.user?.role)}
 function roleCan(section){
  const r=session.user.role;
  if(r==='developer') return true;
@@ -534,7 +536,9 @@ function roleCan(section){
  if(r==='manager') return section!=='studio';
  if(r==='accountant') return !['settings','studio'].includes(section);
  if(section==='taxbook') return ['manager','accountant'].includes(r);
- if(r==='mechanic') return ['dashboard','customers','vehicles','repairs','estimates','appointments','help'].includes(section);
+ // Staff roles (owner 09.12.2026); the database enforces the same areas (supabase/staff/migration-staff.sql).
+ if(r==='office') return ['dashboard','customers','vehicles','repairs','appointments','estimates','invoices','purchases','ttBelege','inventory','cashbook','help'].includes(section);
+ if(r==='mechanic') return ['dashboard','customers','vehicles','repairs','appointments','help'].includes(section);
  if(r==='warehouse') return ['dashboard','inventory','purchases','ttBelege','integrations','help'].includes(section);
  return false;
 }

@@ -637,6 +637,8 @@ function toggleDevPanel(){
 function page(){
  const m={dashboard,customers,vehicles,repairs,appointments,estimates,invoices,purchases,inventory,employees,expenses,journal,reports,integrations,audit:auditPage,help:helpPage,settings,studio};
  Object.keys(WP.pages||{}).forEach(k=>{ m[k]=WP.pages[k]; });
+ // A page the role may not open (link, old state, typed call) falls back to the start page.
+ if(session.page && session.page!=='dashboard' && typeof roleCan==='function' && !roleCan(session.page)) session.page='dashboard';
  const fn = m[session.page]||dashboard;
  WP.run('beforeRender', session);
  fn();
@@ -806,10 +808,10 @@ function dashboard(){
  <div class="d26-kpis">
   ${kpi('repairs',t('openJobs'),rep.length,newToday+' '+D26('dueToday'))}
   ${kpi('repairs',t('carsInShop'),inside.length,waitParts+' '+D26('waitParts'))}
-  ${kpi('invoices',D26('openInv'),money(unpaidSum),unpaid.length+' '+D26('unpaidN'))}
+  ${roleCan('invoices')?kpi('invoices',D26('openInv'),money(unpaidSum),unpaid.length+' '+D26('unpaidN')):''}
   ${kpi('appointments',t('todayAppts'),todayAp.length,t('openBtn'))}
-  ${kpi('inventory',t('lowStock'),low.length,t('openBtn'))}
-  ${kpi('invoices',t('sales'),money(sales),session.user.role==='manager'?t('netApprox')+': '+money(sales-costs):t('openBtn'),true)}
+  ${roleCan('inventory')?kpi('inventory',t('lowStock'),low.length,t('openBtn')):''}
+  ${roleCan('reports')?kpi('invoices',t('sales'),money(sales),session.user.role==='manager'?t('netApprox')+': '+money(sales-costs):t('openBtn'),true):''}
  </div>
  <div class="d26-cols">
   <section class="d26-panel d26-main">
@@ -820,22 +822,22 @@ function dashboard(){
   </section>
   <div class="d26-side">
    <section class="d26-panel"><h2 class="d26-cap">${D26('quick')}</h2>
-    <button type="button" class="d26-q" onclick="goPage('invoices')">${D26('qInv')}</button>
+    ${roleCan('invoices')?`<button type="button" class="d26-q" onclick="goPage('invoices')">${D26('qInv')}</button>`:''}
     <button type="button" class="d26-q" onclick="goPage('customers')">${D26('qCust')}</button>
     <button type="button" class="d26-q" onclick="goPage('vehicles')">${D26('qVeh')}</button>
     <button type="button" class="d26-q dark" onclick="openTeiltool('')">${D26('qShop')}</button>
    </section>
-   <section class="d26-panel"><h2 class="d26-cap">${D26('unpaid')}</h2>
+   ${roleCan('invoices')?`<section class="d26-panel"><h2 class="d26-cap">${D26('unpaid')}</h2>
     ${unpaid.length?unpaid.slice(0,6).map(x=>`<a href="#" class="d26-inv" onclick="goPage('invoices');return false"><span>${esc(x.number||'')} · ${esc((typeof customerOfVehicle==='function'&&customerOfVehicle(x.vehicleId)||{}).name||'')}</span><strong>${money(x.total)}</strong></a>`).join(''):`<p class="muted">${D26('noUnpaid')}</p>`}
     ${unpaid.length>6?`<a href="#" onclick="goPage('invoices');return false">${D26('allInv')}</a>`:''}
-   </section>
+   </section>`:''}
   </div>
  </div>
- ${low.length?`<div class="alert tap" onclick="goPage('inventory')"><b>${t('stockAlert')}:</b> ${low.map(x=>esc(dLabel(x.name))+' ('+x.qty+')').join(' · ')}</div>`:''}
+ ${low.length&&roleCan('inventory')?`<div class="alert tap" onclick="goPage('inventory')"><b>${t('stockAlert')}:</b> ${low.map(x=>esc(dLabel(x.name))+' ('+x.qty+')').join(' · ')}</div>`:''}
  ${due.length?`<div class="alert tap" onclick="goPage('vehicles')"><b>${t('maintDue')}:</b> ${due.map(v=>esc(v.plate||v.vin)+' '+Number(v.km)+' km').join(' · ')}</div>`:''}
  ${cloudSyncBannerHtml()}
- ${(window.WP&&WP.Quality&&WP.Quality.workshopLegalGaps().length)?`<div class="alert tap" onclick="goPage('settings')"><b>${t('legalGaps')}:</b> ${esc(WP.Quality.workshopLegalGaps().join(', '))}</div>`:''}
- ${(()=>{const list=issuedInvoices(); const teile=list.reduce((s,x)=>s+Number(x.parts||0),0); const leist=list.reduce((s,x)=>s+Number(x.labor||0),0); const vat=list.reduce((s,x)=>s+(Number(x.total||0)-Number(x.net||0)),0); const last=db.settings.lastBackup; const stale=!last||(Date.now()-new Date(last).getTime()>86400000);
+ ${(roleCan('settings')&&window.WP&&WP.Quality&&WP.Quality.workshopLegalGaps().length)?`<div class="alert tap" onclick="goPage('settings')"><b>${t('legalGaps')}:</b> ${esc(WP.Quality.workshopLegalGaps().join(', '))}</div>`:''}
+ ${!roleCan('reports')?'':(()=>{const list=issuedInvoices(); const teile=list.reduce((s,x)=>s+Number(x.parts||0),0); const leist=list.reduce((s,x)=>s+Number(x.labor||0),0); const vat=list.reduce((s,x)=>s+(Number(x.total||0)-Number(x.net||0)),0); const last=db.settings.lastBackup; const stale=!last||(Date.now()-new Date(last).getTime()>86400000);
  return `<div class="card" style="margin-top:12px"><b>${t('vatReport')}</b>
  <div class="grid" style="margin-top:8px">
   <div class="card tap" onclick="goPage('invoices')"><div class="muted">${t('netParts')}</div><div class="metric">${money(teile)}</div></div>
@@ -1466,6 +1468,7 @@ function inventory(){
 function employees(){
  const rows=companyRows('employees');
  $('#content').innerHTML=head(t('employeesTitle'),`<button class="btn primary" id="add">${t('newEmployee')}</button>`)+
+ ((window.WP&&WP.Staff)?WP.Staff.panel():'')+
  table([t('name'),t('roleJob'),t('phone'),t('salary')],rows.map(x=>[esc(x.name),esc(x.role),esc(x.phone||'-'),money(x.salary)]));
  $('#add').onclick=()=>simpleModal(t('newEmployee'),[['name',t('name')],['role',t('roleJob')],['phone',t('phone')],['salary',t('salary'),'number']],o=>{o.companyId=session.company.id;o.id=id('e');db.employees.push(o);save();audit('employee.create',o.name);render()});
 }
