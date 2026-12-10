@@ -79,7 +79,9 @@
     const year=prod[1]||prod[6]||prod[8]||'';
     const productionDate=prod[1]?(prod[3]?prod[3]+'.':'')+prod[2]+'.'+prod[1]:prod[4]?prod[4]+'.'+prod[5]+'.'+prod[6]:prod[7]?prod[7]+'.'+prod[8]:'';
     const paintItem=equipment.find(x=>/(^|\s)(karosserie\s*farbe|farbe|lack|lackierung|colou?r|paint)(\s|$)/i.test(x.text) && /(karosserie|aussen|außen|body|exterior|lack|paint)/i.test(x.text) && !/(sitz|innen|interior|seat|griff)/i.test(x.text));
-    const paint=raw.paint ? clean(raw.paint) : paintItem ? paintItem.code+' – '+clean(paintItem.text.replace(/.*\b(farbe|lack|lackierung|colou?r|paint)\b\s*/i,'')) : '';
+    // Renault/Dacia list the body colour as option "TE" + paint code (TEGNE = paint code GNE, TEOV369 = OV369).
+    const paintCode=paintItem ? (/^TE[A-Z0-9]{3,6}$/.test(paintItem.code) ? paintItem.code.slice(2) : paintItem.code) : '';
+    const paint=raw.paint ? clean(raw.paint) : paintItem ? paintCode+' – '+clean(paintItem.text.replace(/.*\b(farbe|lack|lackierung|colou?r|paint)\b\s*/i,'')) : '';
     const brake=side=>{
       const re=side==='front'?/(vorn|vorne|front|va\b)/i:/(hinten|rear|ha\b)/i;
       const it=equipment.find(x=>/brems|brake/i.test(x.text) && re.test(x.text) && !/sattel|caliper|leuchte|light|licht|kraftverst|booster/i.test(x.text));
@@ -91,7 +93,7 @@
       model: clean(model), year, productionDate,
       engineCode, engineText, displacementL: disp,
       gearboxCode, gearboxText: clean((String(raw.gearbox||'').split(/\s+-\s+/).pop()||'').replace(/^[A-Z0-9]{2,6}\s+/,'').replace(/\?/g,'·')),
-      version: clean(raw.version), fuel, paint,
+      version: clean(raw.version), fuel, paint, paintCode: raw.paint ? ((clean(raw.paint).match(/^[A-Z0-9]{2,8}\b/)||[''])[0]) : paintCode,
       brakeFront: brake('front'), brakeRear: brake('rear'),
       equipment
     };

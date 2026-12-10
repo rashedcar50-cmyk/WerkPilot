@@ -2196,7 +2196,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const r=ctx.WP.PL24.parse(sample);
   assert(r.vin==='VF15RKJ0A57378666' && r.make==='Renault' && r.model==='CLIO IV BERLINE 5PRTES (X98)' && r.year==='2017' && r.productionDate==='12.01.2017', 'partslink24: VIN, make, model and production date from the Renault printout');
   assert(r.engineCode==='K9K' && r.gearboxCode==='JR5' && r.fuel==='Diesel' && r.version==='LTA 15R E6', 'partslink24: engine code, gearbox code, fuel and version');
-  assert(r.paint==='TEGNE – BLACK' && r.brakeFront==='' && r.equipment.length===4, 'partslink24: body colour (not the seat colour, not the caliper), equipment list kept');
+  assert(r.paint==='GNE – BLACK' && r.paintCode==='GNE' && r.brakeFront==='' && r.equipment.length===4, 'partslink24: body colour with its paint code (TEGNE = GNE; not the seat colour, not the caliper), equipment list kept');
   const vw=ctx.WP.PL24.parse('Fahrgestellnummer WVWZZZ1KZ8W123456\nMotorkennbuchstabe BXE\nGetriebekennbuchstabe JCR\n1ZE Bremsscheiben vorn 15 Zoll\n1KD Scheibenbremse hinten 15 Zoll\n1LJ Bremssattel vorn');
   assert(vw.engineCode==='BXE' && vw.gearboxCode==='JCR' && vw.brakeFront==='1ZE' && vw.brakeRear==='1KD', 'partslink24: VW letter codes and brake PR numbers front/rear');
   const cu=fs.readFileSync(path.join(root,'js/customers.js'),'utf8'), cl=fs.readFileSync(path.join(root,'js/cloud.js'),'utf8');
