@@ -18,6 +18,7 @@
     d_office:'الزبائن والسيارات وأوامر العمل والمواعيد والعروض والفواتير والمشتريات والمخزون والصندوق. بدون المصروفات والمحاسبة الضريبية والرواتب والإعدادات.',
     d_mechanic:'أوامر العمل والسيارات والزبائن والمواعيد فقط. بدون أسعار وفواتير وصندوق.',
     d_accountant:'المحاسبة فقط: يقرأ الفواتير ودفتر الصندوق، ويُدخل المصاريف وإيصالات المشتريات. لا يرى الزبائن ولا السيارات ولا أوامر الإصلاح.',d_warehouse:'المشتريات والمخزون فقط.',
+    stTimeAct:'تفعيل الدوام',stTimeOn:'الدوام مفعّل',stTimeDone:'تم التفعيل: يظهر له زر الحضور والانصراف.',
     stBy:'أنشأه',stChanged:'آخر تعديل'};
   const DE={stTitle:'Zugänge der Mitarbeiter',stHint:'Jede Person meldet sich mit eigener E-Mail und eigenem Passwort an. Die Rolle bestimmt, was sie sieht. Das Passwort legt die Person selbst über die Einladungs-E-Mail fest.',
     stName:'Name',stMail:'E-Mail',stRole:'Rolle',stStatus:'Status',stLast:'Letzte Anmeldung',stInvite:'Mitarbeiter einladen',stSend:'Einladung senden',
@@ -32,13 +33,14 @@
     d_office:'Kunden, Fahrzeuge, Aufträge, Termine, Kostenvoranschläge, Rechnungen, Einkauf, Lager und Kasse. Keine Ausgaben, Steuerbuchhaltung, Löhne und Einstellungen.',
     d_mechanic:'Nur Aufträge, Fahrzeuge, Kunden und Termine. Keine Preise, Rechnungen und Kasse.',
     d_accountant:'Nur Buchhaltung: liest Rechnungen und Kassenbuch, erfasst Ausgaben und Einkaufsbelege. Sieht keine Kunden, Fahrzeuge oder Aufträge.',d_warehouse:'Nur Einkauf und Lager.',
+    stTimeAct:'Arbeitszeit aktivieren',stTimeOn:'Arbeitszeit aktiv',stTimeDone:'Aktiviert: Kommen/Gehen erscheint auf der Startseite.',
     stBy:'Angelegt von',stChanged:'Zuletzt geändert von'};
   const ar=()=>{ try{ return ((db.settings||{}).uiLang)==='ar'; }catch(e){ return false; } };
   const L=k=>(ar()?AR[k]:DE[k])||DE[k]||k;
   const roleName=r=>L('r_'+r)||r;
   const errText=e=>DE['e_'+e]?L('e_'+e):L('e_any');
   const dt=s=>{ if(!s) return L('stNever'); try{ return new Date(s).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); }catch(e){ return String(s); } };
-  const state={cid:null,list:null,loading:false,error:'',busy:false,msg:''};
+  const state={cid:null,list:null,loading:false,error:'',busy:false,msg:'',linked:{}};
 
   async function call(body){
     try{
@@ -56,8 +58,30 @@
     state.cid=cid; state.loading=true; state.error=''; draw();
     const r=await call({action:'list', companyId:cid});
     state.loading=false;
-    if(r.error){ state.error=r.error; state.list=null; } else { state.list=r.staff||[]; rememberNames(cid, state.list); }
+    if(r.error){ state.error=r.error; state.list=null; } else { state.list=r.staff||[]; rememberNames(cid, state.list); await loadLinked(cid); }
     draw();
+  }
+
+  // Which logins already have working-hours tracking (wp_employees.user_id, js/team.js).
+  async function loadLinked(cid){
+    state.linked={};
+    try{
+      const sb=window.supabaseClient; if(!sb) return;
+      const {data,error}=await sb.from('wp_employees').select('id,user_id,active').eq('company_id',cid);
+      if(!error && Array.isArray(data)) data.forEach(e=>{ if(e.user_id && e.active) state.linked[e.user_id]=e.id; });
+    }catch(e){}
+  }
+  // Owner 10.12.2026: one green button next to "Sperren" turns on Kommen/Gehen for this login.
+  async function activateTime(m){
+    const sb=window.supabaseClient; if(!sb) return toast(L('e_offline'));
+    state.busy=true; draw();
+    const row={company_id:state.cid, id:'u-'+m.userId, name:m.name||m.email||'', email:m.email||'', job:roleName(m.role), user_id:m.userId, active:true};
+    const {error}=await sb.from('wp_employees').upsert(row,{onConflict:'company_id,id'});
+    state.busy=false;
+    if(error){ toast(error.message||L('e_any')); return draw(); }
+    if(typeof audit==='function') audit('staff.time_on', m.name||m.email||'');
+    state.msg=L('stTimeDone'); await load();
+    if(window.WP&&WP.Team&&session&&session.page==='employees') WP.Team.page();
   }
 
   function row(m){
@@ -65,7 +89,7 @@
     const roleCell=m.owner||m.self?esc(roleName(m.role))+(m.self?` · ${L('stYou')}`:'')
       :`<select class="st-role" data-uid="${esc(m.userId)}" ${m.active?'':'disabled'}>${ROLES.map(r=>`<option value="${r}" ${r===m.role?'selected':''}>${esc(roleName(r))}</option>`).join('')}</select>`;
     const acts=m.owner||m.self?'':
-      `${m.active?`<button class="btn small" data-act="resend" data-uid="${esc(m.userId)}">${L('stResend')}</button> <button class="btn small" data-act="rename" data-uid="${esc(m.userId)}">${L('stRename')}</button> <button class="btn small bad" data-act="off" data-uid="${esc(m.userId)}">${L('stDisable')}</button>`
+      `${m.active?`<button class="btn small" data-act="resend" data-uid="${esc(m.userId)}">${L('stResend')}</button> <button class="btn small" data-act="rename" data-uid="${esc(m.userId)}">${L('stRename')}</button> ${state.linked[m.userId]?`<span class="status ok">✓ ${L('stTimeOn')}</span>`:`<button class="btn small ok" data-act="time" data-uid="${esc(m.userId)}" ${state.busy?'disabled':''}>${L('stTimeAct')}</button>`} <button class="btn small bad" data-act="off" data-uid="${esc(m.userId)}">${L('stDisable')}</button>`
         :`<button class="btn small" data-act="on" data-uid="${esc(m.userId)}">${L('stEnable')}</button>`}`;
     return `<tr><td><b>${esc(m.name||'—')}</b><div class="muted">${esc(m.email)}</div></td><td>${roleCell}</td><td>${status}</td><td>${esc(m.pending?L('stNever'):dt(m.lastSignInAt))}</td><td style="white-space:nowrap">${acts}</td></tr>`;
   }
@@ -111,6 +135,7 @@
       if(b.dataset.act==='off') askConfirm(L('stDisable')+': '+(m.name||m.email), L('stDisableAsk'), ()=>act({action:'set_active', userId:uid, active:false}));
       else if(b.dataset.act==='on') askConfirm(L('stEnable')+': '+(m.name||m.email), L('stEnableAsk'), ()=>act({action:'set_active', userId:uid, active:true}));
       else if(b.dataset.act==='resend') act({action:'resend', userId:uid}, L('stSent'));
+      else if(b.dataset.act==='time') activateTime(m);
       else if(b.dataset.act==='rename'){
         const done=n=>{ n=String(n||'').trim(); if(n.length>=2) act({action:'rename', userId:uid, name:n}); else toast(L('e_input')); };
         if(typeof simpleModal==='function'){ simpleModal(L('stRename'), [['stNewName', L('stName')]], o=>done(o.stNewName)); const f=document.getElementById('f_stNewName'); if(f) f.value=m.name||''; }
