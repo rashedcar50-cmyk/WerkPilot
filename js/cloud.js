@@ -290,6 +290,7 @@ async function loadVehiclesFromCloud(){
       maxWeightNational:r.max_weight_national||'', unladenWeight:r.unladen_weight||'',
       tireAxle1:r.tire_axle1||'', tireAxle2:r.tire_axle2||'', dateK:r.date_k||'',
       gearboxCode:r.gearbox_code||'', brakeCodeFront:r.brake_code_front||'', brakeCodeRear:r.brake_code_rear||'',
+      factoryData:r.factory_data||null,
       ocrRaw: r.ocr_raw ? (typeof r.ocr_raw==='string'?r.ocr_raw:JSON.stringify(r.ocr_raw)) : ''
     })));
     // a picture that is only in the cloud (e.g. too large for this device's storage before) is kept
@@ -316,11 +317,12 @@ async function upsertVehicleCloud(v){
       tire_axle1:v.tireAxle1||'', tire_axle2:v.tireAxle2||'', date_k:v.dateK||'',
       gearbox_code:v.gearboxCode||'', brake_code_front:v.brakeCodeFront||'', brake_code_rear:v.brakeCodeRear||'',
       ocr_raw:v.ocrRaw||''};
+    if(v.factoryData && v.factoryData.source && !window.__noFactoryData) row.factory_data=v.factoryData;   // partslink24 data (column added 10.12.2026)
     // an empty photo is never sent: it would delete the picture already in the cloud
     if(v.photo && v.photo.length<180000) row.photo=v.photo;
     if(v.cloudId){
       const {error}=await sb.from('vehicles').update(row).eq('id',v.cloudId);
-      if(error){ console.warn('upsertVehicle',error.message); markSyncError(v,error.message); } else markSyncOk(v);
+      if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); } else markSyncOk(v);
     } else {
       // Cross-device dedup bugfix (2026-11-12): a vehicle with no LOCAL
       // cloudId does not mean no CLOUD row exists for it -- the exact
@@ -343,12 +345,12 @@ async function upsertVehicleCloud(v){
       }
       if(existingId){
         const {error}=await sb.from('vehicles').update(row).eq('id',existingId);
-        if(error){ console.warn('upsertVehicle',error.message); markSyncError(v,error.message); }
+        if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); }
         else{ v.cloudId=existingId; markSyncOk(v); save(); }
       } else {
         const {data,error}=await sb.from('vehicles').insert(row).select('id').single();
         if(!error&&data?.id){ v.cloudId=data.id; markSyncOk(v); save(); }
-        else if(error){ console.warn('upsertVehicle',error.message); markSyncError(v,error.message); }
+        else if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); }
       }
     }
   }catch(e){console.warn(e); markSyncError(v,e.message)}

@@ -614,3 +614,11 @@ select.lang-sel{box-shadow:inset 0 0 0 0 transparent}
  .st-table .st-role{width:100%}
  .st-table td .btn{margin:2px 0}
 }
+
+/* partslink24 import (1.76.0) */
+.pl24-box{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;margin-top:8px}
+.pl24-box .hint{flex-basis:100%}
+.pl24-paste textarea{width:100%;min-width:260px;box-sizing:border-box;font-family:monospace;font-size:12px}
+.pl24-panel{margin-top:8px}
+.pl24-eq td:first-child{white-space:nowrap;font-family:monospace}
+.pl24-eq{font-size:12px}
