@@ -126,7 +126,7 @@ function waFileInput(){
   inp=document.createElement('input');
   inp.id='waPickInput';
   inp.type='file';
-  inp.accept='image/*,application/pdf';
+  inp.accept='image/*,application/pdf,.pdf';
   inp.className='hidden';
   document.body.appendChild(inp);
   inp.addEventListener('change', async function(){

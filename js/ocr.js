@@ -680,6 +680,7 @@
     }catch(e){ clearTimeout(to); console.warn('ocr-cloud',e); return {}; }
   }
   async function read(file){
+    file=await (W.pdfToImage ? W.pdfToImage(file) : file);    // owner 10.12.2026: PDFs are read as a picture of page 1
     const q=await quality(file);
     if(!q.ok) console.warn('ocr-quality', q.issues);
     if(W.Autosiastik && typeof W.Autosiastik.read==='function'){

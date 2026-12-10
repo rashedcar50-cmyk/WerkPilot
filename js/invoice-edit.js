@@ -299,7 +299,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       <div class="hy-scan">
         <button type="button" class="btn small" id="scanInvCam" title="${t('openCam')}">📷 ${t('openCam')}</button>
         ${waBtn("#scanInvFile","small")}
-        <input id="scanInvFile" type="file" accept="image/*" class="hidden">
+        <input id="scanInvFile" type="file" accept="image/*,application/pdf,.pdf" class="hidden">
       </div>
     </div>
     <div class="hy-split">
