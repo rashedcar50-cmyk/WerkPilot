@@ -2192,6 +2192,12 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/<input id="doc" type="file" accept="image\/\*,application\/pdf,\.pdf"/.test(sw), 'schein: the file picker also shows PDF files');
   assert(/async function readFile\(file\)\{\n    file=await \(WP\.pdfToImage/.test(sw) && (sw.match(/WP\.pdfToImage\(/g)||[]).length>=3, 'schein: a PDF is turned into a picture before it is read and shown');
   assert(/WP\.pdfToImage = async function\(file\)/.test(cf) && /pdf\.js\/3\.11\.174\/pdf\.min\.js/.test(cf) && /getPage\(1\)/.test(cf), 'pdf reader: first page rendered with pdf.js');
+  // owner 10.12.2026 12:14: every upload box takes pictures AND PDFs; only data imports (CSV price list, JSON backup) differ
+  const inputs=['app.js','customers.js','invoice-edit.js','repairs.js','schein-wizard.js'].flatMap(f=>(fs.readFileSync(path.join(root,'js',f),'utf8').match(/<input[^>]*type="file"[^>]*>/g)||[]).map(x=>f+': '+x));
+  const narrow=inputs.filter(x=>!/capture=/.test(x) && !/accept="(\.csv|application\/json)/.test(x) && !/accept="image\/\*,application\/pdf,\.pdf"/.test(x));
+  assert(inputs.length>=9 && !narrow.length, 'uploads: every file box accepts pictures and PDF'+(narrow.length?' -- '+narrow.join(' | '):''));
+  assert(/async function read\(file\)\{\n    file=await \(W\.pdfToImage/.test(fs.readFileSync(path.join(root,'js/ocr.js'),'utf8')), 'uploads: every OCR reader receives a picture (PDF page 1)');
+  assert(/compressVehiclePhoto\(await WP\.pdfToImage\(f\)\)/.test(fs.readFileSync(path.join(root,'js/customers.js'),'utf8')) && /file=await WP\.pdfToImage\(file\)/.test(fs.readFileSync(path.join(root,'js/repairs.js'),'utf8')), 'uploads: vehicle and job photos from a PDF are stored as a picture');
   const ctx={window:{}, document:{}, File:function(){}}; ctx.WP={}; vm.createContext(ctx);
   vm.runInContext(cf.slice(cf.indexOf('WP.pdfToImage = '), cf.indexOf('WP.loadOcr = ')), ctx);
   const img={type:'image/jpeg', name:'a.jpg'};
@@ -2322,7 +2328,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(fit(1800,600,900,360).w===900 && fit(1800,600,900,360).h===300 && fit(400,400,900,360).h===360 && fit(100,50,900,360).w===100,'logos are scaled down, never up');
     const pr=fs.readFileSync(path.join(root,'js/invoice-print.js'),'utf8'), co=fs.readFileSync(path.join(root,'js/core.js'),'utf8'), i18=fs.readFileSync(path.join(root,'i18n.js'),'utf8');
     assert(/w\.logo\?`<div class="ta-head"><img class="ta-logo" src="\$\{w\.logo\}"/.test(pr) && /logo: \/\^data:image/.test(pr) && /'workshopLogo'[,\]]/.test(co),'the uploaded logo is the letterhead of the workshop\'s invoices');
-    assert(/id="wlogoFile" accept="image\/png,image\/jpeg,image\/webp"/.test(ap) && (i18.match(/wsLogoPick:'/g)||[]).length===3,'settings offer the logo upload in en/de/ar'); }
+    assert(/id="wlogoFile" accept="image\/\*,application\/pdf,\.pdf"/.test(ap) && (i18.match(/wsLogoPick:'/g)||[]).length===3,'settings offer the logo upload in en/de/ar'); }
   // Workshop details in the cloud, same on every device (1.70.2)
   { const cl=fs.readFileSync(path.join(root,'js/cloud.js'),'utf8'), co=fs.readFileSync(path.join(root,'js/core.js'),'utf8'), sq=fs.readFileSync(path.join(root,'supabase/workshop-profile/migration-workshop-profiles.sql'),'utf8');
     const mg=new Function(cl.match(/const WP_PROFILE_SEQ=[^\n]*\n/)[0]+cl.match(/function mergeWorkshopProfile[\s\S]*?\n}\n/)[0]+'return mergeWorkshopProfile;')();
