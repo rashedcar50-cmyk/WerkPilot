@@ -145,7 +145,8 @@
     var rows = st.rows.map(function(x){
       var when = new Date(x.at).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
       var who = esc(x.user_name || '—') + (x.role ? ' <span class="muted">(' + esc((WP.Staff && WP.Staff.roleName) ? WP.Staff.roleName(x.role) : x.role) + ')</span>' : '');
-      return [esc(when), who, esc(act(x.action)), esc(ent(x.entity)), esc(x.label || x.entity_id || ''), '<span class="muted" style="font-size:12px">' + esc(changesText(x)) + (x.device ? ' · ' + esc(x.device) : '') + '</span>'];
+      var what = x.entity === 'wp_time_entries' ? (x.action === 'insert' ? T('Kommen', 'حضور') : x.action === 'update' && x.changes && x.changes.end_at ? T('Gehen', 'انصراف') : act(x.action)) : act(x.action);
+      return [esc(when), who, esc(what), esc(ent(x.entity)), esc(x.entity === 'wp_time_entries' ? '' : (x.label || x.entity_id || '')), '<span class="muted" style="font-size:12px">' + esc(changesText(x)) + (x.device ? ' · ' + esc(x.device) : '') + '</span>'];
     });
     el.innerHTML = head(T('Aktivitätsprotokoll', 'سجل النشاط')) +
       '<div class="card" style="padding:12px;margin:0 0 12px"><div class="toolbar" style="flex-wrap:wrap;gap:8px">' +
@@ -161,11 +162,17 @@
     g('acGo').onclick = function(){ st.user = g('acUser').value; st.kind = g('acKind').value; st.from = g('acFrom').value || st.from; st.to = g('acTo').value || st.to; load(false); };
     if(g('acMore')) g('acMore').onclick = function(){ load(true); };
   }
+  // From the staff list: "Aktivitäten" next to a name.
+  function openFor(userId){
+    var c = cid(); var d = new Date();
+    st.cid = c; st.rows = []; st.user = userId || ''; st.kind = 'all'; st.to = iso(d); d.setDate(d.getDate() - 7); st.from = iso(d);
+    if(typeof goPage === 'function') goPage('audit'); else { session.page = 'audit'; render(); }
+  }
   function page(){
     var c = cid();
     if(st.cid !== c){ st.cid = c; st.staff = null; st.rows = []; st.user = ''; var d = new Date(); st.to = iso(d); d.setDate(d.getDate() - 7); st.from = iso(d); }
     draw();
     (st.staff ? Promise.resolve() : loadStaff()).then(function(){ load(false); });
   }
-  WP.Activity = { log: log, flush: flush, page: page, _state: st };
+  WP.Activity = { log: log, flush: flush, page: page, openFor: openFor, _state: st };
 })(typeof window !== 'undefined' ? window : this);

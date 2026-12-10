@@ -18,7 +18,7 @@
     d_office:'الزبائن والسيارات وأوامر العمل والمواعيد والعروض والفواتير والمشتريات والمخزون والصندوق. بدون المصروفات والمحاسبة الضريبية والرواتب والإعدادات.',
     d_mechanic:'أوامر العمل والسيارات والزبائن والمواعيد فقط. بدون أسعار وفواتير وصندوق.',
     d_accountant:'المحاسبة فقط: يقرأ الفواتير ودفتر الصندوق، ويُدخل المصاريف وإيصالات المشتريات. لا يرى الزبائن ولا السيارات ولا أوامر الإصلاح.',d_warehouse:'المشتريات والمخزون فقط.',
-    stTimeAct:'تفعيل الدوام',stTimeOn:'الدوام مفعّل',stTimeDone:'تم التفعيل: يظهر له زر الحضور والانصراف.',
+    stLog:'حركاته',stTimeAct:'تفعيل الدوام',stTimeOn:'الدوام مفعّل',stTimeDone:'تم التفعيل: يظهر له زر الحضور والانصراف.',
     stBy:'أنشأه',stChanged:'آخر تعديل'};
   const DE={stTitle:'Zugänge der Mitarbeiter',stHint:'Jede Person meldet sich mit eigener E-Mail und eigenem Passwort an. Die Rolle bestimmt, was sie sieht. Das Passwort legt die Person selbst über die Einladungs-E-Mail fest.',
     stName:'Name',stMail:'E-Mail',stRole:'Rolle',stStatus:'Status',stLast:'Letzte Anmeldung',stInvite:'Mitarbeiter einladen',stSend:'Einladung senden',
@@ -33,7 +33,7 @@
     d_office:'Kunden, Fahrzeuge, Aufträge, Termine, Kostenvoranschläge, Rechnungen, Einkauf, Lager und Kasse. Keine Ausgaben, Steuerbuchhaltung, Löhne und Einstellungen.',
     d_mechanic:'Nur Aufträge, Fahrzeuge, Kunden und Termine. Keine Preise, Rechnungen und Kasse.',
     d_accountant:'Nur Buchhaltung: liest Rechnungen und Kassenbuch, erfasst Ausgaben und Einkaufsbelege. Sieht keine Kunden, Fahrzeuge oder Aufträge.',d_warehouse:'Nur Einkauf und Lager.',
-    stTimeAct:'Arbeitszeit aktivieren',stTimeOn:'Arbeitszeit aktiv',stTimeDone:'Aktiviert: Kommen/Gehen erscheint auf der Startseite.',
+    stLog:'Aktivitäten',stTimeAct:'Arbeitszeit aktivieren',stTimeOn:'Arbeitszeit aktiv',stTimeDone:'Aktiviert: Kommen/Gehen erscheint auf der Startseite.',
     stBy:'Angelegt von',stChanged:'Zuletzt geändert von'};
   const ar=()=>{ try{ return ((db.settings||{}).uiLang)==='ar'; }catch(e){ return false; } };
   const L=k=>(ar()?AR[k]:DE[k])||DE[k]||k;
@@ -91,7 +91,8 @@
     const acts=m.owner||m.self?'':
       `${m.active?`<button class="btn small" data-act="resend" data-uid="${esc(m.userId)}">${L('stResend')}</button> <button class="btn small" data-act="rename" data-uid="${esc(m.userId)}">${L('stRename')}</button> ${state.linked[m.userId]?`<span class="status ok">✓ ${L('stTimeOn')}</span>`:`<button class="btn small ok" data-act="time" data-uid="${esc(m.userId)}" ${state.busy?'disabled':''}>${L('stTimeAct')}</button>`} <button class="btn small bad" data-act="off" data-uid="${esc(m.userId)}">${L('stDisable')}</button>`
         :`<button class="btn small" data-act="on" data-uid="${esc(m.userId)}">${L('stEnable')}</button>`}`;
-    return `<tr><td><b>${esc(m.name||'—')}</b><div class="muted">${esc(m.email)}</div></td><td>${roleCell}</td><td>${status}</td><td>${esc(m.pending?L('stNever'):dt(m.lastSignInAt))}</td><td style="white-space:nowrap">${acts}</td></tr>`;
+    const logBtn=(window.WP&&WP.Activity)?` <button class="btn small" data-act="log" data-uid="${esc(m.userId)}">📋 ${L('stLog')}</button>`:'';
+    return `<tr><td><b>${esc(m.name||'—')}</b>${logBtn}<div class="muted">${esc(m.email)}</div></td><td>${roleCell}</td><td>${status}</td><td>${esc(m.pending?L('stNever'):dt(m.lastSignInAt))}</td><td style="white-space:nowrap">${acts}</td></tr>`;
   }
 
   function draw(){
@@ -136,6 +137,7 @@
       else if(b.dataset.act==='on') askConfirm(L('stEnable')+': '+(m.name||m.email), L('stEnableAsk'), ()=>act({action:'set_active', userId:uid, active:true}));
       else if(b.dataset.act==='resend') act({action:'resend', userId:uid}, L('stSent'));
       else if(b.dataset.act==='time') activateTime(m);
+      else if(b.dataset.act==='log') WP.Activity.openFor(uid);
       else if(b.dataset.act==='rename'){
         const done=n=>{ n=String(n||'').trim(); if(n.length>=2) act({action:'rename', userId:uid, name:n}); else toast(L('e_input')); };
         if(typeof simpleModal==='function'){ simpleModal(L('stRename'), [['stNewName', L('stName')]], o=>done(o.stNewName)); const f=document.getElementById('f_stNewName'); if(f) f.value=m.name||''; }

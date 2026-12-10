@@ -134,6 +134,7 @@ async function completeLogin(user){
   profile.role=roleForCompany(profile, session.company.id);
   window._wpLoginBusy=false;
   audit('login');
+  try{ if(window.WP&&WP.Team&&WP.Team.autoClockIn) setTimeout(()=>WP.Team.autoClockIn(),1500); }catch(e){}   // opening the app = "Kommen" (owner 10.12.2026)
   db.settings.cloudAuthError='';
   db.settings.cloudAuthCheckedAt=new Date().toISOString();
   save();
@@ -339,7 +340,7 @@ function bindShellEvents(){
  if($('#shopBtnTop')) $('#shopBtnTop').onclick=()=>{ closeMobileMenus(); openPartsShop(); };
  if($('#backBtn')) $('#backBtn').onclick=()=>{ closeMobileMenus(); goBack(); };
  const lo=$('#logout');
- if(lo) lo.onclick=async ()=>{audit('logout'); try{ if(WP.Activity) await WP.Activity.flush(); }catch(e){} try{ await WP.CloudAuth.signOutCloud(); }catch(e){} session=null; const f=$('#devFab'); if(f)f.remove(); const p=$('#devPanel'); if(p)p.remove(); login()};
+ if(lo) lo.onclick=async ()=>{audit('logout'); try{ if(WP.Team&&WP.Team.autoClockOut) await WP.Team.autoClockOut(); }catch(e){} try{ if(WP.Activity) await WP.Activity.flush(); }catch(e){} try{ await WP.CloudAuth.signOutCloud(); }catch(e){} session=null; const f=$('#devFab'); if(f)f.remove(); const p=$('#devPanel'); if(p)p.remove(); login()};
  if($('#company')) $('#company').onchange=e=>{closeMobileMenus();session.company=db.companies.find(c=>c.id===e.target.value);session.user.role=roleForCompany(session.user,session.company.id);db.settings.lastCompanyId=session.company&&session.company.id;save();session.page='dashboard';syncAllCloud(true).finally(()=>render(true))};
  if($('#addWorkshop')) $('#addWorkshop').onclick=()=>{ closeMobileMenus(); newWorkshopModal(); };
  if($('#uiLangTop')) $('#uiLangTop').onchange=e=>{closeMobileMenus();db.settings.uiLang=e.target.value;save(true);applyUiLang();render(true);};
