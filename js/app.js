@@ -1161,7 +1161,7 @@ window.viewReceipt=viewReceipt;
 function receiptField(idp){
   const ar=db.settings.uiLang==='ar';
   return `<div class="field span2"><label>${ar?'الإيصال / الفاتورة (صورة أو PDF)':'Beleg (Foto oder PDF)'}</label>
-    <input id="${idp}File" type="file" accept="image/*,application/pdf" class="hidden"><input id="${idp}Cam" type="file" accept="image/*" capture="environment" class="hidden">
+    <input id="${idp}File" type="file" accept="image/*,application/pdf,.pdf" class="hidden"><input id="${idp}Cam" type="file" accept="image/*" capture="environment" class="hidden">
     <div class="toolbar"><button type="button" class="btn small" id="${idp}Pick">📎 ${ar?'اختيار ملف':'Datei wählen'}</button><button type="button" class="btn small" id="${idp}Shot">📷 ${ar?'تصوير':'Fotografieren'}</button><span class="hint" id="${idp}Name"></span></div></div>`;
 }
 function bindReceiptField(idp){
@@ -1226,7 +1226,7 @@ async function scanPurchaseDocument(){
   modal(t('scanBuy'), `
     <div class="field">
       <label>1) ${t('pickSchein')}</label>
-      <input id="purchaseFile" type="file" accept="image/*,.pdf" class="hidden">
+      <input id="purchaseFile" type="file" accept="image/*,application/pdf,.pdf" class="hidden">
       <div class="toolbar" style="margin-top:8px">
         <button type="button" class="btn" id="btnPickFile">${t('pickFile')}</button>
         ${waBtn("#purchaseFile")}
@@ -1540,7 +1540,7 @@ function expenseModal(existing){
 modal(t('scanExp'),`
 <div class="field">
 <label>${t('pickSchein')}</label>
-<input id="doc" type="file" accept="image/*" class="hidden">
+<input id="doc" type="file" accept="image/*,application/pdf,.pdf" class="hidden">
 <div class="toolbar">
 <button type="button" class="btn" id="pickExp">${t('pickFile')}</button>
 ${waBtn("#doc")}
@@ -1551,8 +1551,9 @@ ${waBtn("#doc")}
 <div id="expenseStatus" class="hint"></div>
 </div>
 `,async()=>{
-const f=$('#doc').files[0];
+let f=$('#doc').files[0];
 if(!f)return toast(t('pickScheinFirst'));
+try{ f=await WP.pdfToImage(f); }catch(e){ return toast(t('ocrFail')); }
 
 try{
 $('#msave').disabled=true;
@@ -1873,7 +1874,7 @@ function settings(){
    <div class="ws-logo-btns">
     <button type="button" class="btn small" id="wlogoPick">${t('wsLogoPick')}</button>
     ${w.workshopLogo?`<button type="button" class="btn small bad" id="wlogoDel">${t('wsLogoDel')}</button>`:''}
-    <input type="file" id="wlogoFile" accept="image/png,image/jpeg,image/webp" hidden>
+    <input type="file" id="wlogoFile" accept="image/*,application/pdf,.pdf" hidden>
    </div>
   </div>
   <div class="hint">${t('wsLogoHint')}</div></div>
@@ -1921,8 +1922,8 @@ function settings(){
  // Own logo of the workshop (owner 03.12.2026): stored with the workshop's profile, shown in the menu and on its invoices.
  if($('#wlogoPick')) $('#wlogoPick').onclick=()=>$('#wlogoFile').click();
  if($('#wlogoFile')) $('#wlogoFile').onchange=async e=>{
-   const f=e.target.files&&e.target.files[0]; if(!f) return;
-   try{ const url=await shrinkLogo(f); patchWorkshop({workshopLogo:url}); audit('workshop.logo','set'); toast(t('saved')); render(); }
+   let f=e.target.files&&e.target.files[0]; if(!f) return;
+   try{ f=await WP.pdfToImage(f); const url=await shrinkLogo(f); patchWorkshop({workshopLogo:url}); audit('workshop.logo','set'); toast(t('saved')); render(); }
    catch(x){ toast(t('wsLogoBad')); }
  };
  if($('#wlogoDel')) $('#wlogoDel').onclick=()=>{ patchWorkshop({workshopLogo:''}); audit('workshop.logo','removed'); toast(t('saved')); render(); };

@@ -231,7 +231,7 @@ function addVehiclePhoto(vid){
   modal(t('photo'),`
     <div class="field">
       <label>${t('pickPhoto')}</label>
-      <input id="vphoto" type="file" accept="image/*" class="hidden">
+      <input id="vphoto" type="file" accept="image/*,application/pdf,.pdf" class="hidden">
       <button type="button" class="btn" id="pickVphoto">${t('pickFile')||t('pickPhoto')}</button>
       ${waBtn("#vphoto")}
       <button type="button" class="btn primary" onclick="openCamera('#vphoto')">📷 ${t('openCam')}</button>
@@ -241,7 +241,7 @@ function addVehiclePhoto(vid){
     const f=$('#vphoto').files[0];
     if(!f) return toast(t('pickPhoto'));
     try{
-      v.photo=await compressVehiclePhoto(f);
+      v.photo=await compressVehiclePhoto(await WP.pdfToImage(f));
       v.updatedAt=new Date().toISOString();
       save(); audit('vehicle.photo', v.plate||v.vin);
       if(typeof upsertVehicleCloud==='function') upsertVehicleCloud(v);   // the photo also goes to the cloud

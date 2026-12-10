@@ -115,12 +115,12 @@ function repairDesk(rid){
   <h3>${t('photosBA')}</h3>
   <div class="form-grid">
     <div class="field"><label>${t('before')}</label>${img(before)}
-      <input id="phBefore" type="file" accept="image/*" class="hidden" onchange="addRepairPhoto('${r.id}','before',this)">
+      <input id="phBefore" type="file" accept="image/*,application/pdf,.pdf" class="hidden" onchange="addRepairPhoto('${r.id}','before',this)">
       <button type="button" class="btn small" onclick="document.getElementById('phBefore').click()">${t('pickFile')}</button>
       ${waBtn("#phBefore","small")}
       <button type="button" class="btn small" onclick="openCamera('#phBefore')">📷 ${t('openCam')}</button></div>
     <div class="field"><label>${t('after')}</label>${img(after)}
-      <input id="phAfter" type="file" accept="image/*" class="hidden" onchange="addRepairPhoto('${r.id}','after',this)">
+      <input id="phAfter" type="file" accept="image/*,application/pdf,.pdf" class="hidden" onchange="addRepairPhoto('${r.id}','after',this)">
       <button type="button" class="btn small" onclick="document.getElementById('phAfter').click()">${t('pickFile')}</button>
       ${waBtn("#phAfter","small")}
       <button type="button" class="btn small" onclick="openCamera('#phAfter')">📷 ${t('openCam')}</button></div>
@@ -153,7 +153,8 @@ function repairDesk(rid){
 }
 window.addRepairPhoto=async function(rid,kind,input){
   const r=db.repairs.find(x=>x.id===rid); if(!r||!input.files||!input.files[0]) return;
-  const file=input.files[0];
+  let file=input.files[0];
+  try{ file=await WP.pdfToImage(file); }catch(e){ return toast(t('photoFail')); }
   let url=await uploadWorkshopFile(file,'repairs');
   if(!url){ try{ url=await compressVehiclePhoto(file);}catch(e){ return toast(t('photoFail')); } }
   r.photos=r.photos||[]; r.photos.push({kind,url});
