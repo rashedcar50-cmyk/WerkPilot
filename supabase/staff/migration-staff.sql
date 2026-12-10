@@ -1,5 +1,5 @@
 -- WerkPilot: Mitarbeiter-Zugänge mit Rollen (Eigentümer 09.12.2026).
--- Sicher wiederholbar. Rückgängig: rollback-staff.sql.
+-- Sicher wiederholbar. Rückgängig: rollback-staff.sql. Danach immer auch migration-accountant.sql ausführen (Rolle Buchhaltung, 10.12.2026).
 --
 -- Rollen je Werkstatt (company_memberships.role):
 --   developer, manager  Inhaber: alles

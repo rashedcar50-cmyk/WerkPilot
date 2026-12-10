@@ -916,22 +916,23 @@ function invoices(){
  if(payFilter==='unpaid') rows=rows.filter(x=>x.status!=='storno' && !x.stornoOf && !x.paid && !['cash','card'].includes(x.payment));
  const cust=filter && db.customers.find(c=>c.id===filter);
  const title=payFilter==='unpaid' ? (t('unpaidInvoices')||t('invoices')) : (cust?(t('invoicesOf')+' · '+(cust.companyName||cust.name)): t('invoices'));
- $('#content').innerHTML=head(title,`<div class="toolbar"><button class="btn ok" id="scanInv">📷 ${t('scanSchein')}</button><button class="btn primary" id="inv">${t('createInvoice')}</button><button class="btn" id="bar">${t('cashSale')}</button>${filter||payFilter?`<button class="btn" id="clrCust">${t('allInvoices')}</button>`:''}</div>`)+
+ const ro=!canEdit();   // accountant: reads, prints and exports; issues or cancels nothing
+ $('#content').innerHTML=head(title,ro?(filter||payFilter?`<div class="toolbar"><button class="btn" id="clrCust">${t('allInvoices')}</button></div>`:''):`<div class="toolbar"><button class="btn ok" id="scanInv">📷 ${t('scanSchein')}</button><button class="btn primary" id="inv">${t('createInvoice')}</button><button class="btn" id="bar">${t('cashSale')}</button>${filter||payFilter?`<button class="btn" id="clrCust">${t('allInvoices')}</button>`:''}</div>`)+
  listShareBar('invoices')+
  table([t('invoiceNo'),t('type'),t('vehicle'),t('total'),t('payment'),t('design')],rows.map(x=>[
   esc(x.number||(x.lifecycle==='draft'?'—':x.id))+(x.lifecycle==='draft'?' <span class="badge bad">'+(db.settings.uiLang==='ar'?'مسودة':'ENTWURF')+'</span>':'')+(x.lifecycle==='void'?' <span class="badge">'+(db.settings.uiLang==='ar'?'ملغاة':'VERWORFEN')+'</span>':'')+(x.status==='storno'?' · STORNO'+(x.stornoBy?' ('+esc(x.stornoBy)+')':''):'')+(x.stornoOfNumber?' → '+esc(x.stornoOfNumber):'')+(x.replacedBy?' · ersetzt durch '+esc(x.replacedBy):'')+(x.replacesNumber?' · ersetzt '+esc(x.replacesNumber):''), esc(x.type||''), esc(vehicleName(x.vehicleId))||'—', money(x.total), esc(payLabel(x.payment||'-')),
   `<button class="btn small primary" onclick="previewInvoice('${x.id}')">${t('preview')}</button>
-   ${x.lifecycle==='draft'?`<button class="btn small primary" onclick="openDraft('${x.id}')">${db.settings.uiLang==='ar'?'إكمال وحفظ':'Fertigstellen'}</button><button class="btn small bad" onclick="discardDraft('${x.id}')">${db.settings.uiLang==='ar'?'إلغاء':'Verwerfen'}</button>`:''}
-   ${(window.WP&&WP.InvoiceLifecycle&&!WP.InvoiceLifecycle.canCancel(x))?'':`<button class="btn small" onclick="editInvoice('${x.id}')">${t('stornoNew')}</button>
+   ${!ro&&x.lifecycle==='draft'?`<button class="btn small primary" onclick="openDraft('${x.id}')">${db.settings.uiLang==='ar'?'إكمال وحفظ':'Fertigstellen'}</button><button class="btn small bad" onclick="discardDraft('${x.id}')">${db.settings.uiLang==='ar'?'إلغاء':'Verwerfen'}</button>`:''}
+   ${ro||(window.WP&&WP.InvoiceLifecycle&&!WP.InvoiceLifecycle.canCancel(x))?'':`<button class="btn small" onclick="editInvoice('${x.id}')">${t('stornoNew')}</button>
    <button class="btn small bad" onclick="deleteInvoice('${x.id}')">Storno</button>`}
    <button class="btn small" onclick="exportPrint('invoices','${x.id}')">${t('print')}</button>
    <button class="btn small" onclick="exportPDF('invoices','${x.id}')">${t('pdf')}</button>`
  ]), 'invoices')+
- `<div class="bottom-action"><button class="btn primary" id="inv2">${t('createInvoice')}</button></div>`;
- $('#inv').onclick=()=>invoiceDesigner('invoice', session.customerFilter||'');
+ (ro?'':`<div class="bottom-action"><button class="btn primary" id="inv2">${t('createInvoice')}</button></div>`);
+ if($('#inv')) $('#inv').onclick=()=>invoiceDesigner('invoice', session.customerFilter||'');
  if($('#inv2')) $('#inv2').onclick=()=>invoiceDesigner('invoice', session.customerFilter||'');
  if($('#scanInv')) $('#scanInv').onclick=()=>scanScheinStartRepair('invoice');
- $('#bar').onclick=()=>invoiceDesigner('bar', session.customerFilter||'');
+ if($('#bar')) $('#bar').onclick=()=>invoiceDesigner('bar', session.customerFilter||'');
  if($('#clrCust')) $('#clrCust').onclick=()=>{session.customerFilter=''; session.invoiceFilter=''; invoices();};
 }
 function invoiceForCustomer(cid){ invoiceDesigner('invoice', cid); }
@@ -1485,7 +1486,7 @@ $('#content').innerHTML=head(t('expensesTitle'),`<button class="btn primary" id=
    <div class="card"><div class="muted">${T('Brutto','الإجمالي')}</div><div class="metric">${money(sum('total'))}</div></div>
  </div>`+
  table([t('date'),T('Empfänger','المستلم'),t('statement'),t('category'),T('Netto','الصافي'),T('USt','الضريبة'),T('Brutto','الإجمالي'),t('action')],rows.map(x=>{ const a=expenseAmounts(x); return [esc(x.date),esc(x.supplier_name||'—'),esc(x.note)+(x.receipt_number?' · '+esc(x.receipt_number):'')+(x.receipt_url?` <button class="btn small" onclick="viewReceipt('${esc(x.receipt_url)}')">📄</button>`:''),esc(x.category),money(a.net),(x.taxRate===undefined&&!a.tax)?'<span class="badge warn">?</span>':money(a.tax),money(a.total),
-   canEdit()?`<button class="btn small" onclick="editExpense('${x.id}')">${t('edit')}</button> <button class="btn small bad" onclick="deleteExpense('${x.id}')">${t('deleteBtn')}</button>`:'']; }),'expenses');
+   canEditBooks()?`<button class="btn small" onclick="editExpense('${x.id}')">${t('edit')}</button> <button class="btn small bad" onclick="deleteExpense('${x.id}')">${t('deleteBtn')}</button>`:'']; }),'expenses');
  $('#add').onclick=()=>expenseModal();
 $('#scanExpense').onclick=scanExpenseDocument;
 }

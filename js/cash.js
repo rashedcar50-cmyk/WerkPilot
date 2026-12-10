@@ -339,8 +339,10 @@
 
   // Staff without the cash book (mechanic, warehouse) never close, push or pull it on their device.
   function cashAllowed(){ try{ return typeof roleCan!=='function' || typeof session==='undefined' || !session || !session.user || roleCan('cashbook'); }catch(e){ return true; } }
+  // The accountant reads the cash book but never books, closes or uploads (owner 10.12.2026).
+  function cashWriteAllowed(){ try{ return cashAllowed() && !(typeof session!=='undefined' && session && session.user && session.user.role==='accountant'); }catch(e){ return cashAllowed(); } }
   W.cashPushCloud=async function(){
-    if(!cashAllowed()) return false;
+    if(!cashWriteAllowed()) return false;
     var b=W.cashBook(); if(!W.supabaseClient || !b || (typeof navigator!=='undefined' && navigator.onLine===false)) return false;
     var ok=await C.pushCloud(W.supabaseClient, b); save(); return ok;
   };
@@ -352,7 +354,7 @@
 
   // 23:00 closing: checked every minute while the app is open and once at start.
   W.cashAutoClose=function(){
-    if(!cashAllowed()) return [];
+    if(!cashWriteAllowed()) return [];
     var b=W.cashBook(); if(!b || !b.entries.length) return [];
     var tz=(typeof workshop==='function' && workshop().cashTimeZone) || 'Europe/Berlin';
     var made=[]; try{ made=C.autoClose(b, new Date().toISOString(), {timeZone:tz}); }catch(e){ made=[]; }
@@ -386,7 +388,7 @@
     var closings=b.closings.slice(-60).reverse().map(function(c){
       return [String(c.number)+(c.auto?' · automatisch':''), esc(when(c.at)), c.fromSeq+'–'+c.toSeq, eur(c.openingBalance), eur(c.expected), c.counted===null?'nicht gezählt':eur(c.counted), c.difference===null?'—':eur(c.difference)];
     });
-    el.innerHTML=head('Kassenbuch', '<div class="toolbar"><input id="cashCounted" inputmode="decimal" placeholder="Gezählter Bestand in €" style="max-width:190px"><button class="btn primary" id="cashClose"'+(open>0?'':' disabled')+'>Tagesabschluss</button></div>')+
+    el.innerHTML=head('Kassenbuch', !cashWriteAllowed()?'':'<div class="toolbar"><input id="cashCounted" inputmode="decimal" placeholder="Gezählter Bestand in €" style="max-width:190px"><button class="btn primary" id="cashClose"'+(open>0?'':' disabled')+'>Tagesabschluss</button></div>')+
       lock+warn+
       '<div class="card" style="padding:12px;margin:0 0 12px">Kassenbestand laut Buch: <b>'+eur(C.balance(b))+'</b> · offene Buchungen seit dem letzten Abschluss: <b>'+open+'</b> · Der Abschluss erfolgt täglich um 23:00 Uhr automatisch (ohne gezählten Bestand), auch ohne Internet, sobald die App geöffnet ist.</div>'+
       '<h3>Tagesabschlüsse</h3>'+table(['Nr.','Zeitpunkt','Buchungen','Anfangsbestand','Soll','Gezählt','Differenz'], closings)+
