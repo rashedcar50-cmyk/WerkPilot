@@ -311,6 +311,17 @@ function vehicleModal(prefill={}){
   </div>
   <div id="ttKbaOut" class="hint tt-kba-out"></div>
   <input type="hidden" id="ttCatId" value="${esc(prefill.catalogVehicleId||'')}">
+  <div class="pl24-box">
+   <button type="button" class="btn small" id="pl24Pick">📄 ${plT('btn')}</button>
+   <input id="pl24File" type="file" accept="image/*,application/pdf,.pdf,.txt,text/plain" class="hidden">
+   <details class="pl24-paste"><summary>${plT('paste')}</summary>
+    <textarea id="pl24Text" rows="4" dir="ltr" placeholder="Fahrgestellnummer … Modell … Motor-Typ … Getriebe …"></textarea>
+    <button type="button" class="btn small" id="pl24Apply">${plT('apply')}</button>
+   </details>
+   <div id="pl24Out" class="hint"></div>
+   <input type="hidden" id="vpl24" value="${esc(prefill.factoryData?JSON.stringify(prefill.factoryData):'')}">
+  </div>
+  <div id="pl24Panel">${pl24PanelHtml(prefill.factoryData)}</div>
  </div>
  <div class="vf-sec">
   <div class="vf-h">${t('vfData')}</div>
@@ -386,6 +397,7 @@ function vehicleModal(prefill={}){
    tireAxle1:$('#vtire1')?.value.trim()||'',tireAxle2:$('#vtire2')?.value.trim()||'',dateK:$('#vdatek')?.value.trim()||'',
    gearboxCode:$('#vgear')?.value.trim().toUpperCase()||'',brakeCodeFront:$('#vbrkf')?.value.trim().toUpperCase()||'',brakeCodeRear:$('#vbrkr')?.value.trim().toUpperCase()||'',
    catalogVehicleId:$('#ttCatId')?.value||'',catalogProvider:$('#ttCatId')?.value?'tecdoc':'',
+   factoryData:(()=>{ try{ const s=$('#vpl24')&&$('#vpl24').value; return s?JSON.parse(s):(prefill.factoryData||null); }catch(e){ return prefill.factoryData||null; } })(),
    ocrRaw:prefill.ocrRaw||''};
   if(prefill.id){ const i=db.vehicles.findIndex(x=>x.id===prefill.id); if(i>=0) db.vehicles[i]=v; audit('vehicle.update',v.plate||v.vin); save(); upsertVehicleCloud(v); closeModal(); render(); }
   else { db.vehicles.push(v);save();upsertVehicleCloud(v);audit('vehicle.create',v.plate||v.vin);closeModal();render(); if(window.WP&&WP.TeiltoolImport&&WP.TeiltoolImport.resume(v)){} else if(canEdit()) setTimeout(()=>addVehiclePhoto(v.id), 200); }
@@ -401,6 +413,7 @@ function vehicleModal(prefill={}){
       engine_power_kw:val('#kw'), engine_displacement_cm3:val('#cc'), fuel_type:val('#fuel')});
   };
   bindVinEnter('#vin',{vin:'#vin',make:'#mk',model:'#mo',year:'#yr',cc:'#cc',fuel:'#fuel',kw:'#kw',en:'#en',pa:'#pa'});
+  bindPl24Import();
   bindKbaEnter('#hsn','#tsn',{make:'#mk',model:'#mo',kw:'#kw',cc:'#cc',fuel:'#fuel',seats:'#vseats',weight:'#vmaxw',klass:'#vklass'});
 }
 // Low-friction entry point for places (like the invoice designer's quick
@@ -411,6 +424,45 @@ function vehicleModal(prefill={}){
 // customer candidate); anything ambiguous (vehicle plate-only match,
 // several/uncertain customer candidates) opens the same wizard instead of
 // guessing silently.
+// ---- partslink24 vehicle data (owner 10.12.2026): PDF or copied text of the "Fahrzeugidentifikation" page ----
+function plT(k){
+  const ar=((db.settings||{}).uiLang)==='ar';
+  const T={btn:['partslink24: PDF laden','partslink24: تحميل PDF'], paste:['oder Text einfügen','أو الصق النص'], apply:['Übernehmen','تطبيق'],
+    taken:['Übernommen','أُخذ'], differs:['Abweichend (nicht geändert)','مختلف (لم يُغيَّر)'], none:['Keine Fahrzeugdaten erkannt. Bitte die Seite „Fahrzeugidentifikation“ von partslink24 als PDF speichern.','لم أجد بيانات سيارة. احفظ صفحة «Fahrzeugidentifikation» من partslink24 كملف PDF.'],
+    reading:['Wird gelesen …','جارٍ القراءة …'], panel:['Werksdaten (partslink24)','بيانات المصنع (partslink24)'], prod:['Produktionsdatum','تاريخ الإنتاج'],
+    version:['Version','النسخة'], engine:['Motor','المحرك'], gearbox:['Getriebe','ناقل الحركة'], equip:['Ausstattung','التجهيزات'], fail:['Datei konnte nicht gelesen werden.','تعذّرت قراءة الملف.']};
+  return (T[k]||[k,k])[ar?1:0];
+}
+function pl24PanelHtml(fd){
+  if(!fd || !fd.source) return '';
+  const row=(l,v)=>v?`<div><b>${esc(l)}:</b> ${esc(v)}</div>`:'';
+  const eq=(fd.equipment||[]).map(e=>`<tr><td dir="ltr">${esc(e.code)}</td><td>${esc(e.text)}</td></tr>`).join('');
+  return `<details class="pl24-panel"><summary>${plT('panel')}${fd.productionDate?' · '+esc(fd.productionDate):''}</summary>
+    ${row(plT('prod'),fd.productionDate)}${row(plT('version'),fd.version)}${row(plT('engine'),fd.engine)}${row(plT('gearbox'),fd.gearbox)}
+    ${eq?`<div class="table-wrap"><table class="table pl24-eq"><thead><tr><th>Code</th><th>${plT('equip')}</th></tr></thead><tbody>${eq}</tbody></table></div>`:''}
+  </details>`;
+}
+function bindPl24Import(){
+  if(!window.WP || !WP.PL24 || !$('#pl24Pick')) return;
+  const out=$('#pl24Out');
+  const use=info=>{
+    if(!info || (!info.vin && !info.model && !info.engineCode)){ out.textContent=plT('none'); return; }
+    const r=WP.PL24.apply(info,{vin:'#vin',make:'#mk',model:'#mo',year:'#yr',fuel:'#fuel',engine:'#en',gearbox:'#vgear',paint:'#pa',brakeFront:'#vbrkf',brakeRear:'#vbrkr',L:k=>t(k)});
+    const fd=WP.PL24.factoryData(info);
+    $('#vpl24').value=JSON.stringify(fd);
+    $('#pl24Panel').innerHTML=pl24PanelHtml(fd);
+    out.innerHTML=(r.taken.length?`<b>${plT('taken')}:</b> ${esc(r.taken.join(' · '))}`:'')+(r.differs.length?`<br><b>${plT('differs')}:</b> ${esc(r.differs.join(' · '))}`:'')+((info.equipment||[]).length?`<br>${plT('equip')}: ${(info.equipment||[]).length}`:'');
+    if(typeof audit==='function') audit('vehicle.pl24', info.vin||'');
+  };
+  $('#pl24Pick').onclick=()=>$('#pl24File').click();
+  $('#pl24File').onchange=async e=>{
+    const f=e.target.files&&e.target.files[0]; if(!f) return;
+    out.textContent=plT('reading');
+    try{ use(WP.PL24.parse(await WP.PL24.linesFromFile(f))); }catch(x){ console.warn('pl24',x); out.textContent=plT('fail'); }
+    e.target.value='';
+  };
+  $('#pl24Apply').onclick=()=>use(WP.PL24.parse($('#pl24Text').value||''));
+}
 async function scheinFileToCustomerVehicle(file){
   const ai=await (window.WP&&WP.OCR&&WP.OCR.read? WP.OCR.read(file): Promise.reject(new Error('ocr-module-missing')));
   const clean=(WP.OCR&&WP.OCR.stripDemo)?WP.OCR.stripDemo(ai||{}):(ai||{});

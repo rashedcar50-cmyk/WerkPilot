@@ -2137,7 +2137,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.75\.2'/.test(ih) && /supplier-orders\.js\?v=1\.75\.2/.test(ih) && /baymeister-v1\.75\.2/.test(sw) && /supplier-orders\.js\?v=1\.75\.2/.test(sw),'version 1.75.2 in index and service worker');
+  assert(/CUR='1\.76\.0'/.test(ih) && /supplier-orders\.js\?v=1\.76\.0/.test(ih) && /baymeister-v1\.76\.0/.test(sw) && /supplier-orders\.js\?v=1\.76\.0/.test(sw),'version 1.76.0 in index and service worker');
 }
 // ---- Shop control page (1.70.2): owner only, nothing for workshops ----
 {
@@ -2157,7 +2157,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8'), appS=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
   assert(/if\(section==='shopAdmin'\) return false;/.test(look) && /isDev\(\)\?\[[^\n]*\['shopAdmin'/.test(appS),'only the developer role sees and may open the shop page');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/shop-admin\.js\?v=1\.75\.2/.test(ih) && /shop-admin\.js\?v=1\.75\.2/.test(sw) && /baymeister-v1\.75\.2/.test(sw),'shop page loaded and cached with version 1.75.2');
+  assert(/shop-admin\.js\?v=1\.76\.0/.test(ih) && /shop-admin\.js\?v=1\.76\.0/.test(sw) && /baymeister-v1\.76\.0/.test(sw),'shop page loaded and cached with version 1.76.0');
 }
 // ---- Shop documents (1.70.2): invoice with VAT per rate, delivery note without prices or supplier prefixes ----
 {
@@ -2184,7 +2184,25 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const adm=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
   assert(/action:'invoice'/.test(adm) && /WP\.ShopDocs\.delivery\(o\)/.test(adm) && /action:'return_open'/.test(adm) && /action:'refund'/.test(adm),'shop page offers invoice, delivery note, return and refund');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('shop-docs.js?v=1.75.2')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.75\.2/.test(sw),'documents module loaded before the shop page, version 1.75.2');
+  assert(ih.indexOf('shop-docs.js?v=1.76.0')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.76\.0/.test(sw),'documents module loaded before the shop page, version 1.76.0');
+}
+// ---- partslink24 vehicle data (1.76.0, owner 10.12.2026) ----
+{
+  const src=fs.readFileSync(path.join(root,'js/pl24-import.js'),'utf8');
+  const ctx={window:{}, vinMakeFromWmi:v=>({VF1:'Renault',WVW:'Volkswagen'})[v.slice(0,3)]||''}; ctx.window=ctx; vm.createContext(ctx); vm.runInContext(src, ctx);
+  const sample=['Fahrzeugidentifikation','Merkmal Fahrzeugdaten','Fahrgestellnummer VF15RKJ0A57378666','Modell CLIO IV BERLINE 5PRTES (X98) BHAJ - RA27551','Produktionsdatum 2017-01-12',
+    'Motor-Typ K9K (628) - R165461 K9K - 1.5 DCI DIESELMOTOR','Getriebe JR5 (060) - R197433 JR5 - 5-GANG-SCHALTGETRIEBE ? VORDERRADANTRIEB','Version LTA 15R E6','Treibstoffart DIESELMOTOR (DIESEL)',
+    'Ausstattung Benennung','DRAP10 - SITZVERKLEIDUNG RS BLACK','TEGNE - KAROSSERIE FARBE BLACK','ETRP01 - BREMSSATTEL GRAU','PGPRT2 - TÜRGRIFF IN KAROSSERIEFARBE'].join('\n');
+  const r=ctx.WP.PL24.parse(sample);
+  assert(r.vin==='VF15RKJ0A57378666' && r.make==='Renault' && r.model==='CLIO IV BERLINE 5PRTES (X98)' && r.year==='2017' && r.productionDate==='12.01.2017', 'partslink24: VIN, make, model and production date from the Renault printout');
+  assert(r.engineCode==='K9K' && r.gearboxCode==='JR5' && r.fuel==='Diesel' && r.version==='LTA 15R E6', 'partslink24: engine code, gearbox code, fuel and version');
+  assert(r.paint==='GNE – BLACK' && r.paintCode==='GNE' && r.brakeFront==='' && r.equipment.length===4, 'partslink24: body colour with its paint code (TEGNE = GNE; not the seat colour, not the caliper), equipment list kept');
+  const vw=ctx.WP.PL24.parse('Fahrgestellnummer WVWZZZ1KZ8W123456\nMotorkennbuchstabe BXE\nGetriebekennbuchstabe JCR\n1ZE Bremsscheiben vorn 15 Zoll\n1KD Scheibenbremse hinten 15 Zoll\n1LJ Bremssattel vorn');
+  assert(vw.engineCode==='BXE' && vw.gearboxCode==='JCR' && vw.brakeFront==='1ZE' && vw.brakeRear==='1KD', 'partslink24: VW letter codes and brake PR numbers front/rear');
+  const cu=fs.readFileSync(path.join(root,'js/customers.js'),'utf8'), cl=fs.readFileSync(path.join(root,'js/cloud.js'),'utf8');
+  assert(/bindPl24Import\(\);/.test(cu) && /factoryData:\(\(\)=>/.test(cu) && /id="pl24File" type="file" accept="image\/\*,application\/pdf,\.pdf/.test(cu), 'partslink24: import in the vehicle form, data saved with the vehicle');
+  assert(/row\.factory_data=v\.factoryData/.test(cl) && /factoryData:r\.factory_data\|\|null/.test(cl) && (cl.match(/window\.__noFactoryData=true; return upsertVehicleCloud\(v\)/g)||[]).length===3, 'partslink24: factory data synced; without the new column the vehicle still syncs');
+  assert(/if\(!cur\)\{ el\.value=val/.test(src), 'partslink24: only empty fields are filled, differences are shown');
 }
 // ---- Fahrzeugschein as PDF (1.75.1, owner 10.12.2026) ----
 {
@@ -2194,7 +2212,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/WP\.pdfToImage = async function\(file\)/.test(cf) && /pdf\.js\/3\.11\.174\/pdf\.min\.js/.test(cf) && /getPage\(1\)/.test(cf), 'pdf reader: first page rendered with pdf.js');
   // owner 10.12.2026 12:14: every upload box takes pictures AND PDFs; only data imports (CSV price list, JSON backup) differ
   const inputs=['app.js','customers.js','invoice-edit.js','repairs.js','schein-wizard.js'].flatMap(f=>(fs.readFileSync(path.join(root,'js',f),'utf8').match(/<input[^>]*type="file"[^>]*>/g)||[]).map(x=>f+': '+x));
-  const narrow=inputs.filter(x=>!/capture=/.test(x) && !/accept="(\.csv|application\/json)/.test(x) && !/accept="image\/\*,application\/pdf,\.pdf"/.test(x));
+  const narrow=inputs.filter(x=>!/capture=/.test(x) && !/accept="(\.csv|application\/json)/.test(x) && !/accept="image\/\*,application\/pdf,\.pdf/.test(x));
   assert(inputs.length>=9 && !narrow.length, 'uploads: every file box accepts pictures and PDF'+(narrow.length?' -- '+narrow.join(' | '):''));
   assert(/async function read\(file\)\{\n    file=await \(W\.pdfToImage/.test(fs.readFileSync(path.join(root,'js/ocr.js'),'utf8')), 'uploads: every OCR reader receives a picture (PDF page 1)');
   assert(/compressVehiclePhoto\(await WP\.pdfToImage\(f\)\)/.test(fs.readFileSync(path.join(root,'js/customers.js'),'utf8')) && /file=await WP\.pdfToImage\(file\)/.test(fs.readFileSync(path.join(root,'js/repairs.js'),'utf8')), 'uploads: vehicle and job photos from a PDF are stored as a picture');
@@ -2240,7 +2258,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/new\.created_by := old\.created_by/.test(sq) && /new\.updated_by := auth\.uid\(\)/.test(sq), 'database: every record keeps who created and who last changed it');
   assert(/drop policy if exists "wp_companies_all" on public\.companies/.test(sq), 'database: the open legacy policy on companies is removed');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/js\/staff\.js\?v=1\.75\.2/.test(ih) && /js\/staff\.js\?v=1\.75\.2/.test(sw), 'staff module loaded and cached');
+  assert(/js\/staff\.js\?v=1\.76\.0/.test(ih) && /js\/staff\.js\?v=1\.76\.0/.test(sw), 'staff module loaded and cached');
   const inv=fs.readFileSync(path.join(root,'supabase/auth-templates/invite.html'),'utf8');
   assert(/\{\{ if \.Data\.staffName \}\}/.test(inv) && /\{\{ else \}\}/.test(inv) && /\{\{ end \}\}/.test(inv), 'invitation mail: own text for a staff login');
   const st=fs.readFileSync(path.join(root,'js/staff.js'),'utf8');
@@ -2477,7 +2495,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
     assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
     const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-    assert(/js\/e-invoice\.js\?v=1\.75\.2/.test(ih2) && /js\/e-invoice\.js\?v=1\.75\.2/.test(sw2), 'the e-invoice module is loaded and cached');
+    assert(/js\/e-invoice\.js\?v=1\.76\.0/.test(ih2) && /js\/e-invoice\.js\?v=1\.76\.0/.test(sw2), 'the e-invoice module is loaded and cached');
   }
   // Cash book with TSE connector -- owner 29.11.2026
   {
@@ -2539,7 +2557,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/setInterval\(function\(\)\{ try\{ W\.cashAutoClose\(\)/.test(cashSrc) && /WP\.pages\.cashbook=cashPage/.test(cashSrc) && /\['cashbook', 'Kassenbuch'\]/.test(fs.readFileSync(path.join(root,'js/app.js'),'utf8')), 'the app checks the 23:00 closing every minute and has a cash book page');
     assert(/\.from\('cash_entries'\)\.insert/.test(cashSrc) && !/\.from\('cash_entries'\)\.(update|delete|upsert)/.test(cashSrc) && !/\.from\('cash_closings'\)\.(update|delete|upsert)/.test(cashSrc), 'the cloud copy of the cash book is insert only');
     const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
-    assert(/js\/cash\.js\?v=1\.75\.2/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
+    assert(/js\/cash\.js\?v=1\.76\.0/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
   }
   {
     const appSrcT=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
@@ -2589,7 +2607,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const pr=TB.purchaseRows([k], TB.period('2026-12'));
   assert(pr.length===1 && pr[0].total===-23.8 && pr[0].vat===-3.8 && pr[0].vatKnown, 'a correction reduces purchases and input VAT in the tax book');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('teiltool-belege.js?v=1.75.2')>ih.indexOf('shop-docs.js') && /teiltool-belege\.js\?v=1\.75\.2/.test(sw), 'module loaded after the documents and cached');
+  assert(ih.indexOf('teiltool-belege.js?v=1.76.0')>ih.indexOf('shop-docs.js') && /teiltool-belege\.js\?v=1\.76\.0/.test(sw), 'module loaded after the documents and cached');
 }
 // ---- Invitation / new password links (1.70.2, owner 04.12.2026): straight to "Passwort festlegen" ----
 {
