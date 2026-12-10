@@ -145,6 +145,7 @@
   }
 
   async function readFile(file){
+    file=await (WP.pdfToImage ? WP.pdfToImage(file) : file);    // a saved PDF is read as a picture of page 1
     const ai=await (window.WP && WP.OCR && WP.OCR.read ? WP.OCR.read(file) : Promise.reject(new Error('ocr-module-missing')));
     return (WP.OCR && WP.OCR.stripDemo) ? WP.OCR.stripDemo(ai||{}) : (ai||{});
   }
@@ -169,12 +170,14 @@
     // one again.
     function renderPreloaded(file){
       modal(tr('scanWizardTitle','Fahrzeugschein scannen'), `
-        <img id="ocrImg" class="ocr-preview" src="${URL.createObjectURL(file)}">
+        <img id="ocrImg" class="ocr-preview">
         <div id="ocrStatus" class="hint">${tr('readingAI','Schein wird per KI gelesen...')}</div>
       `, null, tr('cancelBtn','Abbrechen'));
       wireCancel();
       (async()=>{
         try{
+          file=await (WP.pdfToImage ? WP.pdfToImage(file) : file);
+          if($('#ocrImg')) $('#ocrImg').src=URL.createObjectURL(file);
           state.ai=await readFile(file);
           renderReview();
         }catch(err){
@@ -188,7 +191,7 @@
       modal(tr('scanWizardTitle','Fahrzeugschein scannen'), `
         <div class="field">
           <label>${tr('pickSchein','Foto vom Fahrzeugschein wählen')}</label>
-          <input id="doc" type="file" accept="image/*" class="hidden">
+          <input id="doc" type="file" accept="image/*,application/pdf,.pdf" class="hidden">
           <div class="toolbar">
             <button type="button" class="btn" id="pickDoc">${tr('pickFile','Datei wählen')}</button>
             ${typeof waBtn==='function'?waBtn('#doc'):''}
@@ -203,10 +206,11 @@
       if($('#pickDoc')) $('#pickDoc').onclick=()=>$('#doc').click();
       if($('#camOpen')) $('#camOpen').onclick=()=>openCamera('#doc');
       if($('#doc')) $('#doc').onchange=async e=>{
-        const f=e.target.files && e.target.files[0]; if(!f) return;
-        if($('#ocrImg')){ $('#ocrImg').src=URL.createObjectURL(f); $('#ocrImg').classList.remove('hidden'); }
+        let f=e.target.files && e.target.files[0]; if(!f) return;
         if($('#ocrStatus')) $('#ocrStatus').textContent=tr('readingAI','Schein wird per KI gelesen...');
         try{
+          f=await (WP.pdfToImage ? WP.pdfToImage(f) : f);
+          if($('#ocrImg')){ $('#ocrImg').src=URL.createObjectURL(f); $('#ocrImg').classList.remove('hidden'); }
           const ai=await readFile(f);
           state.ai=ai;
           renderReview();

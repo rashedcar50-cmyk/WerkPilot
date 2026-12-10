@@ -41,6 +41,33 @@ WP.loadPdf = function(){
     WP.loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js')
   ]);
 };
+// PDF reader (owner 10.12.2026: a Fahrzeugschein saved as PDF must be selectable and readable).
+WP.loadPdfReader = function(){
+  return WP.loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js').then(function(){
+    if(window.pdfjsLib && !window.pdfjsLib.GlobalWorkerOptions.workerSrc)
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    return window.pdfjsLib;
+  });
+};
+// A PDF becomes a JPEG picture of its first page (about 2200 px on the long side); every other file is returned
+// unchanged. The OCR reads pictures only.
+WP.pdfToImage = async function(file){
+  if(!file || !(file.type==='application/pdf' || /\.pdf$/i.test(file.name||''))) return file;
+  const lib=await WP.loadPdfReader();
+  const pdf=await lib.getDocument({data: await file.arrayBuffer()}).promise;
+  const page=await pdf.getPage(1);
+  const base=page.getViewport({scale:1});
+  const scale=Math.max(1, Math.min(4, 2200/Math.max(base.width, base.height)));
+  const vp=page.getViewport({scale});
+  const canvas=document.createElement('canvas');
+  canvas.width=Math.round(vp.width); canvas.height=Math.round(vp.height);
+  const ctx=canvas.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,canvas.width,canvas.height);
+  await page.render({canvasContext:ctx, viewport:vp}).promise;
+  const blob=await new Promise(function(res){ canvas.toBlob(res,'image/jpeg',0.92); });
+  try{ pdf.destroy(); }catch(e){}
+  if(!blob) throw new Error('pdf-render');
+  return new File([blob], String(file.name||'schein').replace(/\.pdf$/i,'')+'.jpg', {type:'image/jpeg'});
+};
 WP.loadOcr = function(){
   return WP.loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
 };
