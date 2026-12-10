@@ -45,7 +45,15 @@
       var sal = Number(e.salary); return { company_id: cid, id: String(e.id), name: String(e.name), job: String(e.role || ''), phone: String(e.phone || ''), salary: isFinite(sal) && e.salary !== '' ? sal : null };
     });
   }
-  WP.TeamCore = { entryHours: entryHours, monthRange: monthRange, summary: summary, csv: csv, fromLocal: fromLocal };
+  // Owner 10.12.2026: opening the app = "Kommen". Not again while a shift is open, and not right after "Gehen"
+  // (a reload within 15 minutes); a later return the same day starts a new shift.
+  function shouldClockIn(entries, nowMs){
+    var list = entries || [];
+    if(list.some(function(x){ return x.start_at && !x.end_at && Date.parse(x.start_at) > nowMs - 16 * 3600000; })) return false;
+    var lastEnd = list.reduce(function(a, x){ var e = x.end_at ? Date.parse(x.end_at) : 0; return e > a ? e : a; }, 0);
+    return !(lastEnd && nowMs - lastEnd < 15 * 60000);
+  }
+  WP.TeamCore = { entryHours: entryHours, monthRange: monthRange, summary: summary, csv: csv, fromLocal: fromLocal, shouldClockIn: shouldClockIn };
   if(typeof document === 'undefined') return;
 
   var ar = function(){ try{ return db.settings.uiLang === 'ar'; }catch(e){ return false; } };
@@ -224,6 +232,31 @@
       loadClock();
     };
   }
+  // Called from completeLogin (js/app.js): every sign-in / opening of the app.
+  async function autoClockIn(){
+    try{
+      var c = cid(), u = await myUid(); if(!sb() || !c || !u) return false;
+      var e = await sb().from('wp_employees').select('id,name,active').eq('company_id', c).eq('user_id', u).eq('active', true).limit(1);
+      var emp = (!e.error && e.data && e.data[0]) || null; if(!emp) return false;
+      var since = new Date(Date.now() - 24 * 3600000).toISOString();
+      var t = await sb().from('wp_time_entries').select('id,start_at,end_at').eq('company_id', c).eq('employee_id', emp.id).gte('start_at', since);
+      if(t.error || !shouldClockIn(t.data, Date.now())) return false;
+      var r = await sb().from('wp_time_entries').insert({ company_id: c, id: newId('t'), employee_id: emp.id, work_date: todayLocal(), start_at: new Date().toISOString(), kind: 'clock' });
+      if(r.error) return false;
+      clock.loaded = false; if(session && session.page === 'dashboard') loadClock();
+      return true;
+    }catch(x){ return false; }
+  }
+  // Called before sign-out: "Gehen".
+  async function autoClockOut(){
+    try{
+      var c = cid(), u = await myUid(); if(!sb() || !c || !u) return false;
+      var e = await sb().from('wp_employees').select('id').eq('company_id', c).eq('user_id', u).eq('active', true).limit(1);
+      var emp = (!e.error && e.data && e.data[0]) || null; if(!emp) return false;
+      var r = await sb().from('wp_time_entries').update({ end_at: new Date().toISOString() }).eq('company_id', c).eq('employee_id', emp.id).eq('kind', 'clock').is('end_at', null);
+      return !r.error;
+    }catch(x){ return false; }
+  }
   WP.hook('afterRender', function(s){
     try{
       if(!s || s.page !== 'dashboard' || !s.user) return;
@@ -231,5 +264,5 @@
     }catch(e){}
   });
 
-  WP.Team = { page: page, _state: st, _clock: clock };
+  WP.Team = { page: page, autoClockIn: autoClockIn, autoClockOut: autoClockOut, _state: st, _clock: clock };
 })(typeof window !== 'undefined' ? window : this);
