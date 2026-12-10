@@ -17,7 +17,7 @@
     r_office:'مكتب',r_mechanic:'ميكانيكي',r_accountant:'محاسب',r_warehouse:'مستودع',r_manager:'صاحب الورشة',r_developer:'صاحب الورشة',
     d_office:'الزبائن والسيارات وأوامر العمل والمواعيد والعروض والفواتير والمشتريات والمخزون والصندوق. بدون المصروفات والمحاسبة الضريبية والرواتب والإعدادات.',
     d_mechanic:'أوامر العمل والسيارات والزبائن والمواعيد فقط. بدون أسعار وفواتير وصندوق.',
-    d_accountant:'مثل المكتب، مع المصروفات والمحاسبة. بدون الإعدادات.',d_warehouse:'المشتريات والمخزون فقط.',
+    d_accountant:'المحاسبة فقط: يقرأ الفواتير ودفتر الصندوق، ويُدخل المصاريف وإيصالات المشتريات. لا يرى الزبائن ولا السيارات ولا أوامر الإصلاح.',d_warehouse:'المشتريات والمخزون فقط.',
     stBy:'أنشأه',stChanged:'آخر تعديل'};
   const DE={stTitle:'Zugänge der Mitarbeiter',stHint:'Jede Person meldet sich mit eigener E-Mail und eigenem Passwort an. Die Rolle bestimmt, was sie sieht. Das Passwort legt die Person selbst über die Einladungs-E-Mail fest.',
     stName:'Name',stMail:'E-Mail',stRole:'Rolle',stStatus:'Status',stLast:'Letzte Anmeldung',stInvite:'Mitarbeiter einladen',stSend:'Einladung senden',
@@ -31,7 +31,7 @@
     r_office:'Büro',r_mechanic:'Mechaniker',r_accountant:'Buchhaltung',r_warehouse:'Lager',r_manager:'Inhaber',r_developer:'Inhaber',
     d_office:'Kunden, Fahrzeuge, Aufträge, Termine, Kostenvoranschläge, Rechnungen, Einkauf, Lager und Kasse. Keine Ausgaben, Steuerbuchhaltung, Löhne und Einstellungen.',
     d_mechanic:'Nur Aufträge, Fahrzeuge, Kunden und Termine. Keine Preise, Rechnungen und Kasse.',
-    d_accountant:'Wie Büro, dazu Ausgaben und Buchhaltung. Keine Einstellungen.',d_warehouse:'Nur Einkauf und Lager.',
+    d_accountant:'Nur Buchhaltung: liest Rechnungen und Kassenbuch, erfasst Ausgaben und Einkaufsbelege. Sieht keine Kunden, Fahrzeuge oder Aufträge.',d_warehouse:'Nur Einkauf und Lager.',
     stBy:'Angelegt von',stChanged:'Zuletzt geändert von'};
   const ar=()=>{ try{ return ((db.settings||{}).uiLang)==='ar'; }catch(e){ return false; } };
   const L=k=>(ar()?AR[k]:DE[k])||DE[k]||k;

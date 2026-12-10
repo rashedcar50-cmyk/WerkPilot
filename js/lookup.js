@@ -527,6 +527,10 @@ function isDev(){return session?.user?.role==='developer'}
 function canEdit(){return ['manager','developer','office'].includes(session?.user?.role)}
 // Owner of the workshop (its own login or the platform owner): staff, payroll, settings, backups.
 function isWorkshopOwner(){return ['manager','developer'].includes(session?.user?.role)}
+// Accountant (owner 10.12.2026): no customer list, no vehicles, no orders. Reads invoices and the cash book,
+// records expenses and purchase receipts. The database enforces the same (supabase/staff/migration-accountant.sql).
+function isAccountant(){return session?.user?.role==='accountant'}
+function canEditBooks(){return canEdit() || isAccountant()}
 function roleCan(section){
  const r=session.user.role;
  if(r==='developer') return true;
@@ -534,7 +538,7 @@ function roleCan(section){
  if(section==='shopAdmin') return false;
  if(section==='workshops') return false;
  if(r==='manager') return section!=='studio';
- if(r==='accountant') return !['settings','studio'].includes(section);
+ if(r==='accountant') return ['dashboard','invoices','purchases','ttBelege','expenses','taxbook','journal','cashbook','reports','help'].includes(section);
  if(section==='taxbook') return ['manager','accountant'].includes(r);
  // Staff roles (owner 09.12.2026); the database enforces the same areas (supabase/staff/migration-staff.sql).
  if(r==='office') return ['dashboard','customers','vehicles','repairs','appointments','estimates','invoices','purchases','ttBelege','inventory','cashbook','help'].includes(section);
