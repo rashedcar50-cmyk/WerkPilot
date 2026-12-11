@@ -1,0 +1,10 @@
+# Same line endings on every computer (the tests read the source files as text; with Windows line endings
+# tests/run.js stopped at line 2071 on the owner's computer, 11.12.2026).
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.woff2 binary
+*.pdf binary
+*.zip binary
