@@ -77,7 +77,12 @@ function isoDateToGerman(s){
   const m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m ? (m[3]+'.'+m[2]+'.'+m[1]) : '';
 }
-function markSyncOk(x){ if(x){ x.syncError=''; x.syncPending=false; scheduleSyncRerender(); } }
+function markSyncOk(x){
+  if(x){ x.syncError=''; x.syncPending=false; scheduleSyncRerender(); }
+  // Owner 11.12.2026: an old error (06.12.) kept the sync warning on although every record had reached the cloud.
+  // Once nothing is left pending, the last recorded sync error is history and is cleared.
+  try{ if(db && db.settings && db.settings.lastSyncError && pendingSyncCount()===0) delete db.settings.lastSyncError; }catch(e){}
+}
 // Repeated-conflict bugfix, part 2 (2026-11-13): fixing mergeByCompany()
 // to re-push a "local wins" record (above) still wasn't enough on its
 // own for the four tables whose conflict check tracks a real `updatedAt`
@@ -665,14 +670,15 @@ function cloudDiagnostics(){
   // db.settings.cloudAuthError is only ever '' or 'session-expired'.
   else if(authError==='session-expired') status='session-expired';
   else if(lastErrCategory==='company') status='no-company-access';
-  else if(lastErrCategory==='network') status='network';
-  else if(lastErrCategory==='data') status='data-error';
+  // A network or data error only matters while something is still waiting to be sent (pending 0 = all in the cloud).
+  else if(lastErrCategory==='network' && pending>0) status='network';
+  else if(lastErrCategory==='data' && pending>0) status='data-error';
   else if(pending>0) status='pending';
   else status='ok';
   return {
     status, online: typeof navigator!=='undefined' ? navigator.onLine!==false : true,
     companyId: companyId||null, pendingCount: pending,
-    lastError: lastErr ? {message:lastErr.message, category:lastErrCategory, at:lastErr.at} : null,
+    lastError: (lastErr && (pending>0 || !['network','data'].includes(lastErrCategory))) ? {message:lastErr.message, category:lastErrCategory, at:lastErr.at} : null,
     checkedAt: new Date().toISOString()
   };
 }
