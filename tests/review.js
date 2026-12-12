@@ -164,16 +164,30 @@ module.exports=async function(assert, root){
   {
     const tables=['customers','vehicles','repairs','appointments','inventory','purchases','expenses'];
     const remote={}, deletes=[];
-    let offline=true, failRead=false, shortRead=false;
+    let updates=0, holdDelete=null;
+    let offline=true, failRead=false, shortRead=false, refusal=null, snapshot=null;
     const client={from(table){
+      if(table==='workshop_backups') return {
+        select(){ return this; }, eq(){ return this; }, maybeSingle:async()=>({data:{company_id:'w',data:clone(snapshot)}})
+      };
       const filters={}; let deleting=false;
       return {
+        update(){ updates++; return this; },
+        insert(row){
+          return {select:()=>({single:async()=>{
+            const created={...row,id:remote[table].length+100};
+            remote[table].push(created);
+            return {data:{id:created.id},error:null};
+          }})};
+        },
         delete(){ deleting=true; return this; }, eq(k,v){ filters[k]=v; return this; },
         select(){ return this; }, order(){ return this; }, range(){ return this; },
         then(ok){
           const rows=remote[table].filter(r=>Object.keys(filters).every(k=>String(filters[k])===String(r[k])));
           if(deleting){
             if(offline) return ok({error:{message:'offline'}});
+            if(refusal) return ok(refusal);
+            if(holdDelete){ const resume=holdDelete; holdDelete=null; return resume(()=>this.then(ok)); }
             deletes.push([table,filters.company_id,filters.id].join(':'));
             remote[table]=remote[table].filter(r=>!rows.includes(r));
           } else if(failRead) return ok({error:{message:'failed read'},data:[]});
@@ -190,7 +204,8 @@ module.exports=async function(assert, root){
     function device(db){
       const s={db,session:{company:{id:'w'}},window:{supabaseClient:client},save:()=>{},console:{warn:()=>{}},
         mergeByCompany:(k,rows)=>{ for(const r of rows) if(!db[k].some(x=>x.companyId===r.companyId && x.cloudId===r.cloudId)) db[k].push(r); }};
-      vm.runInNewContext(fn(read('js/core.js'),'cloudCompanyFilter')+'\n'+read('js/cloud.js'),s);
+      s.window.WP=s.WP={}; s.messages=[]; s.toast=msg=>s.messages.push(msg);
+      vm.runInNewContext(fn(read('js/core.js'),'cloudCompanyFilter')+'\n'+read('js/backup.js')+'\n'+read('js/cloud.js'),s);
       return s;
     }
     const a=device(clone(initial)), b=device(clone(initial));
@@ -240,8 +255,80 @@ module.exports=async function(assert, root){
     b.db.customers.push({id:'local',companyId:'w'});
     failRead=true; await pull(b,'customers'); failRead=false;
     assert(b.db.customers.length===3,'P1-13: failed pulls cannot erase cached rows');
-    for(const k of tables){ remote[k]=remote[k].filter(r=>r.company_id!=='w'); await pull(b,k); }
-    assert(gone(b) && b.db.customers.some(r=>r.id==='local'),'P1-13: even an empty full pull removes remote deletions on device B but keeps unsynced rows');
+    await pull(b,'customers');
+    assert(b.db.customers.some(x=>x.id==='here'),'P1-13: even an authorized empty page cannot remove cached rows');
+    for(const k of tables) remote[k]=[{id:2,company_id:'w',name:'remaining'}];
+    if(!b.db.customers.some(x=>x.id==='here')) b.db.customers.push(clone(initial.customers[0]));
+    b.roleCan=()=>false;
+    await pull(b,'customers');
+    assert(b.db.customers.some(x=>x.id==='here'),'P1-13: a role that cannot read the table never prunes it');
+    b.roleCan=()=>true;
+    for(const k of tables) await pull(b,k);
+    assert(tables.every(k=>b.db[k].some(r=>r.id==='other') && b.db[k].some(r=>r.cloudId===2) && !b.db[k].some(r=>r.id==='here')) &&
+      b.db.customers.some(r=>r.id==='local'),'P1-13: a complete nonempty pull removes remote deletions on device B but keeps unsynced rows');
+
+    // Exercise the real restore entry point and sync pipeline with only the customers table enabled.
+    const customer={id:'local-c',companyId:'w',cloudId:7,name:'Snapshot customer'};
+    function fresh(db={settings:{},companies:[{id:'w'}],customers:[clone(customer)]}){
+      const s=device(db);
+      vm.runInNewContext(['upsertRow','mergeByCompany'].map(k=>fn(read('js/core.js'),k)).join('\n'),s);
+      return s;
+    }
+    const restored=fresh();
+    restored.session.user={role:'manager'};
+    restored.roleCan=k=>k==='customers';
+    restored.syncWorkshopProfile=restored.backupWorkshopToCloud=async()=>true;
+    snapshot=restored.WP.Backup.build(restored.db,'w').pack;
+    delete snapshot.manifest; // legacy snapshot: no file/crypto work needed here
+    remote.customers=[{id:7,company_id:'w',name:customer.name}];
+    await restored.deleteCloudRow('customers',restored.db.customers[0]);
+    assert(!remote.customers.length && !restored.db.customers.length,'P1-13: customer deletion reached the server before restore');
+    const ok=await restored.restoreWorkshopBackup('w',1);
+    await restored.syncAllCloud(true);
+    const back=restored.db.customers[0];
+    assert(ok===true && restored.db.customers.length===1 && back.id===customer.id && back.name===customer.name &&
+      back.cloudId!==7 && remote.customers.length===1 && remote.customers[0].id===back.cloudId && remote.customers[0].name===customer.name,
+      'P1-13: restore recreates a deleted customer on both the device and the server with a fresh cloud ID');
+    await restored.syncAllCloud(true);
+    assert(remote.customers.length===1 && restored.pendingSyncCount()===0,'P1-13: subsequent sync neither re-deletes nor duplicates the restored customer');
+    const existing=fresh();
+    remote.customers=[{id:7,company_id:'w',name:customer.name}];
+    offline=true;
+    await existing.deleteCloudRow('customers',existing.db.customers[0]);
+    existing.WP.Backup.apply(existing.db,'w',snapshot);
+    offline=false;
+    await existing.retryPendingCloud(true); await pull(existing,'customers');
+    assert(existing.db.customers[0]?.cloudId===7 && remote.customers.length===1 && remote.customers[0].id===7 &&
+      !existing.cloudDeletes('w','customers').length,'P1-13: restore cancels a queued offline delete and keeps an existing cloud ID');
+
+    const racing=fresh();
+    racing.roleCan=k=>k==='customers';
+    racing.session.user={role:'manager'};
+    racing.syncWorkshopProfile=racing.backupWorkshopToCloud=async()=>true;
+    const delayed=new Promise(resolve=>{ holdDelete=resolve; });
+    const removing=racing.deleteCloudRow('customers',racing.db.customers[0]);
+    const release=await delayed;
+    const restoring=racing.restoreWorkshopBackup('w',1);
+    await new Promise(resolve=>setImmediate(resolve));
+    release(); await removing; await restoring; await racing.syncAllCloud(true);
+    assert(remote.customers.length===1 && racing.db.customers[0]?.cloudId===remote.customers[0].id,
+      'P1-13: a delete already in flight cannot erase a restored customer');
+
+    for(const result of [{error:{code:'23503',message:'foreign key constraint'}},{error:{code:'42501',message:'row-level security'}},{count:0,error:null}]){
+      const d=fresh();
+      remote.customers=[{id:7,company_id:'w',name:customer.name}];
+      offline=true;
+      await d.deleteCloudRow('customers',d.db.customers[0]);
+      const retry=fresh(clone(d.db));
+      const writes=updates;
+      offline=false; refusal=result;
+      await retry.retryPendingCloud(true); await pull(retry,'customers');
+      refusal=null;
+      await retry.retryPendingCloud();
+      const row=retry.db.customers[0];
+      assert(updates===writes && row?.id===customer.id && row.syncError && retry.messages.includes(row.syncError) && !retry.cloudDeletes('w','customers').length &&
+        remote.customers.length===1,'P1-13: refused delete restores the original with a visible error, no further delete or update ('+(result.error?.code||'zero rows')+')');
+    }
   }
 
   /* ---- P1-14: each backup must prove its own copies ---- */

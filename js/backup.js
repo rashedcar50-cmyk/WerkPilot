@@ -202,7 +202,7 @@
     Object.keys(inPack).forEach(function(k){
       if(!Array.isArray(store[k])) store[k]=[];
       inPack[k].forEach(function(r){
-        var c=clone(r); c.updatedAt=now; delete c.syncError; delete c.syncPending;
+        var c=clone(r); c.updatedAt=now; delete c.syncError; delete c.syncPending; delete c.deleteRejected;
         var i=store[k].findIndex(function(x){ return x && same(x,c); });
         var cur=k==='invoices' ? prior.filter(function(x){ return same(x,c); })[0] : null;
         if(cur){
@@ -226,6 +226,18 @@
     store.settings=store.settings||{}; store.settings.restoreGuard=store.settings.restoreGuard||{};
     var g=store.settings.restoreGuard[cid]||{at:'', ids:{}}; g.at=now;
     Object.keys(removed).forEach(function(k){ g.ids[k]=(g.ids[k]||[]).concat(removed[k]); });
+    // A snapshot supersedes older restore exclusions and queued deletes for its own rows.
+    g.restored={};
+    Object.keys(inPack).forEach(function(k){
+      var ids=new Set(inPack[k].filter(function(r){ return r.cloudId; }).map(function(r){ return String(r.cloudId); }));
+      if(!ids.size) return;
+      g.restored[k]=Array.from(ids);
+      if(g.ids[k]) g.ids[k]=g.ids[k].filter(function(id){ return !ids.has(id); });
+      var queued=store.settings.cloudDeletes && store.settings.cloudDeletes[cid];
+      if(queued && queued[k]) queued[k]=queued[k].filter(function(id){ return !ids.has(id); });
+      var copies=store.settings.cloudDeleteRows && store.settings.cloudDeleteRows[cid];
+      if(copies && copies[k]) ids.forEach(function(id){ delete copies[k][id]; });
+    });
     store.settings.restoreGuard[cid]=g;
     return {removed:removed, kept:kept};
   }

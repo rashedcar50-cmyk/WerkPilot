@@ -85,7 +85,7 @@ function markSyncOk(x){
     queueCloudDelete(table,x);
     return;
   }
-  if(x){ x.syncError=''; x.syncPending=false; scheduleSyncRerender(); }
+  if(x){ delete x.deleteRejected; x.syncError=''; x.syncPending=false; scheduleSyncRerender(); }
   // Owner 11.12.2026: an old error (06.12.) kept the sync warning on although every record had reached the cloud.
   // Once nothing is left pending, the last recorded sync error is history and is cleared.
   try{ if(db && db.settings && db.settings.lastSyncError && pendingSyncCount()===0) delete db.settings.lastSyncError; }catch(e){}
@@ -142,7 +142,7 @@ function markSyncError(x, message){
 // winning version here is what actually makes the conflict resolve
 // instead of just re-detecting itself endlessly.
 function repushLocalWinners(records, upsertFn){
-  (records||[]).forEach(rec=>{ try{ upsertFn(rec); }catch(e){ console.warn('repushLocalWinners', e); } });
+  (records||[]).forEach(rec=>{ try{ if(!rec.deleteRejected) upsertFn(rec); }catch(e){ console.warn('repushLocalWinners', e); } });
 }
 // Only operational rows can be deleted. Invoices, archives and cash never enter this path.
 const deletableTables=new Set(['customers','vehicles','repairs','appointments','inventory','purchases','expenses']);
@@ -150,14 +150,57 @@ const deletedDuringInsert=new WeakMap();
 function cloudDeletes(cid,table){
   return db.settings?.cloudDeletes?.[cid]?.[table] || [];
 }
-async function sendCloudDelete(cid,table,id){
+function finishCloudDelete(cid,table,id,refused){
+  const ids=cloudDeletes(cid,table), i=ids.indexOf(id);
+  if(i<0) return;
+  ids.splice(i,1);
+  const copies=db.settings.cloudDeleteRows?.[cid]?.[table];
+  const row=copies?.[id]?.row;
+  if(copies) delete copies[id];
+  if(!refused) return;
+  const message='Löschen in der Cloud abgelehnt. Datensatz wiederhergestellt.';
+  if(row){
+    const current=db[table].find(x=>x.companyId===cid && String(x.cloudId)===id);
+    if(!current) db[table].push(row);
+    (current||row).deleteRejected=true;
+    markSyncError(current||row,message);
+  }
+  save(true);
+  if(session?.company?.id===cid){
+    if(typeof render==='function') render();
+    if(typeof toast==='function') toast(message);
+  }
+}
+// A DELETE already sent cannot be cancelled by clearing the local guard.
+const activeCloudDeletes=new Map();
+function sendCloudDelete(cid,table,id){
+  const key=JSON.stringify([cid,table,id]);
+  if(activeCloudDeletes.has(key)) return activeCloudDeletes.get(key).request;
+  const request=performCloudDelete(cid,table,id).finally(()=>activeCloudDeletes.delete(key));
+  activeCloudDeletes.set(key,{cid,request});
+  return request;
+}
+async function performCloudDelete(cid,table,id){
   const sb=window.supabaseClient;
-  if(!sb || !deletableTables.has(table) || session?.company?.id!==cid || !cloudTableAllowed(table)) return;
+  if(!sb || !deletableTables.has(table) || session?.company?.id!==cid || !cloudTableAllowed(table) || !cloudDeletes(cid,table).includes(id)) return;
+  const entry=db.settings.cloudDeleteRows?.[cid]?.[table]?.[id];
+  let result;
   try{
-    // Keep the guard until a complete read confirms absence, including a lost DELETE response.
-    const {error}=await sb.from(table).delete().eq('company_id',cid).eq('id',id);
-    if(error) console.warn('delete',table,error.message);
-  }catch(e){ console.warn('delete',table,e); }
+    result=await sb.from(table).delete({count:'exact'}).eq('company_id',cid).eq('id',id);
+  }catch(error){ result={error}; }
+  if(entry!==db.settings.cloudDeleteRows?.[cid]?.[table]?.[id]) return; // restored or superseded
+  const {error,count,status}=result;
+  if(error){
+    // Transport failures remain queued. A definitive constraint or access refusal is reversible.
+    if(['23503','42501'].includes(error.code) || [403,409].includes(status||error.status) ||
+       /foreign key|row.level security|permission denied|RLS/i.test(error.message||'')){
+      finishCloudDelete(cid,table,id,true);
+    }
+  }else if(entry && count===0){
+    // RLS can silently affect zero rows. The next scoped pull distinguishes this from an already absent row.
+    entry.noMatch=true;
+    save(true);
+  }
 }
 function queueCloudDelete(table,row){
   const cid=row.companyId;
@@ -166,6 +209,8 @@ function queueCloudDelete(table,row){
   const ids=((byCompany[cid] ||= {})[table] ||= []);
   const id=String(row.cloudId);
   if(!ids.includes(id)) ids.push(id);
+  const copies=(db.settings.cloudDeleteRows ||= {});
+  ((copies[cid] ||= {})[table] ||= {})[id]={row:{...row}};
   save(true);
   return sendCloudDelete(cid,table,id);
 }
@@ -185,6 +230,8 @@ async function loadCompanyPages(query,table){
   const cid=session?.company?.id;
   const user=session?.user;
   const reconcile=cid && deletableTables.has(table);
+  if(reconcile && !cloudTableAllowed(table)) return {data:null,error:{message:'Table access denied'}};
+  const restored=reconcile && db.settings?.restoreGuard?.[cid]?.restored;
   const local=reconcile ? new Set((db[table]||[]).filter(x=>x.companyId===cid && x.cloudId)) : null;
   const pending=reconcile ? new Set(cloudDeletes(cid,table)) : null;
   const scoped=cloudCompanyFilter(query).order('id');
@@ -215,12 +262,36 @@ async function loadCompanyPages(query,table){
   if(session?.company?.id!==cid || session?.user!==user || !cloudTableAllowed(table)){
     return {data:null,error:{message:'Workshop changed while loading'}};
   }
-  const ids=cloudDeletes(cid,table), hidden=new Set(ids);
-  if(local.size && (missing || hidden.size)){
-    db[table]=db[table].filter(x=>!local.has(x) || (present.has(String(x.cloudId)) && !hidden.has(String(x.cloudId))));
+  if(restored!==db.settings?.restoreGuard?.[cid]?.restored) return {data:null,error:{message:'Restore during pull'}};
+  for(const id of pending){
+    if(!present.has(id)) finishCloudDelete(cid,table,id,false);
+    else if(db.settings.cloudDeleteRows?.[cid]?.[table]?.[id]?.noMatch) finishCloudDelete(cid,table,id,true);
+  }
+  const hidden=new Set(cloudDeletes(cid,table));
+  const snapshot=new Set(restored?.[table]);
+  const recreate=[];
+  // Empty reads never authorize pruning. Only explicit restore intent authorizes re-insertion.
+  if(local.size && missing){
+    db[table]=db[table].filter(x=>{
+      if(!local.has(x) || present.has(String(x.cloudId)) || x.deleteRejected) return true;
+      if(!snapshot.has(String(x.cloudId))) return !data.length;
+      delete x.cloudId;
+      recreate.push(x);
+      return true;
+    });
     if(typeof flushRows==='function') flushRows();
   }
-  if(pending.size) db.settings.cloudDeletes[cid][table]=ids.filter(id=>!pending.has(id) || present.has(id));
+  if(restored) delete restored[table];
+  if(recreate.length){
+    save(true);
+    const [,upsert]=cloudSyncTables().find(([key])=>key===table);
+    for(const row of recreate){
+      if(session?.company?.id!==cid || session?.user!==user || !cloudTableAllowed(table)) break;
+      if(db[table].includes(row) && !row.cloudId) await upsert(row);
+    }
+    if(session?.company?.id!==cid || session?.user!==user || restored!==db.settings?.restoreGuard?.[cid]?.restored)
+      return {data:null,error:{message:'Workshop changed during restore'}};
+  }
   return {data:data.filter(r=>!hidden.has(String(r.id))),error:null};
 }
 async function loadPurchasesFromCloud(){
@@ -718,7 +789,7 @@ async function retryPendingCloud(manual){
     const deleted=new Set(cloudDeletes(companyId,table));
     for(const id of deleted) await sendCloudDelete(companyId,table,id);
     if(session?.company?.id!==companyId) return;
-    const pending = (db[table]||[]).filter(x => x.companyId===companyId && !deleted.has(String(x.cloudId)) && (!x.cloudId || x.syncError));
+    const pending = (db[table]||[]).filter(x => x.companyId===companyId && !x.deleteRejected && !deleted.has(String(x.cloudId)) && (!x.cloudId || x.syncError));
     const toRetry = manual ? pending : pending.filter(x => !['company','auth'].includes(classifySyncError(x.syncError)));
     await Promise.all(toRetry.map(rec => fn(rec).catch(e => console.warn('retryPendingCloud', table, e))));
   }
@@ -907,11 +978,17 @@ async function restoreWorkshopBackup(cid, backupId){
     const files=await WP.Backup.restoreFiles(window.supabaseClient, data.data);
     if(!files.ok) console.warn('restore: some files could not be put back', files.problems);
     if(typeof downloadWorkshopFile==='function') downloadWorkshopFile(cid,'vor-wiederherstellung');
+    // Let any already-issued deletes settle before deciding which snapshot IDs still exist.
+    const active=[...activeCloudDeletes.values()].filter(x=>x.cid===cid);
+    if(active.length) await Promise.all(active.map(x=>x.request));
     applyWorkshopPack(db, cid, data.data);
     const co=db.companies.find(c=>c.id===cid); if(co&&session.company&&session.company.id===cid) session.company=co;
     if(typeof audit==='function') audit('workshop.restore', String(data.day));
     save(true);
-    try{ syncAllCloud(true); }catch(e){}
+    // A pull started before apply cannot consume the new restore guard.
+    const refresh=()=>{ if(session?.company?.id===cid) syncAllCloud(true).catch(e=>console.warn(e)); };
+    if(_cloudSyncInFlight) _cloudSyncInFlight.then(refresh,refresh);
+    else refresh();
     return files.ok ? true : {partial:true, problems:files.problems};      // data is back, some documents/pictures are not
   }catch(e){ console.warn(e); return false; }
 }
