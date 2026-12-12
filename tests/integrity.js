@@ -160,7 +160,7 @@ module.exports=async function(assert, root){
     const st=device(srv,[{id:'x',companyId:'de',number:'RE-DE-'+Y+'-0007'}]);
     assert(await st.reserveInvoiceNumber({})==='RE-DE-'+Y+'-0008', 'integrity: a number this device already knows (issued earlier) is never reused: the counter jumps ahead');
     srv.offline=true; const off={}; const nl=await A.reserveInvoiceNumber(off);
-    assert(off.numberSource==='local' && /^RE-DE-/.test(nl), 'integrity: offline the local counter is used and the invoice is marked numberSource=local so the database check can catch a clash');
+    assert(nl==='' && !off.numberSource && off.numberError==='OFFLINE', 'integrity: offline no number is given (the invoice stays a draft); two devices can no longer issue the same local number (review 12.12.2026, P0-05)');
   }
 
   /* ---- 4. backup and restore, in a separate environment ---- */
