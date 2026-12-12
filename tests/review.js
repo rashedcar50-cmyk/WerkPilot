@@ -111,4 +111,52 @@ module.exports=async function(assert, root){
     const tb=read('js/teiltool-belege.js');
     assert(!/\}catch\(e\)\{\}\s*\n\s*\}\s*\n\s*if\(n\)\{ save\(\)/.test(tb) && /failed\+\+/.test(tb), 'P2-05: errors while booking corrections are counted');
   }
+  /* ---- P0-07: a restore never takes back an issue or a cancellation ---- */
+  {
+    const sbx={}; sbx.window=sbx; vm.createContext(sbx); vm.runInContext(read('js/backup.js'), sbx);
+    const BK=sbx.WP.Backup;
+    const store={invoices:[
+      {id:'i1',companyId:'ws_1',number:'RE-WS-2026-0001',total:119,status:'storno',stornoAt:'2026-12-10T10:00:00.000Z',stornoBy:'ST-WS-2026-0001',stornoById:'i2'},
+      {id:'i2',companyId:'ws_1',number:'ST-WS-2026-0001',total:-119,stornoOf:'i1'},
+      {id:'i3',companyId:'ws_1',number:'RE-WS-2026-0002',total:50,lifecycle:'issued'}], customers:[]};
+    const pack={invoices:[
+      {id:'i1',companyId:'ws_1',number:'RE-WS-2026-0001',total:119},                       // snapshot from before the cancellation
+      {id:'i3',companyId:'ws_1',number:'',total:50,lifecycle:'draft'}], customers:[]};      // snapshot from before the issue
+    const res=BK.apply(store,'ws_1',pack,'2026-12-12T00:00:00.000Z');
+    const a=store.invoices.find(x=>x.id==='i1'), c=store.invoices.find(x=>x.id==='i3');
+    assert(a.status==='storno' && a.stornoBy==='ST-WS-2026-0001' && a.stornoById==='i2', 'P0-07: an invoice cancelled after the snapshot stays cancelled after the restore');
+    assert(store.invoices.some(x=>x.id==='i2'), 'P0-07: the cancellation document stays');
+    assert(c.number==='RE-WS-2026-0002' && c.lifecycle==='issued', 'P0-07: an invoice issued after the snapshot does not become a draft again');
+    assert(res.kept.invoices>=2, 'P0-07: the restore reports the invoices it kept');
+  }
+
+  /* ---- P1-05: the VAT of a cancellation keeps its sign in the cloud row ---- */
+  {
+    const cl=read('js/cloud.js');
+    assert(!/tax_amount:Math\.max\(total-net,0\)/.test(cl) && /tax_amount:Math\.round\(\(total-net\)\*100\)\/100/.test(cl), 'P1-05: tax_amount is total minus net (negative for a cancellation), not cut to 0');
+  }
+
+  /* ---- P2-03: stock is booked out by article number first ---- */
+  {
+    const lk=read('js/lookup.js');
+    const db={inventory:[{id:'a',companyId:'w',sku:'F-1',name:'Filter',qty:5},{id:'b',companyId:'w',sku:'F-2',name:'Filter',qty:5}]};
+    const f=new Function('db','save','upsertInventoryCloud','upsertRepairCloud', fn(lk,'consumePartsFromRepair')+'; return consumePartsFromRepair;')(db,()=>{},()=>{},()=>{});
+    f({companyId:'w', parts:[{sku:'F-2',name:'Filter',qty:2}]});
+    assert(db.inventory[0].qty===5 && db.inventory[1].qty===3, 'P2-03: two articles with the same name: the one with the article number of the part is booked out');
+    f({companyId:'w', parts:[{sku:'',name:'Filter',qty:1}]});
+    assert(db.inventory[0].qty===4, 'P2-03: a part without article number is still found by its name');
+  }
+
+  /* ---- P2-06: "today" is the local day, not the UTC day ---- */
+  {
+    const lk=read('js/lookup.js');
+    const RealDate=Date;
+    class FakeDate extends RealDate{ constructor(...a){ if(a.length) super(...a); else super(2026,11,31,0,30,0); } }   // 31.12.2026 00:30 local time
+    const today=new Function('Date', fn(lk,'todayISO')+'; return todayISO();')(FakeDate);
+    const d=new RealDate(2026,11,31,0,30,0);
+    const utc=d.toISOString().slice(0,10);
+    assert(today==='2026-12-31', 'P2-06: half past midnight on 31.12. is 31.12. (was '+utc+' by UTC when the zone is east of Greenwich)');
+    const ap=read('js/app.js');
+    assert(!/\$\('#p_date'\)\.value \|\| new Date\(\)\.toISOString\(\)\.slice\(0,10\)/.test(ap), 'P2-06: purchase dates use the local day');
+  }
 };

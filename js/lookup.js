@@ -347,7 +347,10 @@ function lowStock(){
 function maintenanceDue(){
   return companyRows('vehicles').filter(v=>v.nextServiceKm && v.km && Number(v.km)>=Number(v.nextServiceKm)-1500);
 }
-function todayISO(){return new Date().toISOString().slice(0,10)}
+function todayISO(){
+  const d=new Date(), p=n=>String(n).padStart(2,'0');                       // the local day, not the UTC day (review 12.12.2026, P2-06)
+  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate());
+}
 function openRepairs(){
   return companyRows('repairs').filter(r=>typeof isOpenStatus==='function'?isOpenStatus(r.status):!['ready','delivered','done','closed'].includes(normStatus(r.status)));
 }
@@ -374,7 +377,9 @@ function globalSearch(q){
 function consumePartsFromRepair(r){
   (r.parts||[]).forEach(p=>{
     if(p.consumed) return;
-    const inv=db.inventory.find(x=>x.companyId===r.companyId && (x.sku===p.sku || x.name===p.name));
+    // by article number first; the name only for a part without number (review 12.12.2026, P2-03)
+    const own=db.inventory.filter(x=>x.companyId===r.companyId);
+    const inv=(p.sku && own.find(x=>x.sku===p.sku)) || (!p.sku && own.find(x=>x.name===p.name)) || null;
     if(inv){
       inv.qty=Math.max(0, Number(inv.qty||0)-Number(p.qty||0));
       upsertInventoryCloud(inv);
