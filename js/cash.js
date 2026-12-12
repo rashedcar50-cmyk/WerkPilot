@@ -282,6 +282,16 @@
     });
   }
 
+  async function cashPages(query){
+    const data=[], size=1000;
+    for(let from=0;;from+=size){
+      const page=await query.range(from,from+size-1);
+      if(!page || page.error || !Array.isArray(page.data)) return null;
+      data.push(...page.data);
+      if(page.data.length<size) return {data};
+    }
+  }
+
   // Takes over what another device recorded. Never overwrites or renumbers a local entry; a different movement
   // under a number we already hold is a conflict. The sync marker only moves over rows proven identical.
   function pullCloud(sb, book){
@@ -289,7 +299,7 @@
       if(!sb || !book) return false;
       book.sync=book.sync||{entries:0, closings:0};
       try{
-        var er=await sb.from('cash_entries').select('*').eq('company_id', book.companyId).gt('seq', book.sync.entries).order('seq',{ascending:true});
+        var er=await cashPages(sb.from('cash_entries').select('*').eq('company_id', book.companyId).gt('seq', book.sync.entries).order('seq',{ascending:true}));
         if(!er || er.error) return false;
         var rows=er.data||[];
         for(var i=0;i<rows.length;i++){
@@ -302,7 +312,7 @@
             else { book.conflict={seq:r.seq, side:'pull'}; break; }
           } else break;                                                                      // a gap: wait for the missing number
         }
-        var cr=await sb.from('cash_closings').select('*').eq('company_id', book.companyId).gt('number', book.sync.closings).order('number',{ascending:true});
+        var cr=await cashPages(sb.from('cash_closings').select('*').eq('company_id', book.companyId).gt('number', book.sync.closings).order('number',{ascending:true}));
         if(!cr || cr.error) return false;
         var crow=cr.data||[];
         for(var k=0;k<crow.length;k++){

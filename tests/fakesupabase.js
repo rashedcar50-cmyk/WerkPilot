@@ -23,11 +23,13 @@ module.exports=function makeServer(pks){
         eq(k,v){ q.filters.push(r=>String(r[k])===String(v)); return api; },
         gt(k,v){ q.filters.push(r=>Number(r[k])>Number(v)); return api; },
         order(k){ q.ord=k; return api; },
+        range(from,to){ q.range=[from,to+1]; return api; },
         then(ok,bad){
           return new Promise((res,rej)=>{
             if(server.offline) return rej(new Error('network'));
             let rows=table(n).filter(r=>q.filters.every(f=>f(r)));
             if(q.ord) rows=rows.sort((a,b)=>a[q.ord]-b[q.ord]);
+            if(q.range) rows=rows.slice(...q.range);
             res({data:JSON.parse(JSON.stringify(rows)), error:null});
           }).then(ok,bad);
         }

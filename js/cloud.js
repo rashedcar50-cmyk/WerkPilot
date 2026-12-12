@@ -137,13 +137,22 @@ function markSyncError(x, message){
 function repushLocalWinners(records, upsertFn){
   (records||[]).forEach(rec=>{ try{ upsertFn(rec); }catch(e){ console.warn('repushLocalWinners', e); } });
 }
+// Keep one workshop filter and a unique tie-breaker across all inclusive ranges.
+async function loadCompanyPages(query){
+  const scoped=cloudCompanyFilter(query).order('id');
+  const data=[], size=1000;
+  for(let from=0;;from+=size){
+    const page=await scoped.range(from,from+size-1);
+    if(page.error || !Array.isArray(page.data)) return page;
+    data.push(...page.data);
+    if(page.data.length<size) return {data,error:null};
+  }
+}
 async function loadPurchasesFromCloud(){
   try{
     const sb = window.supabaseClient;
     if(!sb) return false;
-    let q=sb.from('purchases').select('*').order('purchase_date', { ascending: false });
-    q=cloudCompanyFilter(q);
-    const { data, error } = await q;
+    const { data, error } = await loadCompanyPages(sb.from('purchases').select('*').order('purchase_date', { ascending: false }));
     if(error){ console.warn('loadPurchases', error.message); return false; }
     if(!Array.isArray(data)) return false;
     const localWon = mergeByCompany('purchases', data.map(r => ({
@@ -223,7 +232,7 @@ async function deletePurchaseCloud(pid){
 async function loadCustomersFromCloud(){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await cloudCompanyFilter(sb.from('customers').select('*'));
+    const {data,error}=await loadCompanyPages(sb.from('customers').select('*'));
     if(error||!Array.isArray(data)||!data.length) return false;
     const mapped=data.map(r=>({
       id:'c_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||session?.company?.id||'de',
@@ -250,7 +259,7 @@ async function upsertCustomerCloud(c){
 async function loadInventoryFromCloud(){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await cloudCompanyFilter(sb.from('inventory').select('*'));
+    const {data,error}=await loadCompanyPages(sb.from('inventory').select('*'));
     if(error||!Array.isArray(data)||!data.length) return false;
     const mapped=data.map(r=>({
       id:'inv_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||session?.company?.id||'de',
@@ -278,7 +287,7 @@ async function upsertInventoryCloud(item){
 async function loadVehiclesFromCloud(){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await cloudCompanyFilter(sb.from('vehicles').select('*'));
+    const {data,error}=await loadCompanyPages(sb.from('vehicles').select('*'));
     if(error||!Array.isArray(data)||!data.length) return false;
     const localWon = mergeByCompany('vehicles', data.map(r=>({
       id:'v_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
@@ -363,7 +372,7 @@ async function upsertVehicleCloud(v){
 async function loadRepairsFromCloud(){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await cloudCompanyFilter(sb.from('repairs').select('*'));
+    const {data,error}=await loadCompanyPages(sb.from('repairs').select('*'));
     if(error||!Array.isArray(data)||!data.length) return false;
     const localWon = mergeByCompany('repairs', data.map(r=>({
       id:'r_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
@@ -397,7 +406,7 @@ async function upsertRepairCloud(r){
 async function loadAppointmentsFromCloud(){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await cloudCompanyFilter(sb.from('appointments').select('*'));
+    const {data,error}=await loadCompanyPages(sb.from('appointments').select('*'));
     if(error||!Array.isArray(data)||!data.length) return false;
     const localWon = mergeByCompany('appointments', data.map(r=>{
       const meta=r.metadata||{};
@@ -437,7 +446,7 @@ async function upsertAppointmentCloud(a){
 async function loadInvoicesFromCloud(){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await cloudCompanyFilter(sb.from('invoices').select('*'));
+    const {data,error}=await loadCompanyPages(sb.from('invoices').select('*'));
     if(error||!Array.isArray(data)||!data.length) return false;
     const localWon = mergeByCompany('invoices', data.map(r=>{
       const meta=r.metadata||{};
@@ -569,7 +578,7 @@ async function upsertExpenseCloud(x){
 async function loadExpensesFromCloud(){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await cloudCompanyFilter(sb.from('expenses').select('*'));
+    const {data,error}=await loadCompanyPages(sb.from('expenses').select('*'));
     if(error||!Array.isArray(data)||!data.length) return false;
     const localWon = mergeByCompany('expenses', data.map(r=>({
       id:'ex_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
