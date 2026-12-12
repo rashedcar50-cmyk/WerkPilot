@@ -78,6 +78,13 @@ function isoDateToGerman(s){
   return m ? (m[3]+'.'+m[2]+'.'+m[1]) : '';
 }
 function markSyncOk(x){
+  // A local delete can race the response to the first insert.
+  if(x?.cloudId && deletedDuringInsert.has(x)){
+    const table=deletedDuringInsert.get(x);
+    deletedDuringInsert.delete(x);
+    queueCloudDelete(table,x);
+    return;
+  }
   if(x){ x.syncError=''; x.syncPending=false; scheduleSyncRerender(); }
   // Owner 11.12.2026: an old error (06.12.) kept the sync warning on although every record had reached the cloud.
   // Once nothing is left pending, the last recorded sync error is history and is cleared.
@@ -137,22 +144,90 @@ function markSyncError(x, message){
 function repushLocalWinners(records, upsertFn){
   (records||[]).forEach(rec=>{ try{ upsertFn(rec); }catch(e){ console.warn('repushLocalWinners', e); } });
 }
-// Keep one workshop filter and a unique tie-breaker across all inclusive ranges.
-async function loadCompanyPages(query){
+// Only operational rows can be deleted. Invoices, archives and cash never enter this path.
+const deletableTables=new Set(['customers','vehicles','repairs','appointments','inventory','purchases','expenses']);
+const deletedDuringInsert=new WeakMap();
+function cloudDeletes(cid,table){
+  return db.settings?.cloudDeletes?.[cid]?.[table] || [];
+}
+async function sendCloudDelete(cid,table,id){
+  const sb=window.supabaseClient;
+  if(!sb || !deletableTables.has(table) || session?.company?.id!==cid || !cloudTableAllowed(table)) return;
+  try{
+    // Keep the guard until a complete read confirms absence, including a lost DELETE response.
+    const {error}=await sb.from(table).delete().eq('company_id',cid).eq('id',id);
+    if(error) console.warn('delete',table,error.message);
+  }catch(e){ console.warn('delete',table,e); }
+}
+function queueCloudDelete(table,row){
+  const cid=row.companyId;
+  db.settings ||= {};
+  const byCompany=(db.settings.cloudDeletes ||= {});
+  const ids=((byCompany[cid] ||= {})[table] ||= []);
+  const id=String(row.cloudId);
+  if(!ids.includes(id)) ids.push(id);
+  save(true);
+  return sendCloudDelete(cid,table,id);
+}
+function deleteCloudRow(table,row){
+  const cid=session?.company?.id;
+  if(!cid || !deletableTables.has(table) || !cloudTableAllowed(table) ||
+     !row || row.companyId!==cid || !db[table]?.includes(row)) return;
+  db[table]=db[table].filter(x=>x!==row);
+  if(row.cloudId) return queueCloudDelete(table,row);
+  deletedDuringInsert.set(row,table);
+  save(true);
+}
+
+// Reconcile only the cloud IDs present when this complete, workshop-scoped pull began.
+// New local rows, concurrent inserts, failed pages and incomplete reads cannot be mistaken for deletes.
+async function loadCompanyPages(query,table){
+  const cid=session?.company?.id;
+  const user=session?.user;
+  const reconcile=cid && deletableTables.has(table);
+  const local=reconcile ? new Set((db[table]||[]).filter(x=>x.companyId===cid && x.cloudId)) : null;
+  const pending=reconcile ? new Set(cloudDeletes(cid,table)) : null;
   const scoped=cloudCompanyFilter(query).order('id');
   const data=[], size=1000;
+  let count;
   for(let from=0;;from+=size){
     const page=await scoped.range(from,from+size-1);
     if(page.error || !Array.isArray(page.data)) return page;
+    if(from===0) count=page.count;
+    if(reconcile && count!==page.count) return {data:null,error:{message:'Workshop changed while paging'}};
     data.push(...page.data);
-    if(page.data.length<size) return {data,error:null};
+    if(page.data.length<size) break;
   }
+  if(!reconcile) return {data,error:null};
+  const present=new Set(data.map(r=>String(r.id)));
+  if(data.some(r=>r.company_id!==cid || r.id==null) || present.size!==data.length ||
+     ((local.size || pending.size || count!=null) && count!==data.length)){
+    return {data:null,error:{message:'Incomplete workshop pull'}};
+  }
+  // An expired or revoked membership can look like a successful empty read under RLS.
+  const missing=[...local].some(x=>!present.has(String(x.cloudId))) || [...pending].some(id=>!present.has(id));
+  if(missing && user?.cloudScoped){
+    const membership=await window.WP?.CloudAuth?.loadMemberships();
+    if(!membership?.ok || !membership.rows.some(r=>r.active!==false && r.company_id===cid && r.role===user.role)){
+      return {data:null,error:{message:'Workshop access not confirmed'}};
+    }
+  }
+  if(session?.company?.id!==cid || session?.user!==user || !cloudTableAllowed(table)){
+    return {data:null,error:{message:'Workshop changed while loading'}};
+  }
+  const ids=cloudDeletes(cid,table), hidden=new Set(ids);
+  if(local.size && (missing || hidden.size)){
+    db[table]=db[table].filter(x=>!local.has(x) || (present.has(String(x.cloudId)) && !hidden.has(String(x.cloudId))));
+    if(typeof flushRows==='function') flushRows();
+  }
+  if(pending.size) db.settings.cloudDeletes[cid][table]=ids.filter(id=>!pending.has(id) || present.has(id));
+  return {data:data.filter(r=>!hidden.has(String(r.id))),error:null};
 }
 async function loadPurchasesFromCloud(){
   try{
     const sb = window.supabaseClient;
     if(!sb) return false;
-    const { data, error } = await loadCompanyPages(sb.from('purchases').select('*').order('purchase_date', { ascending: false }));
+    const { data, error } = await loadCompanyPages(sb.from('purchases').select('*',{count:'exact'}).order('purchase_date', { ascending: false }),'purchases');
     if(error){ console.warn('loadPurchases', error.message); return false; }
     if(!Array.isArray(data)) return false;
     const localWon = mergeByCompany('purchases', data.map(r => ({
@@ -217,18 +292,6 @@ async function upsertPurchaseCloud(p){
   }catch(e){ console.warn(e); markSyncError(p, e.message); }
 }
 
-async function deletePurchaseCloud(pid){
-  try{
-    const sb = window.supabaseClient;
-    if(!sb) return;
-    const local = db.purchases.find(x => x.id === pid);
-    const cloudId = local?.cloudId;
-    if(!cloudId) return;
-    const { error } = await sb.from('purchases').delete().eq('id', cloudId);
-    if(error) console.warn('deletePurchase', error.message);
-  }catch(e){ console.warn(e); }
-}
-
 // One customer <-> one cloud row, with every field of the customer card (review 12.12.2026, P1-12).
 function customerToRow(c){
   const meta={};
@@ -250,7 +313,7 @@ function customerFromRow(r){
 async function loadCustomersFromCloud(){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await loadCompanyPages(sb.from('customers').select('*'));
+    const {data,error}=await loadCompanyPages(sb.from('customers').select('*',{count:'exact'}),'customers');
     if(error||!Array.isArray(data)||!data.length) return false;
     const mapped=data.map(r=>customerFromRow(r)).filter(x=>x.name);
     if(mapped.length){ repushLocalWinners(mergeByCompany('customers', mapped), upsertCustomerCloud); return true; }
@@ -274,7 +337,7 @@ async function upsertCustomerCloud(c){
 async function loadInventoryFromCloud(){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await loadCompanyPages(sb.from('inventory').select('*'));
+    const {data,error}=await loadCompanyPages(sb.from('inventory').select('*',{count:'exact'}),'inventory');
     if(error||!Array.isArray(data)||!data.length) return false;
     const mapped=data.map(r=>({
       id:'inv_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||session?.company?.id||'de',
@@ -302,7 +365,7 @@ async function upsertInventoryCloud(item){
 async function loadVehiclesFromCloud(){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await loadCompanyPages(sb.from('vehicles').select('*'));
+    const {data,error}=await loadCompanyPages(sb.from('vehicles').select('*',{count:'exact'}),'vehicles');
     if(error||!Array.isArray(data)||!data.length) return false;
     const localWon = mergeByCompany('vehicles', data.map(r=>({
       id:'v_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
@@ -387,7 +450,7 @@ async function upsertVehicleCloud(v){
 async function loadRepairsFromCloud(){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await loadCompanyPages(sb.from('repairs').select('*'));
+    const {data,error}=await loadCompanyPages(sb.from('repairs').select('*',{count:'exact'}),'repairs');
     if(error||!Array.isArray(data)||!data.length) return false;
     const localWon = mergeByCompany('repairs', data.map(r=>({
       id:'r_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
@@ -421,7 +484,7 @@ async function upsertRepairCloud(r){
 async function loadAppointmentsFromCloud(){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await loadCompanyPages(sb.from('appointments').select('*'));
+    const {data,error}=await loadCompanyPages(sb.from('appointments').select('*',{count:'exact'}),'appointments');
     if(error||!Array.isArray(data)||!data.length) return false;
     const localWon = mergeByCompany('appointments', data.map(r=>{
       const meta=r.metadata||{};
@@ -572,9 +635,7 @@ function splitGross(total, rate){
   const net=Math.round(total/(1+rate/100)*100)/100;
   return {net, tax:Math.round((total-net)*100)/100, total:Math.round(total*100)/100};
 }
-async function deleteExpenseCloud(x){
-  try{ const sb=window.supabaseClient; if(!sb||!x||!x.cloudId) return; const {error}=await sb.from('expenses').delete().eq('id',x.cloudId); if(error) console.warn('deleteExpense',error.message); }catch(e){ console.warn(e); }
-}
+function deleteExpenseCloud(x){ return deleteCloudRow('expenses',x); }
 async function upsertExpenseCloud(x){
   try{
     const sb=window.supabaseClient; if(!sb) return;
@@ -593,7 +654,7 @@ async function upsertExpenseCloud(x){
 async function loadExpensesFromCloud(){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await loadCompanyPages(sb.from('expenses').select('*'));
+    const {data,error}=await loadCompanyPages(sb.from('expenses').select('*',{count:'exact'}),'expenses');
     if(error||!Array.isArray(data)||!data.length) return false;
     const localWon = mergeByCompany('expenses', data.map(r=>({
       id:'ex_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
@@ -653,7 +714,11 @@ async function retryPendingCloud(manual){
   if(!companyId) return;
   for(const [table, fn] of cloudSyncTables()){
     if(!cloudTableAllowed(table)) continue;
-    const pending = (db[table]||[]).filter(x => x.companyId===companyId && (!x.cloudId || x.syncError));
+    if(session?.company?.id!==companyId) return;
+    const deleted=new Set(cloudDeletes(companyId,table));
+    for(const id of deleted) await sendCloudDelete(companyId,table,id);
+    if(session?.company?.id!==companyId) return;
+    const pending = (db[table]||[]).filter(x => x.companyId===companyId && !deleted.has(String(x.cloudId)) && (!x.cloudId || x.syncError));
     const toRetry = manual ? pending : pending.filter(x => !['company','auth'].includes(classifySyncError(x.syncError)));
     await Promise.all(toRetry.map(rec => fn(rec).catch(e => console.warn('retryPendingCloud', table, e))));
   }
@@ -716,6 +781,7 @@ function pendingSyncCount(){
   if(!companyId) return 0;
   let n=0;
   for(const [table] of cloudSyncTables()){
+    n += cloudDeletes(companyId,table).length;
     n += (db[table]||[]).filter(x => x.companyId===companyId && (!x.cloudId || x.syncError)).length;
   }
   return n;

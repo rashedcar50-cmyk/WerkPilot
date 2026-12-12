@@ -160,6 +160,139 @@ module.exports=async function(assert, root){
     assert(!/\$\('#p_date'\)\.value \|\| new Date\(\)\.toISOString\(\)\.slice\(0,10\)/.test(ap), 'P2-06: purchase dates use the local day');
   }
 
+  /* ---- P1-13: two devices, offline delete, reload and a complete scoped pull ---- */
+  {
+    const tables=['customers','vehicles','repairs','appointments','inventory','purchases','expenses'];
+    const remote={}, deletes=[];
+    let offline=true, failRead=false, shortRead=false;
+    const client={from(table){
+      const filters={}; let deleting=false;
+      return {
+        delete(){ deleting=true; return this; }, eq(k,v){ filters[k]=v; return this; },
+        select(){ return this; }, order(){ return this; }, range(){ return this; },
+        then(ok){
+          const rows=remote[table].filter(r=>Object.keys(filters).every(k=>String(filters[k])===String(r[k])));
+          if(deleting){
+            if(offline) return ok({error:{message:'offline'}});
+            deletes.push([table,filters.company_id,filters.id].join(':'));
+            remote[table]=remote[table].filter(r=>!rows.includes(r));
+          } else if(failRead) return ok({error:{message:'failed read'},data:[]});
+          ok({data:shortRead?[]:rows,count:rows.length,error:null});
+        }
+      };
+    }};
+    const initial={settings:{},invoices:[{id:'bill',companyId:'w',number:'RE-1',cloudId:9}],archive:[{id:'locked',companyId:'w',cloudId:9,locked:true}],cashBooks:{w:{entries:[{seq:1}]}}};
+    for(const table of tables){
+      initial[table]=[{id:'here',companyId:'w',cloudId:1},{id:'other',companyId:'b',cloudId:1}];
+      remote[table]=['w','b'].map(company_id=>({company_id,id:1,name:'test'}));
+    }
+    const clone=x=>JSON.parse(JSON.stringify(x));
+    function device(db){
+      const s={db,session:{company:{id:'w'}},window:{supabaseClient:client},save:()=>{},console:{warn:()=>{}},
+        mergeByCompany:(k,rows)=>{ for(const r of rows) if(!db[k].some(x=>x.companyId===r.companyId && x.cloudId===r.cloudId)) db[k].push(r); }};
+      vm.runInNewContext(fn(read('js/core.js'),'cloudCompanyFilter')+'\n'+read('js/cloud.js'),s);
+      return s;
+    }
+    const a=device(clone(initial)), b=device(clone(initial));
+    const app=read('js/app.js');
+    assert(tables.slice(0,5).every(k=>[app,read('js/customers.js'),read('js/repairs.js')].some(src=>src.includes("rowDeleteButton('"+k+"'"))) &&
+      fn(app,'confirmRowDelete').includes('askConfirm('),'P1-13: all five screens offer a confirmed delete');
+    const pull=(s,k)=>s['load'+k[0].toUpperCase()+k.slice(1)+'FromCloud']();
+    const gone=s=>tables.every(k=>s.db[k].every(r=>r.companyId!=='w'||!r.cloudId) && s.db[k].some(r=>r.id==='other'));
+    assert(typeof a.deleteCloudRow==='function','P1-13: scoped delete operation exists');
+    if(a.deleteCloudRow){
+      for(const k of ['invoices','archive','cash_entries','cash_closings','cashBooks']){
+        await a.deleteCloudRow(k,a.db[k]?.[0] || a.db.cashBooks.w.entries[0]);
+      }
+      await a.deleteCloudRow('customers',a.db.customers[1]);
+      for(const k of tables) await a.deleteCloudRow(k,a.db[k][0]);
+      const restarted=device(clone(a.db));
+      for(const k of tables) await pull(restarted,k);
+      assert(gone(restarted) && restarted.pendingSyncCount()===7,'P1-13: offline deletes survive reload and cannot be re-merged');
+      offline=false;
+      await restarted.retryPendingCloud(true);
+      assert(deletes.length===7 && tables.every(k=>deletes.includes(k+':w:1') && remote[k].length===1 && remote[k][0].company_id==='b'),
+        'P1-13: retries target only the deleted workshop and cloud ID');
+      for(const k of tables) await pull(restarted,k);
+      await restarted.retryPendingCloud();
+      assert(deletes.length===7 && restarted.pendingSyncCount()===0,'P1-13: acknowledged deletes stop retrying');
+      assert(restarted.db.invoices[0].number==='RE-1' && restarted.db.archive[0].locked && restarted.db.cashBooks.w.entries.length===1,
+        'P1-13: financial records are never removed');
+      const late={id:'late',companyId:'w'};
+      a.db.inventory.push(late);
+      await a.deleteCloudRow('inventory',late);
+      late.cloudId=84; a.markSyncOk(late);
+      await Promise.resolve();
+      assert(deletes.includes('inventory:w:84'),'P1-13: deleting during the first insert also removes its late cloud ID');
+    }
+    remote.customers=[{id:1,company_id:'w',name:'test'}];
+    shortRead=true; await pull(b,'customers'); shortRead=false;
+    assert(b.db.customers.some(x=>x.id==='here'),'P1-13: a truncated response cannot remove cached rows');
+    remote.customers=[];
+    const loading=pull(b,'customers');
+    b.session.company.id='b'; await loading; b.session.company.id='w';
+    assert(b.db.customers.some(x=>x.id==='here'),'P1-13: changing workshop during a pull cannot prune the previous one');
+    b.session.user={cloudScoped:true,role:'manager'};
+    b.window.WP={CloudAuth:{loadMemberships:async()=>({ok:true,rows:[]})}};
+    await pull(b,'customers');
+    assert(b.db.customers.some(x=>x.id==='here'),'P1-13: empty results after membership loss do not erase local data');
+    b.window.WP.CloudAuth.loadMemberships=async()=>({ok:true,rows:[{company_id:'w',role:'manager',active:true}]});
+    b.db.customers.push({id:'local',companyId:'w'});
+    failRead=true; await pull(b,'customers'); failRead=false;
+    assert(b.db.customers.length===3,'P1-13: failed pulls cannot erase cached rows');
+    for(const k of tables){ remote[k]=remote[k].filter(r=>r.company_id!=='w'); await pull(b,k); }
+    assert(gone(b) && b.db.customers.some(r=>r.id==='local'),'P1-13: even an empty full pull removes remote deletions on device B but keeps unsynced rows');
+  }
+
+  /* ---- P1-14: each backup must prove its own copies ---- */
+  {
+    const sb={crypto:require('crypto').webcrypto,TextEncoder,TextDecoder,Uint8Array};
+    sb.window=sb; vm.runInNewContext(read('js/backup.js'),sb);
+    const BK=sb.WP.Backup, files=new Map(), receipt='w/einkauf/test.pdf';
+    let missing=false;
+    const client={storage:{from(bucket){ return {
+      async upload(path,bytes){
+        if(files.has(path)) return {error:{message:'The resource already exists'}};
+        files.set(path,Buffer.from(bytes)); return {error:null};
+      },
+      async download(path){
+        const bytes=bucket===BK.BUCKET_BACKUP ? files.get(path) : missing ? null : Buffer.from('receipt');
+        return bytes ? {data:{arrayBuffer:async()=>Uint8Array.from(bytes).buffer}} : {error:{message:'missing'}};
+      }
+    }; }}};
+    const db={vehicles:[{id:'v',companyId:'w',photo:'a'.repeat(25000)}],purchases:[{companyId:'w',receipt:'storage:'+receipt}]};
+    const built=BK.build(db,'w'), m=built.pack.manifest;
+    async function run(){ await BK.backupFiles(client,'w',built); await BK.seal(built.pack); }
+    await run(); await run();
+    assert(m.complete && m.files[0].sha256 && m.omitted[0].sha256,'P1-14: identical existing objects verify successfully');
+    const first=JSON.parse(JSON.stringify(built.pack));
+    const altered=JSON.parse(JSON.stringify(first));
+    altered.manifest.files[0].sha256='changed';
+    assert(!(await BK.verify(altered)).ok,'P1-14: the sealed manifest protects individual file hashes');
+    db.vehicles[0].photo='b'.repeat(25000);
+    const second=BK.build(db,'w');
+    await BK.backupFiles(client,'w',second); await BK.seal(second.pack);
+    const firstResult=await BK.restoreFiles(client,first), secondResult=await BK.restoreFiles(client,second.pack);
+    assert(firstResult.ok && secondResult.ok && first.vehicles[0].photo==='a'.repeat(25000) && second.pack.vehicles[0].photo==='b'.repeat(25000),
+      'P1-14: snapshots of a changed photo restore their own bytes');
+    files.set(receipt,Buffer.from('wrong')); files.set(m.omitted[0].path,Buffer.from('wrong picture'));
+    await run();
+    assert(!m.complete && !m.filesCopied && !m.files[0].sha256 && !m.omitted[0].sha256,
+      'P1-14: an existing object with different bytes cannot reuse an old successful hash');
+    assert(m.failed?.length===2 && m.failed.some(x=>x.path===receipt) && m.failed.some(x=>x.path===m.omitted[0].path),
+      'P1-14: manifest identifies both failed copies');
+    const partial=JSON.parse(JSON.stringify(built.pack));
+    assert(!(await BK.restoreFiles(client,partial)).ok && !partial.vehicles[0].photo,
+      'P1-14: restore never accepts an unverified picture from an incomplete snapshot');
+    files.clear(); await run();
+    assert(m.complete && m.failed?.length===0 && (await BK.verify(JSON.parse(JSON.stringify(built.pack)))).ok,
+      'P1-14: a clean retry clears failures and seals a verifiable manifest');
+    missing=true; await run();
+    assert(!m.complete && !m.files[0].sha256 && m.failed?.length===1,'P1-14: a failed source download clears the previous run’s receipt hash');
+    missing=false; built.blobs=[]; await run();
+    assert(!m.complete && m.failed?.some(x=>x.path===m.omitted[0].path),'P1-14: a missing picture cannot inherit a prior run’s success');
+  }
+
   /* ---- P1-03: issue once, change workshop settings, then print and export on another device ---- */
   {
     const seller={workshopName:'Old Seller',workshopBrand:'Old Brand',workshopAddress:'Old Road 1, 12345 Berlin',
