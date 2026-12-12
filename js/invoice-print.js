@@ -117,7 +117,7 @@ window.assignKdNr=assignKdNr;
 // different one on the document handed to the customer. All three call
 // sites now compute totals through this one function.
 function computeInvoiceTotals(lines, discount){
-  const rows=(lines||[]).map(ln=>({sum:Math.round(lineSum(ln)*100)/100, tax:Number(ln.tax||19), labor:isLaborLine(ln)}));
+  const rows=(lines||[]).map(ln=>({sum:Math.round(lineSum(ln)*100)/100, tax:taxRate(ln.tax), labor:isLaborLine(ln)}));
   const teile=Math.round(rows.filter(l=>!l.labor).reduce((s,l)=>s+l.sum,0)*100)/100;
   const leist=Math.round(rows.filter(l=>l.labor).reduce((s,l)=>s+l.sum,0)*100)/100;
   const disc=Number(discount||0);
@@ -134,6 +134,12 @@ function computeInvoiceTotals(lines, discount){
   const vat=Math.round((vat19+vat7+vatOther)*factor*100)/100;
   const total=Math.round((net+vat)*100)/100;
   return {teile,leist,net,vat,vat19s,vat7s,total};
+}
+// VAT rate of a line: 0 is a rate (0 %), only a missing value takes the default (review 12.12.2026, P1-01).
+function taxRate(v, dflt){
+  const d=(dflt===undefined||dflt===null||dflt==='')?19:Number(dflt);
+  if(v===undefined||v===null||v==='') return d;
+  const n=Number(v); return Number.isFinite(n)&&n>=0?n:d;
 }
 window.computeInvoiceTotals=computeInvoiceTotals;
 function deDate(d){
@@ -166,7 +172,7 @@ function invoiceModel(x){
       pos:i+1, sku:ln.sku||ln.number||'', name:printLineName(ln.name||ln.desc||''),
       kind: labor?'Arbeitsleistung':'Ersatzteil',
       qty:Number(ln.qty||1), price:Number(ln.price||0),
-      tax:Number(ln.tax||x.tax||19), sum:Math.round(lineSum(ln)*100)/100
+      tax:taxRate(ln.tax, x.tax), sum:Math.round(lineSum(ln)*100)/100
     };
   });
   const {teile,leist,net,vat,vat19s,vat7s,total}=computeInvoiceTotals(lines, x.discount);

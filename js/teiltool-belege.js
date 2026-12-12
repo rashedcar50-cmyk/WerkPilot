@@ -33,8 +33,9 @@
       notes:'Rechnungskorrektur (Erstattung) zu '+row.invoice.nr, receipt_url:'teiltool:'+digits(row.id)+'#K'+c.k, source:'teiltool'};
   }
   // What is still missing in the purchases (matched by invoice number, so a manual entry is not booked twice).
-  function plan(purchases, rows){
-    var have={}; (purchases||[]).forEach(function(p){ if(p.invoice_number) have[low(p.invoice_number)]=p; });
+  // cid: the open workshop. Purchases of other workshops on this device are not looked at (review 12.12.2026, P1-16).
+  function plan(purchases, rows, cid){
+    var have={}; (purchases||[]).forEach(function(p){ if(p.invoice_number && (!cid || p.companyId===cid)) have[low(p.invoice_number)]=p; });
     var add=[], corr=[], paid=[];
     (rows||[]).forEach(function(row){
       var p=purchaseOf(row); if(!p) return;
@@ -82,7 +83,7 @@
   async function sync(quiet){
     if(own()||!W.supabaseClient) return 0;
     var rows=state.rows||await load(); if(!rows) return 0;
-    var p=plan(db.purchases, rows), n=0;
+    var p=plan(db.purchases, rows, session.company.id), n=0, failed=0;
     p.add.forEach(function(x){ x.companyId=session.company.id; db.purchases.push(x); if(typeof upsertPurchaseCloud==='function') upsertPurchaseCloud(x); n++; });
     p.paid.forEach(function(x){ x.payment_status='paid'; if(typeof upsertPurchaseCloud==='function') upsertPurchaseCloud(x); n++; });
     for(var i=0;i<p.corr.length;i++){
@@ -90,8 +91,9 @@
         var o=await order(p.corr[i].row.id), d=(o.corrections||[]).find(function(c){ return c.k===p.corr[i].c.k; });
         var x=correctionOf(p.corr[i].row, p.corr[i].c, d); if(!x) continue;
         x.companyId=session.company.id; db.purchases.push(x); if(typeof upsertPurchaseCloud==='function') upsertPurchaseCloud(x); n++;
-      }catch(e){}
+      }catch(e){ failed++; console.warn('teiltool correction', e&&e.message); }
     }
+    if(failed && !quiet) toast(L(failed+' Korrektur(en) konnten nicht übernommen werden. Bitte später erneut versuchen.','تعذر إضافة '+failed+' تصحيح. حاول لاحقاً.'));
     if(n){ save(); if(typeof audit==='function') audit('teiltool.belege', String(n)); if(!quiet) toast(L(n+' Beleg(e) in Einkäufe übernommen.','أُضيف '+n+' مستند إلى المشتريات.')); }
     state.synced=Date.now();
     return n;

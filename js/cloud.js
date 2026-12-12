@@ -447,7 +447,7 @@ async function loadInvoicesFromCloud(){
         vehicleId:localIdForCloudId('vehicles', r.vehicle_id),
         customerId:localIdForCloudId('customers', r.customer_id),
         repairId:meta.repairLocalId||'', number:r.invoice_number||'', type:meta.type||'Rechnung',
-        parts:meta.parts||0, labor:meta.labor||0, discount:meta.discount||0, tax:meta.taxPercent||19,
+        parts:meta.parts||0, labor:meta.labor||0, discount:meta.discount||0, tax:(meta.taxPercent===undefined||meta.taxPercent===null||meta.taxPercent==='')?19:Number(meta.taxPercent),
         net:r.subtotal||0, total:r.total_amount||0, payment:meta.payment||'', paid,
         date:r.issue_date||'', updatedAt:r.updated_at||r.issue_date||'', lines: meta.lines||[],
         createdBy:r.created_by||'', updatedBy:r.updated_by||''
@@ -472,7 +472,7 @@ async function upsertInvoiceCloud(inv){
       issue_date:inv.date||new Date().toISOString().slice(0,10),
       subtotal:net, tax_amount:Math.max(total-net,0), total_amount:total,
       paid_amount: inv.paid?total:0,
-      metadata:Object.assign({type:inv.type||'Rechnung', parts:Number(inv.parts||0), labor:Number(inv.labor||0), discount:Number(inv.discount||0), taxPercent:Number(inv.tax||19), payment:inv.payment||'', repairLocalId:inv.repairId||'', lines:inv.lines||[]}, (window.WP&&WP.InvoiceLifecycle)?WP.InvoiceLifecycle.toMeta(inv):{}),
+      metadata:Object.assign({type:inv.type||'Rechnung', parts:Number(inv.parts||0), labor:Number(inv.labor||0), discount:Number(inv.discount||0), taxPercent:(inv.tax===undefined||inv.tax===null||inv.tax==='')?19:Number(inv.tax), payment:inv.payment||'', repairLocalId:inv.repairId||'', lines:inv.lines||[]}, (window.WP&&WP.InvoiceLifecycle)?WP.InvoiceLifecycle.toMeta(inv):{}),
       updated_at: syncedAt
     };
     if(inv.cloudId){
@@ -822,7 +822,7 @@ async function restoreWorkshopBackup(cid, backupId){
     if(typeof audit==='function') audit('workshop.restore', String(data.day));
     save(true);
     try{ syncAllCloud(true); }catch(e){}
-    return true;
+    return files.ok ? true : {partial:true, problems:files.problems};      // data is back, some documents/pictures are not
   }catch(e){ console.warn(e); return false; }
 }
 function syncAllCloud(manual){

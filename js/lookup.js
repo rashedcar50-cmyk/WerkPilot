@@ -406,7 +406,7 @@ function createInvoiceAuto(payload){
     name:String(l.name||l.desc||l.beschreibung||'').trim(),
     qty:Number(l.qty||l.menge||1)||1,
     price:Number(l.price||l.preis||0)||0,
-    tax:Number(l.tax||payload.tax||19)||19,
+    tax:taxRate(l.tax, payload.tax),
     kind:(l.kind==='labor'||l.kind==='Arbeitsleistung'||l.kind==='اجر'||l.kind==='أجور')?'labor':'parts'
   })).filter(l=>l.name||l.sku);
   if(!lines.length){
@@ -417,7 +417,7 @@ function createInvoiceAuto(payload){
   const veh=payload.vehicleId && typeof vehicleOf==='function' ? vehicleOf(payload.vehicleId) : null;
   const custId=payload.customerId || (veh&&veh.customerId) || '';
   const discount=Number(payload.discount||0)||0;
-  const tax=Number(payload.tax||19)||19;
+  const tax=taxRate(payload.tax);
   // Correctness fix (audit 2026-11-08): computeInvoiceTotals (js/invoice-print.js)
   // derives net/total per line's own tax rate, exactly like the editor's save
   // path and the print/preview path -- so this auto-created invoice books the
