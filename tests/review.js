@@ -160,61 +160,6 @@ module.exports=async function(assert, root){
     assert(!/\$\('#p_date'\)\.value \|\| new Date\(\)\.toISOString\(\)\.slice\(0,10\)/.test(ap), 'P2-06: purchase dates use the local day');
   }
 
-  /* ---- P2-01: every workshop and cash pull reads beyond the first 1000 rows ---- */
-  {
-    const calls={}, merged={};
-    const tse={serial:'test', counter:1, signature:'test', start:1, finish:2, txNumber:1};
-    const client={from(table){
-      let company, offset=0, end=999, after=0;
-      const order=[];
-      return {
-        select(){ return this; },
-        eq(k,v){ if(k==='company_id') company=v; return this; },
-        gt(k,v){ after=v; return this; },
-        order(k){ order.push(k); return this; },
-        range(a,b){ offset=a; end=b; return this; },
-        then(ok){
-          (calls[table] ||= []).push([company,offset,end,order.join('+')].join(':'));
-          const count=table==='cash_closings'?1000:2001;
-          const data=Array.from({length:Math.max(0,Math.min(end+1,count)-offset)},(_,i)=>{
-            const id=after+offset+i+1;
-            return {id,company_id:company,name:'test',seq:id,number:id,report:{number:id},tse,at:'2026-01-01'};
-          });
-          ok({data,error:null});
-        }
-      };
-    }};
-    const sb={console,window:{supabaseClient:client},session:{company:{id:'w'}},db:{vehicles:[]},
-      mergeByCompany:(table,rows)=>{ merged[table]=rows; }};
-    vm.createContext(sb);
-    vm.runInContext(fn(read('js/core.js'),'cloudCompanyFilter')+'\n'+read('js/cloud.js')+'\n'+read('js/cash.js'),sb);
-    sb.WP=sb.window.WP;
-    const pages=(table,key,n=3)=>calls[table]?.join()===Array.from({length:n},(_,i)=>'w:'+i*1000+':'+(i*1000+999)+':'+key).join();
-    for(const name of ['Customers','Vehicles','Inventory','Repairs','Purchases','Appointments','Invoices','Expenses']){
-      await sb['load'+name+'FromCloud']();
-      const table=name.toLowerCase(), rows=merged[table]||[];
-      assert(pages(table,table==='purchases'?'purchase_date+id':'id') && rows.length===2001 &&
-        rows.every((r,i)=>r.companyId==='w' && r.cloudId===i+1), 'P2-01: all scoped, ordered pages of '+table);
-    }
-    const C=sb.window.WP.Cash, book=C.newBook('w');
-    book.entries.push({seq:1}); book.sync={entries:1,closings:0};
-    const pulled=await C.pullCloud(client,book);
-    assert(pulled && pages('cash_entries','seq') && book.sync.entries===2002 &&
-      pages('cash_closings','number',2) && book.sync.closings===1000, 'P2-01: cash resumes at its cursor and reads the empty page after an exact multiple');
-  }
-
-  /* ---- P2-07: the offline shell includes a working local Supabase UMD before configuration ---- */
-  {
-    const html=read('index.html'), sw=read('sw.js');
-    const src=html.match(/<script src="([^"]*supabase[^"]*\.js)" defer><\/script>/)?.[1];
-    const local=src && !src.includes(':') && !src.startsWith('//') && html.indexOf(src)<html.indexOf('supabase-config.js');
-    const cache=vm.runInNewContext(sw.slice(0,sw.indexOf('self.addEventListener'))+'\nPRECACHE');
-    const browser={URL,Headers,Request,Response,fetch,AbortController,TextEncoder,TextDecoder,setTimeout,clearTimeout,console};
-    if(local && fs.existsSync(path.join(root,src))) vm.runInNewContext(read(src),browser);
-    assert(local && cache.includes('./'+src) && typeof browser.supabase?.createClient==='function',
-      'P2-07: Supabase loads locally from PRECACHE before supabase-config.js');
-  }
-
   /* ---- P1-03: issue once, change workshop settings, then print and export on another device ---- */
   {
     const seller={workshopName:'Old Seller',workshopBrand:'Old Brand',workshopAddress:'Old Road 1, 12345 Berlin',
@@ -277,5 +222,60 @@ module.exports=async function(assert, root){
     const child={...repl,replaces:unrelated.id};
     assert(family([{...orig,replacedBy:undefined},unrelated,child],child)==='u,i_cloud_c',
       'P1-04: a valid local ID takes precedence over a conflicting number');
+  }
+
+  /* ---- P2-01: every workshop and cash pull reads beyond the first 1000 rows ---- */
+  {
+    const calls={}, merged={};
+    const tse={serial:'test', counter:1, signature:'test', start:1, finish:2, txNumber:1};
+    const client={from(table){
+      let company, offset=0, end=999, after=0;
+      const order=[];
+      return {
+        select(){ return this; },
+        eq(k,v){ if(k==='company_id') company=v; return this; },
+        gt(k,v){ after=v; return this; },
+        order(k){ order.push(k); return this; },
+        range(a,b){ offset=a; end=b; return this; },
+        then(ok){
+          (calls[table] ||= []).push([company,offset,end,order.join('+')].join(':'));
+          const count=table==='cash_closings'?1000:2001;
+          const data=Array.from({length:Math.max(0,Math.min(end+1,count)-offset)},(_,i)=>{
+            const id=after+offset+i+1;
+            return {id,company_id:company,name:'test',seq:id,number:id,report:{number:id},tse,at:'2026-01-01'};
+          });
+          ok({data,error:null});
+        }
+      };
+    }};
+    const sb={console,window:{supabaseClient:client},session:{company:{id:'w'}},db:{vehicles:[]},
+      mergeByCompany:(table,rows)=>{ merged[table]=rows; }};
+    vm.createContext(sb);
+    vm.runInContext(fn(read('js/core.js'),'cloudCompanyFilter')+'\n'+read('js/cloud.js')+'\n'+read('js/cash.js'),sb);
+    sb.WP=sb.window.WP;
+    const pages=(table,key,n=3)=>calls[table]?.join()===Array.from({length:n},(_,i)=>'w:'+i*1000+':'+(i*1000+999)+':'+key).join();
+    for(const name of ['Customers','Vehicles','Inventory','Repairs','Purchases','Appointments','Invoices','Expenses']){
+      await sb['load'+name+'FromCloud']();
+      const table=name.toLowerCase(), rows=merged[table]||[];
+      assert(pages(table,table==='purchases'?'purchase_date+id':'id') && rows.length===2001 &&
+        rows.every((r,i)=>r.companyId==='w' && r.cloudId===i+1), 'P2-01: all scoped, ordered pages of '+table);
+    }
+    const C=sb.window.WP.Cash, book=C.newBook('w');
+    book.entries.push({seq:1}); book.sync={entries:1,closings:0};
+    const pulled=await C.pullCloud(client,book);
+    assert(pulled && pages('cash_entries','seq') && book.sync.entries===2002 &&
+      pages('cash_closings','number',2) && book.sync.closings===1000, 'P2-01: cash resumes at its cursor and reads the empty page after an exact multiple');
+  }
+
+  /* ---- P2-07: the offline shell includes a working local Supabase UMD before configuration ---- */
+  {
+    const html=read('index.html'), sw=read('sw.js');
+    const src=html.match(/<script src="([^"]*supabase[^"]*\.js)" defer><\/script>/)?.[1];
+    const local=src && !src.includes(':') && !src.startsWith('//') && html.indexOf(src)<html.indexOf('supabase-config.js');
+    const cache=vm.runInNewContext(sw.slice(0,sw.indexOf('self.addEventListener'))+'\nPRECACHE');
+    const browser={URL,Headers,Request,Response,fetch,AbortController,TextEncoder,TextDecoder,setTimeout,clearTimeout,console};
+    if(local && fs.existsSync(path.join(root,src))) vm.runInNewContext(read(src),browser);
+    assert(local && cache.includes('./'+src) && typeof browser.supabase?.createClient==='function',
+      'P2-07: Supabase loads locally from PRECACHE before supabase-config.js');
   }
 };
