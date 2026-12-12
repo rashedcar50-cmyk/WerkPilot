@@ -18,7 +18,7 @@
   function round2(n){ return Math.round(Number(n||0)*100)/100; }
   function neg(n){ var v=round2(-Number(n||0)); return v===0 ? 0 : v; }
 
-  function isStornoDoc(inv){ return !!inv && (inv.type==='Stornorechnung' || !!inv.stornoOf); }
+  function isStornoDoc(inv){ return !!inv && (inv.type==='Stornorechnung' || !!inv.stornoOf || !!inv.stornoOfNumber); }
   function isCancelled(inv){ return !!inv && inv.status==='storno'; }
   // Every invoice that carries a number has been issued. (A draft state
   // without a number comes with server-side numbering.)
@@ -29,13 +29,24 @@
   var VEHICLE_KEYS=['id','plate','vin','make','model','year','firstRegistration','kba','hsn','tsn','km','nextHu'];
   function pick(src, keys){ var o={}; if(!src) return o; keys.forEach(function(k){ if(src[k]!==undefined && src[k]!==null && src[k]!=='') o[k]=src[k]; }); return o; }
 
+  // The invoice date is a calendar date, independent of the viewing device's time zone.
+  function dueDateIso(issueDate, days){
+    var d=new Date(String(issueDate||'').slice(0,10)+'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate()+Number(days||0));
+    return isNaN(d.getTime()) ? '' : d.toISOString().slice(0,10);
+  }
+
   // Copy of the parties as they were when the invoice was issued.
-  function buildSnapshot(customer, vehicle, company, nowIso){
+  function buildSnapshot(customer, vehicle, company, nowIso, issueDate){
+    var frozenAt=nowIso || new Date().toISOString();
+    var seller=company ? JSON.parse(JSON.stringify(company)) : {};
+    seller.paymentDays=Number(seller.paymentDays||0);
     return {
-      frozenAt: nowIso || new Date().toISOString(),
+      frozenAt: frozenAt,
+      dueDate: dueDateIso(issueDate||frozenAt, seller.paymentDays),
       customer: pick(customer, CUSTOMER_KEYS),
       vehicle: pick(vehicle, VEHICLE_KEYS),
-      company: company ? JSON.parse(JSON.stringify(company)) : {}
+      company: seller
     };
   }
 
@@ -74,26 +85,58 @@
   // Correction = cancellation document + a NEW invoice with its own number
   // (owner, 29.11.2026). The three documents stay linked both ways, so that
   // opening any of them shows the others.
-  function isReplacementFor(template){ return !!template && isIssued(template) && isCancelled(template) && !isStornoDoc(template) && !template.replacedById; }
+  function isReplacementFor(template){ return !!template && isIssued(template) && isCancelled(template) && !isStornoDoc(template) && !template.replacedById && !template.replacedBy; }
   function replacementLinks(orig){ return { replaces: orig.id, replacesNumber: orig.number, replacesDate: orig.date||'' }; }
   function replacedMarks(newInv){ return { replacedBy: newInv.number, replacedById: newInv.id }; }
   // All documents that belong to one invoice: the first original, each
   // cancellation document and each replacement, oldest first.
   function relatedDocs(invoices, inv){
-    var all=invoices||[], byId={}; all.forEach(function(x){ if(x&&x.id) byId[x.id]=x; });
-    var root=inv, guard=0;
-    while(root && guard++<50){
-      var up=byId[root.stornoOf] || byId[root.replaces];
-      if(!up) break; root=up;
+    if(!inv) return [];
+    var all=(invoices||[]).filter(x=>x && (!inv.companyId || !x.companyId || x.companyId===inv.companyId));
+    var byId=new Map(), byNumber=new Map(), parents=new Map(), children=new Map();
+    all.forEach(function(x){
+      if(x.id) byId.set(x.id,x);
+      if(x.number && x.companyId===inv.companyId && x.companyId) byNumber.set(x.number,x);
+    });
+    function link(parent,child,field){
+      if(!parent || !child || parent===child || parents.has(child)) return;
+      if(parent.companyId && child.companyId && parent.companyId!==child.companyId) return;
+      parents.set(child,parent);
+      if(!children.has(parent)) children.set(parent,[]);
+      children.get(parent).push({child,field});
     }
-    var out=[], seen={};
-    (function walk(x){
-      if(!x || seen[x.id]) return; seen[x.id]=true; out.push(x);
-      all.forEach(function(y){ if(y && (y.stornoOf===x.id || y.replaces===x.id)) walk(y); });
-    })(root);
+    // Resolve both local directions before considering workshop-scoped numbers.
+    all.forEach(function(x){
+      link(byId.get(x.stornoOf),x,'stornoOfNumber');
+      link(byId.get(x.replaces),x,'replacesNumber');
+    });
+    all.forEach(function(x){
+      link(x,byId.get(x.stornoById),'stornoOfNumber');
+      link(x,byId.get(x.replacedById),'replacesNumber');
+    });
+    all.forEach(function(x){
+      if(!x.companyId || x.companyId!==inv.companyId) return;
+      link(byNumber.get(x.stornoOfNumber),x,'stornoOfNumber');
+      link(byNumber.get(x.replacesNumber),x,'replacesNumber');
+      link(x,byNumber.get(x.stornoBy),'stornoOfNumber');
+      link(x,byNumber.get(x.replacedBy),'replacesNumber');
+    });
+    var root=byId.get(inv.id)||inv, seen=new Set(), out=[];
+    while(parents.has(root) && !seen.has(root)){
+      seen.add(root); root=parents.get(root);
+    }
+    seen.clear();
+    (function walk(x,view){
+      if(seen.has(x)) return;
+      seen.add(x); out.push(view);
+      (children.get(x)||[]).forEach(function({child,field}){
+        // Supply missing role information to the preview without mutating stored invoices.
+        walk(child, child[field] ? child : Object.assign({},child,{[field]:x.number}));
+      });
+    })(root,root);
     return out;
   }
-  function docRole(x){ return isStornoDoc(x) ? 'storno' : (x.replaces ? 'replacement' : 'invoice'); }
+  function docRole(x){ return isStornoDoc(x) ? 'storno' : (x.replaces || x.replacesNumber ? 'replacement' : 'invoice'); }
 
   var META_KEYS=['stornoAt','stornoBy','stornoById','stornoOf','stornoOfNumber','stornoOfDate','serviceDate','km','auftrag','replaces','replacesNumber','replacesDate','replacedBy','replacedById','stornoRequest','lifecycle','draftAt','voidReason','voidAt','source'];
   // Fields that travel in the cloud row's metadata, so a second device
@@ -170,7 +213,7 @@
 
   WP.InvoiceLifecycle={ parseJob:parseJob, formatJob:formatJob, repairToLines:repairToLines, activeInvoiceForRepair:activeInvoiceForRepair,
     needsBilling:needsBilling, NO_INVOICE_REASONS:NO_INVOICE_REASONS, isStornoDoc:isStornoDoc, isCancelled:isCancelled, isIssued:isIssued, canCancel:canCancel,
-    buildSnapshot:buildSnapshot, isReplacementFor:isReplacementFor, replacementLinks:replacementLinks, replacedMarks:replacedMarks, relatedDocs:relatedDocs, docRole:docRole, buildStornoDoc:buildStornoDoc, cancelMarks:cancelMarks, toMeta:toMeta, fromMeta:fromMeta };
+    dueDateIso:dueDateIso, buildSnapshot:buildSnapshot, isReplacementFor:isReplacementFor, replacementLinks:replacementLinks, replacedMarks:replacedMarks, relatedDocs:relatedDocs, docRole:docRole, buildStornoDoc:buildStornoDoc, cancelMarks:cancelMarks, toMeta:toMeta, fromMeta:fromMeta };
 
   /* ---------------- glue to the app (browser only) ---------------- */
 
@@ -190,7 +233,7 @@
     var veh=(typeof vehicleOf==='function' && vehicleOf(inv.vehicleId)) || null;
     var cust=(db.customers||[]).find(function(c){ return c.id===inv.customerId; }) || (veh && (db.customers||[]).find(function(c){ return c.id===veh.customerId; })) || null;
     var company=(typeof workshopInfo==='function') ? workshopInfo() : {};
-    inv.snapshot=buildSnapshot(cust, veh, company, new Date().toISOString());
+    inv.snapshot=buildSnapshot(cust, veh, company, new Date().toISOString(), inv.date);
     return inv;
   };
 
