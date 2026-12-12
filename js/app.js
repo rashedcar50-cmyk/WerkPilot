@@ -1102,7 +1102,7 @@ function purchaseManualModal(){
     <div class="form-grid">
       <div class="field"><label>${t('supplier')}</label><input id="p_supplier" placeholder="z.B. carparts-cat.com"></div>
       <div class="field"><label>${t('invNum')}</label><input id="p_inv"></div>
-      <div class="field"><label>${t('date')}</label><input id="p_date" class="latnum" lang="de" inputmode="numeric" value="${new Date().toISOString().slice(0,10)}" placeholder="2026-09-01"></div>
+      <div class="field"><label>${t('date')}</label><input id="p_date" class="latnum" lang="de" inputmode="numeric" value="${todayISO()}" placeholder="2026-09-01"></div>
       <div class="field"><label>${t('total')}</label><input id="p_total" class="latnum" inputmode="decimal" lang="de" step="0.01" value="0"></div>
       <div class="field"><label>${db.settings.uiLang==='ar'?'ضريبة القيمة المضافة (من الإجمالي)':'Umsatzsteuer (im Betrag enthalten)'}</label>
         <select id="p_rate"><option value="19">19 %</option><option value="7">7 %</option><option value="0">0 %</option></select></div>
@@ -1126,7 +1126,7 @@ function purchaseManualModal(){
       companyId: session.company.id,
       supplier,
       invoice_number: $('#p_inv').value.trim(),
-      date: $('#p_date').value || new Date().toISOString().slice(0,10),
+      date: $('#p_date').value || todayISO(),
       total_amount: total,
       subtotal: splitGross(total, Number($('#p_rate').value)).net,
       tax_amount: splitGross(total, Number($('#p_rate').value)).tax,
@@ -1292,7 +1292,7 @@ async function scanPurchaseDocument(){
         supplier,
         invoice_number: ($('#p_inv')?.value || '').trim(),
         receipt_url: receiptUrl || '',
-        date: $('#p_date')?.value || new Date().toISOString().slice(0,10),
+        date: $('#p_date')?.value || todayISO(),
         subtotal: Number($('#p_sub')?.value) || 0,
         tax_amount: Number($('#p_tax')?.value) || 0,
         total_amount: total,
@@ -1434,7 +1434,7 @@ async function scanPurchaseDocument(){
         // املأ النموذج فوراً
         $('#p_supplier').value = ai.supplier_name || ai.supplier || '';
         $('#p_inv').value = ai.invoice_number || '';
-        $('#p_date').value = (ai.purchase_date || ai.date || new Date().toISOString().slice(0,10)).toString().slice(0,10);
+        $('#p_date').value = (ai.purchase_date || ai.date || todayISO()).toString().slice(0,10);
         $('#p_sub').value = parseNum(ai.subtotal);
         $('#p_tax').value = parseNum(ai.tax_amount);
         const total = parseNum(ai.total_amount) || (parseNum(ai.subtotal) + parseNum(ai.tax_amount));
@@ -1457,7 +1457,7 @@ async function scanPurchaseDocument(){
         // افتح النموذج يدوياً حتى لو فشل OCR
         formBox.classList.remove('hidden');
         if(saveBtn) saveBtn.disabled = false;
-        $('#p_date').value = new Date().toISOString().slice(0,10);
+        $('#p_date').value = todayISO();
       } finally {
         btnRead.disabled = false;
       }
@@ -1613,7 +1613,7 @@ const scanNum=v=>Number(String(v||'0').replace(',','.').replace(/[^\d.-]/g,''))|
 const expense={
 id:id('x'),
 companyId:session.company.id,
-date:ai.expense_date||new Date().toISOString().slice(0,10),
+date:ai.expense_date||todayISO(),
 note:ai.description||ai.supplier_name||t('expenseDefault'),
 amount:amount,
 category:ai.category||t('expenseDefault'),

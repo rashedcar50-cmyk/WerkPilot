@@ -470,7 +470,7 @@ async function upsertInvoiceCloud(inv){
       company_id:inv.companyId||'de', customer_id:customerCloudId, vehicle_id:vehicleCloudId,
       invoice_number:inv.number||'', status:inv.paid?'paid':'open',
       issue_date:inv.date||new Date().toISOString().slice(0,10),
-      subtotal:net, tax_amount:Math.max(total-net,0), total_amount:total,
+      subtotal:net, tax_amount:Math.round((total-net)*100)/100, total_amount:total,
       paid_amount: inv.paid?total:0,
       metadata:Object.assign({type:inv.type||'Rechnung', parts:Number(inv.parts||0), labor:Number(inv.labor||0), discount:Number(inv.discount||0), taxPercent:(inv.tax===undefined||inv.tax===null||inv.tax==='')?19:Number(inv.tax), payment:inv.payment||'', repairLocalId:inv.repairId||'', lines:inv.lines||[]}, (window.WP&&WP.InvoiceLifecycle)?WP.InvoiceLifecycle.toMeta(inv):{}),
       updated_at: syncedAt

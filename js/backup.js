@@ -155,7 +155,7 @@
   //   book (legal retention); the removed rows with a cloud id go into the guard so the sync does not bring them back.
   function apply(store, cid, pack, nowIso){
     var now=nowIso||new Date().toISOString(), removed={}, kept={invoices:0, archive:0};
-    var inPack={};
+    var inPack={}, prior=[];                                                     // prior: this device's version of invoices the snapshot also holds
     Object.keys(pack||{}).forEach(function(k){ if(!SKIP[k] && Array.isArray(pack[k])) inPack[k]=pack[k].filter(function(r){ return r && r.companyId===cid; }); });
     function same(a,b){ return (a.id && a.id===b.id) || (a.cloudId && a.cloudId===b.cloudId); }
     Object.keys(store).forEach(function(k){
@@ -164,7 +164,7 @@
       store[k].forEach(function(r){
         if(!(r && r.companyId===cid)){ keepRows.push(r); return; }
         var inSnap=snap.some(function(s){ return same(s,r); });
-        if(inSnap) return;                                                       // replaced by the snapshot's version below
+        if(inSnap){ if(k==='invoices') prior.push(r); return; }                  // replaced by the snapshot's version below
         if((k==='invoices' && isIssued(r)) || (k==='archive' && r.locked)){ keepRows.push(r); kept[k]++; return; }
         if(r.cloudId) gone.push(String(r.cloudId));
         // dropped
@@ -177,6 +177,15 @@
       inPack[k].forEach(function(r){
         var c=clone(r); c.updatedAt=now; delete c.syncError; delete c.syncPending;
         var i=store[k].findIndex(function(x){ return x && same(x,c); });
+        var cur=k==='invoices' ? prior.filter(function(x){ return same(x,c); })[0] : null;
+        if(cur){
+          // An issue or a cancellation that happened after the snapshot is never taken back (review 12.12.2026, P0-07).
+          if(isIssued(cur) && !isIssued(c)){ store[k].push(cur); kept.invoices++; return; }
+          if(cur.status==='storno' && c.status!=='storno'){
+            ['status','stornoAt','stornoBy','stornoById','stornoRequest','replacedBy','replacedById'].forEach(function(f){ if(cur[f]!==undefined) c[f]=cur[f]; });
+            kept.invoices++;
+          }
+        }
         if(i>=0) store[k][i]=c; else store[k].push(c);
       });
     });
