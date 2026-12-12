@@ -53,14 +53,14 @@ function printLineName(s){
     .trim();
 }
 window.printLineName=printLineName;
-function customerBlock(cust){
+function customerBlock(cust,w){
   const rawFirma=cust.companyName|| (cust.type==='company'?cust.name:'');
   const rawPerson=cust.contact|| (!rawFirma?cust.name:'');
   const firma=dePrintName(rawFirma);
   const person=dePrintName(rawPerson);
   const tax=cust.taxId||cust.ustId||'';
   return `<div class="rh-cust">
-    ${(typeof workshopInfo==='function')?(w=>`<div class="rh-sender" style="font-size:9.5px;color:#555;text-decoration:none;border-bottom:1px solid #999;display:inline-block;margin-bottom:6px;padding-bottom:1px">${esc(w.name)} · ${esc(w.address)}</div>`)(workshopInfo()):''}
+    <div class="rh-sender" style="font-size:9.5px;color:#555;text-decoration:none;border-bottom:1px solid #999;display:inline-block;margin-bottom:6px;padding-bottom:1px">${esc(w.name)} · ${esc(w.address)}</div>
     <div class="muted">Rechnungsempfänger</div>
     ${firma?`<div><b>${esc(firma)}</b></div>`:''}
     ${person?`<div>${esc(((typeof salutationText==='function'&&salutationText(cust))?salutationText(cust)+' ':'')+person)}</div>`:''}
@@ -157,7 +157,10 @@ window.payCode=payCode;
 function lineSum(ln){ return Number(ln.qty||1)*Number(ln.price||0); }
 function isLaborLine(ln){ if(ln.kind==='parts'||ln.kind==='قطعة'||ln.kind==='Ersatzteil') return false; if(ln.kind==='labor'||ln.kind==='اجر'||ln.kind==='أجور') return true; return /lohn|أجر|اجور|أجور|عمالة|arbeit|Arbeitswert|Leist/i.test(String(ln.name||ln.sku||ln.kind||'')); }
 function invoiceModel(x){
-  const w=workshopInfo();
+  // Seller as issued; a snapshot without seller data (older invoices) falls back to today's data.
+  const sc=x.snapshot&&x.snapshot.company;
+  const w=(sc && typeof sc==='object' && sc.name) ? {...sc} : workshopInfo();
+  if(w.logo && !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(w.logo)) w.logo='';
   // An issued invoice prints the parties it was issued with (snapshot),
   // not whatever the customer/vehicle card says today.
   const snap=x.snapshot||{};
@@ -181,9 +184,9 @@ function invoiceModel(x){
   const beleg=String(x.number||'').replace(/^RE-\d+-/,'') || x.number || '';
   const repair=(db.repairs||[]).find(r=>r.id===x.repairId) || (db.repairs||[]).filter(r=>r.vehicleId===x.vehicleId).slice(-1)[0];
   const auftrag=x.auftrag || (repair&&repair.number) || '';
-  const due=new Date(x.date||Date.now());
-  due.setDate(due.getDate()+Number(w.paymentDays||0));
-  return {w,cust,veh,filled,teile,leist,net,vat,vat19s,vat7s,total,kd,beleg,leistDate:deDate(x.serviceDate||x.date),dueDate:deDate(due),auftrag,repair,x};
+  const dueIso=snap.dueDate || window.WP.InvoiceLifecycle.dueDateIso(x.date,w.paymentDays);
+  const dueDate=dueIso ? deDate(dueIso+'T12:00:00') : '';
+  return {w,cust,veh,filled,teile,leist,net,vat,vat19s,vat7s,total,kd,beleg,leistDate:deDate(x.serviceDate||x.date),dueDate,dueIso,auftrag,repair,x};
 }
 // The last column shows the tax AMOUNT of the line (line sum x rate), not
 // the bare rate. If every line has the same rate, the rate stands once in
@@ -272,7 +275,7 @@ function buildWorkshopRechnung(x){
       ${(!x.stornoOf)?`<div class="rh-title" style="margin:8px 0 0;font-weight:700;font-size:20px">${x.lifecycle==='draft'&&!x.number?'ENTWURF – noch keine Rechnung (die Nummer wird beim Ausstellen vergeben)':(x.type==='Barverkauf'?'Barverkauf / Rechnung':'Rechnung')+' Nr. '+esc(x.number||'')}</div>`:''}
       ${x.stornoOf?`<div class="rh-storno" style="margin:6px 0 10px;font-weight:700;font-size:15px">Stornorechnung Nr. ${esc(x.number||'')} zur Rechnung Nr. ${esc(x.stornoOfNumber||'')}${x.stornoOfDate?' vom '+deDate(x.stornoOfDate):''}</div>`:''}
       ${x.status==='storno'?`<div class="rh-storno" style="margin:6px 0 10px;font-weight:700;font-size:15px;color:#a40000">STORNIERT${x.stornoBy?' durch Stornorechnung Nr. '+esc(x.stornoBy):''}${x.stornoAt?' am '+deDate(x.stornoAt):''}</div>`:''}
-      <div class="rh-grid">${customerBlock(cust)}<div class="rh-meta">${metaTbl(m)}</div></div>
+      <div class="rh-grid">${customerBlock(cust,w)}<div class="rh-meta">${metaTbl(m)}</div></div>
       ${posTable(m.filled)}${totBlock(m)}${thanks}</div></td></tr></tbody><tfoot><tr><td><div class="pg-space"></div></td></tr></tfoot></table>${footBlock(w)}</div>`;
 }
 

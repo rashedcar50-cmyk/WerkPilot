@@ -160,6 +160,70 @@ module.exports=async function(assert, root){
     assert(!/\$\('#p_date'\)\.value \|\| new Date\(\)\.toISOString\(\)\.slice\(0,10\)/.test(ap), 'P2-06: purchase dates use the local day');
   }
 
+  /* ---- P1-03: issue once, change workshop settings, then print and export on another device ---- */
+  {
+    const seller={workshopName:'Old Seller',workshopBrand:'Old Brand',workshopAddress:'Old Road 1, 12345 Berlin',
+      workshopSteuerNr:'TEST',workshopIban:'OLDIBAN',paymentDays:14};
+    const inv={id:'i',number:'RE-1',customerId:'c',date:'2026-12-24T23:30:00Z',lines:[{name:'Service',qty:1,price:100,tax:19}]};
+    const db={settings:{},customers:[{id:'c',name:'Test Buyer',address:'Test Road 2, 12345 Berlin'}],invoices:[inv]};
+    const sb={console,document:{},db,workshop:()=>seller,vehicleOf:()=>null,customerOfVehicle:()=>null,esc:x=>String(x??'')};
+    sb.window=sb; vm.createContext(sb);
+    for(const f of ['invoice-print','invoice-lifecycle','e-invoice']) vm.runInContext(read('js/'+f+'.js'),sb);
+    const L=sb.WP.InvoiceLifecycle;
+    sb.freezeInvoiceParties(inv);
+    inv.snapshot=L.fromMeta(JSON.parse(JSON.stringify(L.toMeta(inv)))).snapshot;
+    Object.assign(seller,{workshopName:'New Seller',workshopBrand:'New Brand',workshopAddress:'New Road 3, 12345 Berlin',workshopIban:'NEWIBAN',paymentDays:30});
+    const html=sb.buildWorkshopRechnung(inv), xml=sb.eInvoiceFor('i').xml||'';
+    assert(inv.snapshot.company.paymentDays===14 && inv.snapshot.dueDate==='2027-01-07', 'P1-03: freeze terms and calendar due date from invoice date, not the clock');
+    assert(html.includes('Old Brand') && html.includes('Old Seller · Old Road') && html.includes('OLDIBAN') &&
+      html.includes('7.1.2027') && !/New Seller|New Brand|New Road|NEWIBAN/.test(html), 'P1-03: original letterhead, sender line, footer and due date on reprint');
+    assert(xml.includes('Old Seller') && xml.includes('OLDIBAN') && xml.includes('20270107') && !xml.includes('NEWIBAN'),
+      'P1-03: XML uses the same frozen seller and due date');
+    inv.snapshot.dueDate='2027-01-08';
+    assert(sb.invoiceModel(inv).dueDate==='8.1.2027' && sb.eInvoiceFor('i').xml?.includes('20270108'),
+      'P1-03: an explicit saved deadline takes precedence over recomputing from terms');
+    delete inv.snapshot.dueDate;
+    assert(sb.invoiceModel(inv).dueDate==='7.1.2027' && sb.eInvoiceFor('i').xml?.includes('20270107'),
+      'P1-03: older snapshots derive the deadline from saved paymentDays');
+    inv.snapshot.company.paymentDays=0;
+    assert(sb.buildWorkshopRechnung(inv).includes('Zahlbar sofort') && sb.eInvoiceFor('i').xml?.includes('Zahlbar sofort'),
+      'P1-03: zero days stays immediate after a change of terms');
+    delete inv.snapshot;
+    assert(sb.invoiceModel(inv).w.name==='New Seller' && sb.eInvoiceFor('i').xml?.includes('20270123'),
+      'P1-03: invoices without snapshots still use current workshop settings');
+  }
+
+  /* ---- P1-04: cloud IDs change, invoice numbers stay stable inside a workshop ---- */
+  {
+    const sb={window:{}}; vm.runInNewContext(read('js/invoice-lifecycle.js'),sb);
+    const L=sb.window.WP.InvoiceLifecycle;
+    const a={id:'a',companyId:'w',number:'RE-1'}, b=L.buildStornoDoc(a,'ST-1','2026-12-01','b');
+    const c={id:'c',companyId:'w',number:'RE-2',...L.replacementLinks(a)};
+    Object.assign(a,L.cancelMarks(b,'2026-12-01'),L.replacedMarks(c));
+    const cloud=[a,b,c].map(x=>({id:'i_cloud_'+x.id,companyId:'w',number:x.number,...L.fromMeta(JSON.parse(JSON.stringify(L.toMeta(x))))}));
+    const other=[a,b,c].map(x=>({...x,companyId:'other'}));
+    const family=(rows,x)=>L.relatedDocs([...other,...rows],x).map(d=>d.id).join();
+    const expected='i_cloud_a,i_cloud_b,i_cloud_c';
+    assert(cloud.every(x=>family(cloud,x)===expected),'P1-04: every document opens the same family without following another workshop’s IDs or numbers');
+    const [orig,st,repl]=cloud;
+    const forward=[orig,{...st,stornoOf:undefined},{...repl,replaces:undefined}];
+    forward[0]={id:orig.id,companyId:'w',number:orig.number};
+    assert(forward.every(x=>family(forward,x)===expected),'P1-04: stornoOfNumber and replacesNumber work without reverse links');
+    assert(L.docRole(forward[1])==='storno' && L.docRole(forward[2])==='replacement',
+      'P1-04: number-only links retain cancellation and replacement roles');
+    const reverse=[orig,...[st,repl].map(({id,companyId,number})=>({id,companyId,number}))];
+    assert(reverse.every(x=>family(reverse,x)===expected),'P1-04: stornoBy and replacedBy alone also connect the family');
+    assert(L.relatedDocs(reverse,orig).map(d=>L.docRole(d)).join()==='invoice,storno,replacement' && !reverse[1].stornoOfNumber,
+      'P1-04: infer roles from the original without rewriting stored rows');
+    const unrelated={id:'u',companyId:'w',number:'RE-3'};
+    const reverseId={...unrelated,replacedById:repl.id};
+    assert(family([orig,reverseId,repl],repl)==='u,i_cloud_c',
+      'P1-04: a reverse local ID also takes precedence over stale number links');
+    const child={...repl,replaces:unrelated.id};
+    assert(family([{...orig,replacedBy:undefined},unrelated,child],child)==='u,i_cloud_c',
+      'P1-04: a valid local ID takes precedence over a conflicting number');
+  }
+
   /* ---- P2-01: every workshop and cash pull reads beyond the first 1000 rows ---- */
   {
     const calls={}, merged={};
@@ -251,5 +315,11 @@ module.exports=async function(assert, root){
       assert(old.name==='Alt' && old.phone==='1' && !('taxId' in old) && !('kdNr' in old), 'P1-12: an old cloud row without the new fields does not wipe what a device already knows');
     }
     assert(/customerFromRow\(r\)/.test(fn(cl,'loadCustomersFromCloud')) && /customerToRow\(c\)/.test(fn(cl,'upsertCustomerCloud')), 'P1-12: load and save use the full mapping');
+  }
+  /* ---- P1-03 (review of the Codex change): an old snapshot without seller data does not print an empty seller ---- */
+  {
+    const ip=read('js/invoice-print.js'), ei=read('js/e-invoice.js');
+    assert(/const w=\(sc && typeof sc==='object' && sc\.name\) \? \{\.\.\.sc\} : workshopInfo\(\);/.test(ip), 'P1-03: invoiceModel takes the seller from the snapshot only when the snapshot has one');
+    assert(/\(snap\.company && snap\.company\.name\) \? snap\.company : workshopInfo\(\)/.test(ei), 'P1-03: the e-invoice does the same');
   }
 };

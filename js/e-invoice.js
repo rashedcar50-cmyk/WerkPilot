@@ -161,11 +161,10 @@
     if(!inv) return {ok:false, errors:['Rechnung nicht gefunden']};
     var m=typeof invoiceModel==='function' ? invoiceModel(inv) : null;
     var snap=inv.snapshot||{};
-    var seller=(snap.company && Object.keys(snap.company).length) ? snap.company : workshopInfo();
+    var seller=m ? m.w : ((snap.company && snap.company.name) ? snap.company : workshopInfo());
     var buyer=(m&&m.cust) || snap.customer || {};
-    var dueIso='';
-    var days=Number((workshopInfo()||{}).paymentDays||0);
-    if(days>0 && inv.date){ var d=new Date(String(inv.date).slice(0,10)+'T12:00:00'); d.setDate(d.getDate()+days); dueIso=d.toISOString().slice(0,10); }
+    var dueIso=Number(seller.paymentDays)>0
+      ? (m ? m.dueIso : snap.dueDate || WP.InvoiceLifecycle.dueDateIso(inv.date,seller.paymentDays)) : '';
     return build(inv, seller, buyer, {
       isLabor: typeof isLaborLine==='function' ? isLaborLine : undefined,
       dueDate: dueIso, printedTotal: m ? m.total : inv.total,
