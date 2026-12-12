@@ -63,7 +63,7 @@ begin
   end if;
   if coalesce(md ->> 'stornoOf','') <> '' or coalesce(o.invoice_number,'') = '' then raise exception 'NOT_FOUND'; end if;
   n := public.next_document_number(p_company, 'ST', p_year, p_request, 1);
-  num := 'ST-' || p_prefix || '-' || p_year || '-' || lpad(n::text, 4, '0');
+  num := 'ST-' || p_prefix || '-' || p_year || '-' || lpad(n::text, greatest(4, length(n::text)), '0');
   insert into public.invoices (company_id, customer_id, vehicle_id, invoice_number, status, issue_date,
                                subtotal, tax_amount, total_amount, paid_amount, metadata, updated_at)
   values (o.company_id, o.customer_id, o.vehicle_id, num, 'paid', at_ts::date,

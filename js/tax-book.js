@@ -37,7 +37,7 @@
         var c=totalsOf(x.lines, x.discount); net=c.net; vat19=c.vat19s||0; vat7=c.vat7s||0; vat=c.vat; total=c.total;
         // Net per VAT rate (the base ELSTER asks for), with the invoice discount spread over the lines.
         var raw=0, r19=0, r7=0;
-        x.lines.forEach(function(l){ var s=Number(l.qty||1)*Number(l.price||0), tx=Number(l.tax||x.tax||19); raw+=s; if(tx===19) r19+=s; else if(tx===7) r7+=s; });
+        x.lines.forEach(function(l){ var s=Number(l.qty||1)*Number(l.price||0), tx=(l.tax===undefined||l.tax===null||l.tax==='')?((x.tax===undefined||x.tax===null||x.tax==='')?19:Number(x.tax)):Number(l.tax); raw+=s; if(tx===19) r19+=s; else if(tx===7) r7+=s; });
         var f=raw!==0?net/raw:1; net19=r19*f; net7=r7*f;
       } else {
         total=Number(x.total||0); var rate=Number(x.tax==null?19:x.tax);

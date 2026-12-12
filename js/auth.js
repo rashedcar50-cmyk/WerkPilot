@@ -63,11 +63,12 @@
   // Workshop names come from the login's own metadata (see workshop-admin).
   async function loadMemberships(){
     const sb = client();
-    if(!sb) return {rows:[], companies:[]};
+    if(!sb) return {ok:false, rows:[], companies:[]};
     try{
       const m = await sb.from('company_memberships').select('company_id,role,active');
-      return {rows:(m && m.data) || [], companies:[]};
-    }catch(e){ return {rows:[], companies:[]}; }
+      if(!m || m.error || !Array.isArray(m.data)) return {ok:false, rows:[], companies:[]};   // failed is not "no memberships"
+      return {ok:true, rows:m.data, companies:[]};
+    }catch(e){ return {ok:false, rows:[], companies:[]}; }
   }
 
   async function signOutCloud(){

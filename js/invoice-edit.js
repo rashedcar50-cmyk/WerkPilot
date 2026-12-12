@@ -17,7 +17,7 @@ function importHenryArticles(text){
       if(v>0){ price=v; break; }
     }
     rememberKatyArticle({sku,name,price});
-    let inv=(db.inventory||[]).find(x=>String(x.sku||'').toUpperCase()===sku.toUpperCase());
+    let inv=(db.inventory||[]).find(x=>x.companyId===session.company.id && String(x.sku||'').toUpperCase()===sku.toUpperCase());
     if(!inv){
       inv={id:id('n'),companyId:session.company.id,sku,name,qty:0,buy:price,sell:price,minQty:3};
       db.inventory.push(inv);
@@ -34,19 +34,21 @@ function lookupKatyArticle(sku){
   sku=String(sku||'').trim();
   if(!sku) return null;
   const up=sku.toUpperCase();
-  const inv=(db.inventory||[]).find(x=>String(x.sku||'').toUpperCase()===up || String(x.name||'').toUpperCase()===up);
+  const cid=session.company.id;                                              // stock, memory and old invoices of the open workshop only
+  const inv=(db.inventory||[]).find(x=>x.companyId===cid && (String(x.sku||'').toUpperCase()===up || String(x.name||'').toUpperCase()===up));
   if(inv) return {sku:inv.sku||sku,name:inv.name,qty:1,price:Number(inv.sell||inv.buy||0),source:'stock'};
-  const cache=(db.katyCache||[]).find(x=>String(x.sku||'').toUpperCase()===up);
+  const cache=(db.katyCache||[]).find(x=>x.companyId===cid && String(x.sku||'').toUpperCase()===up);
   if(cache) return {sku:cache.sku,name:cache.name,qty:1,price:Number(cache.price||0),source:'Katy'};
-  const fromInv=(db.invoices||[]).flatMap(i=>i.lines||[]).find(l=>String(l.sku||'').toUpperCase()===up);
+  const fromInv=(db.invoices||[]).filter(i=>i.companyId===cid).flatMap(i=>i.lines||[]).find(l=>String(l.sku||'').toUpperCase()===up);
   if(fromInv) return {sku:fromInv.sku,name:fromInv.name,qty:1,price:Number(fromInv.price||0),source:'invoice'};
   return null;
 }
 function rememberKatyArticle(art){
   if(!art||!art.sku) return;
   db.katyCache=db.katyCache||[];
-  const i=db.katyCache.findIndex(x=>String(x.sku).toUpperCase()===String(art.sku).toUpperCase());
-  const row={sku:art.sku,name:art.name,price:Number(art.price||0),ts:Date.now()};
+  const cid=session.company.id;
+  const i=db.katyCache.findIndex(x=>x.companyId===cid && String(x.sku).toUpperCase()===String(art.sku).toUpperCase());
+  const row={companyId:cid,sku:art.sku,name:art.name,price:Number(art.price||0),ts:Date.now()};
   if(i>=0) db.katyCache[i]=row; else db.katyCache.unshift(row);
   db.katyCache=db.katyCache.slice(0,400);
   save();
@@ -240,7 +242,7 @@ function addInvoiceRow(data){
     <td class="n" data-l="${t('colQty')}"><div class="qty-step"><button type="button" class="q-btn" data-q="-1" tabindex="-1" aria-label="−">−</button><input class="c-qty latnum" inputmode="decimal" lang="de" value="${Number(d.qty)}"><button type="button" class="q-btn" data-q="1" tabindex="-1" aria-label="+">+</button></div></td>
     <td class="n" data-l="${t('unitNet')}"><input class="c-price latnum" inputmode="decimal" lang="de" value="${Number(d.price)}"></td>
     <td class="c-sum n" data-l="${t('sumNet')}">${(Number(d.qty||0)*Number(d.price||0)).toLocaleString('de-DE',{minimumFractionDigits:2})}</td>
-    <td class="n c-vatcell" data-l="${t('colVat')}"><button type="button" class="c-vat" title="${t('taxPct')}"></button><input class="c-tax latnum" inputmode="decimal" lang="de" value="${Number(d.tax||19)}" hidden></td>
+    <td class="n c-vatcell" data-l="${t('colVat')}"><button type="button" class="c-vat" title="${t('taxPct')}"></button><input class="c-tax latnum" inputmode="decimal" lang="de" value="${taxRate(d.tax)}" hidden></td>
     <td class="x"><button type="button" class="c-del" title="${t('del')}" aria-label="${t('del')}">×</button></td>`;
   tb.appendChild(tr);
   if(d.buy!=null && d.buy!=='' && Number.isFinite(Number(d.buy))) tr.dataset.buy=String(Number(d.buy));

@@ -322,8 +322,9 @@ function mergeDbInto(mine, theirs){
   });
   if(Array.isArray(theirs.katyCache)){
     mine.katyCache=mine.katyCache||[];
-    const have=new Set(mine.katyCache.map(x=>String(x.sku).toUpperCase()));
-    theirs.katyCache.forEach(x=>{ if(x && x.sku && !have.has(String(x.sku).toUpperCase())){ mine.katyCache.push(x); changed++; } });
+    const kk=x=>String(x.companyId||'')+'|'+String(x.sku).toUpperCase();
+    const have=new Set(mine.katyCache.map(kk));
+    theirs.katyCache.forEach(x=>{ if(x && x.sku && !have.has(kk(x))){ mine.katyCache.push(x); changed++; } });
   }
   if(theirs.settings && typeof theirs.settings==='object'){
     mine.settings=mine.settings||{};
@@ -420,7 +421,7 @@ function audit(action,detail=''){db.audit.unshift({id:id('a'),ts:new Date().toIS
 function resolveCloudProfile(email){
   const key=String(email||'').trim().toLowerCase();
   if(!db.cloudUsers) db.cloudUsers={};
-  if(!db.cloudUsers[key]) db.cloudUsers[key]={name:email, role:'developer'};
+  if(!db.cloudUsers[key]) db.cloudUsers[key]={name:email, role:'none'};       // rights come from the membership only (settleMemberships)
   return {email:key, name:db.cloudUsers[key].name, role:db.cloudUsers[key].role};
 }
 function companyRows(name){
@@ -468,10 +469,32 @@ function applyCloudMemberships(profile, rows, meta, companies){
   });
   return profile;
 }
+// What a login may open (review 12.12.2026, P0-01). m is the answer of WP.CloudAuth.loadMemberships(), or null
+// after the time limit. Only memberships the server confirmed count: 'ok' (confirmed now), 'cached' (no answer
+// now, the list confirmed at the last login on this device is used), 'none' (the server says: no active
+// membership) and 'unknown' (no answer and nothing confirmed before). 'none' and 'unknown' open no workshop.
+function settleMemberships(profile, m, meta){
+  if(!db.cloudUsers) db.cloudUsers={};
+  const cu=db.cloudUsers[profile.email]||(db.cloudUsers[profile.email]={name:profile.email, role:'none'});
+  const active=rows=>(rows||[]).filter(r=>r && r.active!==false && r.company_id);
+  const deny=()=>{ profile.cloudScoped=true; profile.companies=[]; profile.roles={}; profile.role='none'; };
+  if(m && m.ok!==false && Array.isArray(m.rows)){
+    const act=active(m.rows);
+    cu.memberships=act.map(r=>({company_id:String(r.company_id), role:r.role||'manager', active:true}));
+    if(!act.length){ deny(); return 'none'; }
+    applyCloudMemberships(profile, act, meta, m.companies);
+    return 'ok';
+  }
+  const kept=active(cu.memberships);
+  if(kept.length){ applyCloudMemberships(profile, kept, meta, []); return 'cached'; }
+  deny(); return 'unknown';
+}
 function roleForCompany(profile, cid){
   const ok=['developer','manager','office','accountant','mechanic','warehouse'];
   const r=profile&&profile.roles&&profile.roles[cid];
-  return ok.includes(r)?r:(profile&&profile.role);
+  if(ok.includes(r)) return r;
+  if(r || (profile&&profile.cloudScoped)) return 'none';                    // unknown role or no membership for this workshop
+  return profile&&profile.role;
 }
 function visibleCompanies(){
   const u=session?.user;
@@ -529,7 +552,7 @@ function upsertRow(key, incoming){
     if(incoming.cloudId && l.cloudId===incoming.cloudId) return true;
     if(incoming.number && l.number && incoming.number===l.number && (l.companyId||cid)===(incoming.companyId||cid)) return true;
     if(incoming.vin && l.vin && incoming.vin===l.vin && (l.companyId||cid)===(incoming.companyId||cid)) return true;
-    if(incoming.invoice_number && l.invoice_number && incoming.invoice_number===l.invoice_number && l.supplier===incoming.supplier) return true;
+    if(incoming.invoice_number && l.invoice_number && incoming.invoice_number===l.invoice_number && l.supplier===incoming.supplier && (l.companyId||cid)===(incoming.companyId||cid)) return true;
     if(incoming.sku && l.sku && incoming.sku===l.sku && (l.companyId||cid)===(incoming.companyId||cid)) return true;
     return l.id===incoming.id;
   });
@@ -549,6 +572,7 @@ function upsertRow(key, incoming){
   } else {
     list[idx]=Object.assign({}, local, incoming, {id:local.id, cloudId:local.cloudId||incoming.cloudId});
   }
+  if(local.companyId) list[idx].companyId=local.companyId;                  // a merge never moves a row to another workshop
   return localWon ? list[idx] : null;
 }
 function cloudCompanyFilter(query){

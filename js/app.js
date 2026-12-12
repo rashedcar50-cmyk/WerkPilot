@@ -120,17 +120,28 @@ async function completeLogin(user){
   const startPage=(location.search.match(/[?&]page=([a-z]+)/)||[])[1]||'dashboard';
   const profile=resolveCloudProfile(user.email);
   // Which workshops does this login belong to? (see applyCloudMemberships)
+  // Only a membership the server confirmed opens a workshop (settleMemberships in core.js).
+  let m=null;
   try{
-    if(window.WP && WP.CloudAuth && WP.CloudAuth.loadMemberships){
-      const m=await Promise.race([WP.CloudAuth.loadMemberships(), new Promise(r=>setTimeout(()=>r(null),6000))]);
-      if(m) applyCloudMemberships(profile, m.rows, user.user_metadata, m.companies);
-    }
-  }catch(e){}
-  // Reopen the workshop that was open last (e.g. when the Teiltool cart
-  // opens the app in a new tab), not always the first one.
+    if(window.WP && WP.CloudAuth && WP.CloudAuth.loadMemberships)
+      m=await Promise.race([WP.CloudAuth.loadMemberships(), new Promise(r=>setTimeout(()=>r(null),6000))]);
+  }catch(e){ m=null; }
+  const access=settleMemberships(profile, m, user.user_metadata);
   session={user:profile, company:null, page:startPage};
   const vis=visibleCompanies();
-  session.company=vis.find(c=>c.id===db.settings.lastCompanyId)||vis[0]||db.companies[0];
+  if(access==='none'||access==='unknown'||!vis.length){
+    session=null; window._wpLoginBusy=false; save();
+    try{ await WP.CloudAuth.signOutCloud(); }catch(e){}
+    const ar=db.settings.uiLang==='ar';
+    const msg=access==='none' ? (ar?'هذا الحساب غير مرتبط بأي ورشة فعّالة.':'Dieses Konto gehört zu keiner aktiven Werkstatt.')
+                              : (ar?'تعذر التحقق من عضوية الورشة. تحقق من الإنترنت وحاول مجدداً.':'Die Werkstatt-Zugehörigkeit konnte nicht geprüft werden. Bitte Internet prüfen und erneut anmelden.');
+    const le=document.getElementById('loginErr'); if(le) le.textContent=msg;
+    if(typeof toast==='function') toast(msg);
+    return;
+  }
+  // Reopen the workshop that was open last (e.g. when the Teiltool cart
+  // opens the app in a new tab), not always the first one.
+  session.company=vis.find(c=>c.id===db.settings.lastCompanyId)||vis[0];
   profile.role=roleForCompany(profile, session.company.id);
   window._wpLoginBusy=false;
   audit('login');
@@ -1823,7 +1834,7 @@ async function cloudBackupsModal(){
       modal(T('Sicherung wiederherstellen','استرجاع النسخة'),`<div class="alert">${T('Alle Daten dieser Werkstatt auf diesem Gerät werden durch den Stand der Sicherung ersetzt. Der jetzige Stand wird vorher als Datei heruntergeladen.','كل بيانات هذه الورشة على هذا الجهاز ستُستبدل بحالة النسخة. الحالة الحالية تُنزَّل كملف قبل ذلك.')}</div>
         <p><b>${esc(new Date(b.taken_at).toLocaleString('de-DE'))}</b> · ${backupCountsTotal(b.counts)} ${T('Datensätze','سجلات')}</p>`,async()=>{
         const ok=await restoreWorkshopBackup(cid,b.id); closeModal();
-        toast(ok?T('Wiederhergestellt.','تم الاسترجاع.'):T('Die Wiederherstellung hat nicht geklappt. Es wurde nichts geändert.','فشل الاسترجاع. لم يتغير شيء.'));
+        toast(ok&&ok.partial?T('Daten wiederhergestellt, aber '+ok.problems.length+' Dokument(e)/Bild(er) konnten nicht zurückgeholt werden.','تم استرجاع البيانات، لكن تعذر استرجاع '+ok.problems.length+' مستند/صورة.'):ok?T('Wiederhergestellt.','تم الاسترجاع.'):T('Die Wiederherstellung hat nicht geklappt. Es wurde nichts geändert.','فشل الاسترجاع. لم يتغير شيء.'));
         if(ok) render();
       },T('Wiederherstellen','استرجاع'));
     });

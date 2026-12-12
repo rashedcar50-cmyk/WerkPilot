@@ -230,7 +230,7 @@
       var draft=buildStornoDoc(inv, '', now, id('i'));
       if(!draft) return {error:'NOT_POSSIBLE'};
       if(sb && inv.cloudId && N){
-        var meta=Object.assign({type:'Stornorechnung', lines:draft.lines, taxPercent:Number(draft.tax||19), payment:draft.payment||''}, toMeta(draft));
+        var meta=Object.assign({type:'Stornorechnung', lines:draft.lines, taxPercent:(draft.tax===undefined||draft.tax===null||draft.tax==='')?19:Number(draft.tax), payment:draft.payment||''}, toMeta(draft));
         var r=await N.cancelOnServer(sb, {company:inv.companyId, original:inv.cloudId, request:inv.stornoRequest, year:year, prefix:prefix, doc:meta});
         if(r.ok){
           draft.number=r.number; draft.cloudId=r.id; draft.numberSource='server'; draft.date=r.at||now; draft.updatedAt=r.at||now;
