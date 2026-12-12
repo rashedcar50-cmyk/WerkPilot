@@ -316,4 +316,10 @@ module.exports=async function(assert, root){
     }
     assert(/customerFromRow\(r\)/.test(fn(cl,'loadCustomersFromCloud')) && /customerToRow\(c\)/.test(fn(cl,'upsertCustomerCloud')), 'P1-12: load and save use the full mapping');
   }
+  /* ---- P1-03 (review of the Codex change): an old snapshot without seller data does not print an empty seller ---- */
+  {
+    const ip=read('js/invoice-print.js'), ei=read('js/e-invoice.js');
+    assert(/const w=\(sc && typeof sc==='object' && sc\.name\) \? \{\.\.\.sc\} : workshopInfo\(\);/.test(ip), 'P1-03: invoiceModel takes the seller from the snapshot only when the snapshot has one');
+    assert(/\(snap\.company && snap\.company\.name\) \? snap\.company : workshopInfo\(\)/.test(ei), 'P1-03: the e-invoice does the same');
+  }
 };

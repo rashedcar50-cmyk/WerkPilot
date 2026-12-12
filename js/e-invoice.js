@@ -161,7 +161,7 @@
     if(!inv) return {ok:false, errors:['Rechnung nicht gefunden']};
     var m=typeof invoiceModel==='function' ? invoiceModel(inv) : null;
     var snap=inv.snapshot||{};
-    var seller=m ? m.w : (inv.snapshot ? snap.company||{} : workshopInfo());
+    var seller=m ? m.w : ((snap.company && snap.company.name) ? snap.company : workshopInfo());
     var buyer=(m&&m.cust) || snap.customer || {};
     var dueIso=Number(seller.paymentDays)>0
       ? (m ? m.dueIso : snap.dueDate || WP.InvoiceLifecycle.dueDateIso(inv.date,seller.paymentDays)) : '';

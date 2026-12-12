@@ -157,7 +157,9 @@ window.payCode=payCode;
 function lineSum(ln){ return Number(ln.qty||1)*Number(ln.price||0); }
 function isLaborLine(ln){ if(ln.kind==='parts'||ln.kind==='قطعة'||ln.kind==='Ersatzteil') return false; if(ln.kind==='labor'||ln.kind==='اجر'||ln.kind==='أجور') return true; return /lohn|أجر|اجور|أجور|عمالة|arbeit|Arbeitswert|Leist/i.test(String(ln.name||ln.sku||ln.kind||'')); }
 function invoiceModel(x){
-  const w=x.snapshot ? {...x.snapshot.company} : workshopInfo();
+  // Seller as issued; a snapshot without seller data (older invoices) falls back to today's data.
+  const sc=x.snapshot&&x.snapshot.company;
+  const w=(sc && typeof sc==='object' && sc.name) ? {...sc} : workshopInfo();
   if(w.logo && !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(w.logo)) w.logo='';
   // An issued invoice prints the parties it was issued with (snapshot),
   // not whatever the customer/vehicle card says today.
