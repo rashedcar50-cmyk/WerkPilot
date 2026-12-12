@@ -1360,7 +1360,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
             gearbox_code:'F17', brake_code_front:'1ZD', brake_code_rear:'1KD',
             ocr_raw:JSON.stringify({hu:'10.2026'})
             }], error:null};
-            const chain={ eq:()=>chain, limit:()=>chain, maybeSingle:async()=>({data:null,error:null}), then:(res,rej)=>Promise.resolve(payload).then(res,rej) };
+            const chain={ eq:()=>chain, order:()=>chain, range:()=>chain, limit:()=>chain, maybeSingle:async()=>({data:null,error:null}), then:(res,rej)=>Promise.resolve(payload).then(res,rej) };
             return chain;
           }
         };

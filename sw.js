@@ -1,7 +1,7 @@
 const CACHE='baymeister-v1.77.5';
 const PRECACHE=[
   './','./index.html','./manifest.json','./icon.svg','./icon-192.png','./icon-512.png',
-  './css/app.css?v=1.77.5','./i18n.js?v=1.77.5','./supabase-config.js',
+  './css/app.css?v=1.77.5','./i18n.js?v=1.77.5','./js/vendor/supabase-2.120.0.js','./supabase-config.js',
   './js/config.js?v=1.77.5','./js/engine.js?v=1.77.5','./js/core.js?v=1.77.5','./js/autosiastik.js?v=1.77.5','./js/ocr.js?v=1.77.5','./js/cloud.js?v=1.77.5',
   './js/lookup.js?v=1.77.5','./js/quality.js?v=1.77.5','./js/schein-engine.js?v=1.77.5','./js/schein-wizard.js?v=1.77.5','./js/logo-invoice-data.js?v=1.77.5','./js/invoice-print.js?v=1.77.5','./js/e-invoice.js?v=1.77.5','./js/cash.js?v=1.77.5','./js/teiltool-import.js?v=1.77.5','./js/teiltool-bridge.js?v=1.77.5','./js/supplier-orders.js?v=1.77.5','./js/workshops-admin.js?v=1.77.5','./js/staff.js?v=1.77.5','./js/team.js?v=1.77.5','./js/activity.js?v=1.77.5','./js/pl24-import.js?v=1.77.5','./js/tax-book.js?v=1.77.5','./js/shop-docs.js?v=1.77.5','./js/teiltool-belege.js?v=1.77.5','./js/shop-admin.js?v=1.77.5','./js/print.js?v=1.77.5','./js/camera.js?v=1.77.5','./js/customers.js?v=1.77.5','./js/repairs.js?v=1.77.5','./js/invoice-edit.js?v=1.77.5','./js/backup.js?v=1.77.5','./js/numbering.js?v=1.77.5','./js/invoice-lifecycle.js?v=1.77.5','./js/invoice-drafts.js?v=1.77.5','./js/auth.js?v=1.77.5','./js/app.js?v=1.77.5','./logo-app.jpg','./logo-werkpilot.png','./logo-invoice.jpg'
 ];
