@@ -214,4 +214,42 @@ module.exports=async function(assert, root){
     assert(local && cache.includes('./'+src) && typeof browser.supabase?.createClient==='function',
       'P2-07: Supabase loads locally from PRECACHE before supabase-config.js');
   }
+  /* ---- P0-05: no final invoice number while the server counter does not answer ---- */
+  {
+    const lk=read('js/lookup.js'), ie=read('js/invoice-edit.js');
+    const src=lk.slice(lk.indexOf('function nextInvoiceNumber('), lk.indexOf('function nextAuftragNumber('));
+    const mk=(answer, client)=>{ const w={invoiceSeq:4}, window={supabaseClient:client, WP:{Numbers:{uuid:()=>'u-1', seqOf:()=>0, allocate:async()=>answer}}};
+      const f=new Function('window','WP','db','session','workshop','invoicePrefix','save', src+'; return {reserve:reserveInvoiceNumber};');
+      return Object.assign(f(window,window.WP,{invoices:[]},{company:{id:'de'}},()=>w,()=>'DE',()=>{}), {w}); };
+    const off=mk({ok:false, code:'OFFLINE'}, {}), o1={};
+    const n1=await off.reserve(o1);
+    assert(n1==='' && !o1.numberSource && o1.numberError==='OFFLINE' && off.w.invoiceSeq===4, 'P0-05: the server counter does not answer -> no number, the local counter is not used ('+JSON.stringify(n1)+')');
+    const den=mk({ok:false, code:'DENIED'}, {}), o2={};
+    assert(await den.reserve(o2)==='' && o2.numberError==='DENIED', 'P0-05: a refusal of the server gives no number either');
+    const ok=mk({ok:true, number:'RE-DE-2026-0005'}, {}), o3={};
+    assert(await ok.reserve(o3)==='RE-DE-2026-0005' && o3.numberSource==='server', 'P0-05: the server number is used as before');
+    const none=mk({ok:false, code:'UNAVAILABLE'}, {}), o4={};
+    assert(/^RE-DE-\d{4}-0005$/.test(await none.reserve(o4)) && o4.numberSource==='local', 'P0-05: a workshop whose database has no counter function keeps the local numbering');
+    const local=mk(null, null), o5={};
+    assert(/^RE-DE-\d{4}-0005$/.test(await local.reserve(o5)) && o5.numberSource==='local', 'P0-05: without a cloud connection configured the local numbering stays');
+    const iss=ie.slice(ie.indexOf('const issue=async ()=>{'));
+    assert(/if\(!obj\.number\)\{ obj\.number=await reserveInvoiceNumber\(obj\); \}\s*\n\s*if\(!obj\.number\)\{[^\n]*\n\s*obj\.lifecycle='draft';/.test(iss) && /audit\('invoice\.draft\.nonumber'/.test(iss), 'P0-05: without a number the invoice is kept as a draft, nothing is issued or booked');
+  }
+  /* ---- P1-12: all fields of a customer reach the other devices ---- */
+  {
+    const cl=read('js/cloud.js');
+    const f=new Function('session', fn(cl,'customerToRow')+fn(cl,'customerFromRow')+'; return {to:typeof customerToRow==="function"?customerToRow:null, from:typeof customerFromRow==="function"?customerFromRow:null};')({company:{id:'ws_1'}});
+    assert(f.to && f.from, 'P1-12: customerToRow()/customerFromRow() exist');
+    if(f.to && f.from){
+      const c={id:'c1', companyId:'ws_1', type:'company', salutation:'Firma', name:'Müller GmbH', contact:'Hans Müller', companyName:'Müller GmbH', taxId:'DE123456789', phone:'040 1', email:'a@b.de', address:'Weg 1, 21493 Schwarzenbek', kdNr:'K-1007'};
+      const row=f.to(c);
+      assert(row.company_id==='ws_1' && row.name==='Müller GmbH' && row.tax_id==='DE123456789' && row.customer_number==='K-1007' && row.company_name==='Müller GmbH', 'P1-12: tax number, customer number and company name are written to the cloud row');
+      const back=f.from(Object.assign({id:77}, row));
+      const same=['type','salutation','name','contact','companyName','taxId','phone','email','address','kdNr'].every(k=>back[k]===c[k]);
+      assert(same && back.cloudId===77 && back.companyId==='ws_1', 'P1-12: another device reads the customer back with every field ('+JSON.stringify(back)+')');
+      const old=f.from({id:5, company_id:'ws_1', name:'Alt', phone:'1', email:'', address:'x', metadata:null});
+      assert(old.name==='Alt' && old.phone==='1' && !('taxId' in old) && !('kdNr' in old), 'P1-12: an old cloud row without the new fields does not wipe what a device already knows');
+    }
+    assert(/customerFromRow\(r\)/.test(fn(cl,'loadCustomersFromCloud')) && /customerToRow\(c\)/.test(fn(cl,'upsertCustomerCloud')), 'P1-12: load and save use the full mapping');
+  }
 };

@@ -229,15 +229,30 @@ async function deletePurchaseCloud(pid){
   }catch(e){ console.warn(e); }
 }
 
+// One customer <-> one cloud row, with every field of the customer card (review 12.12.2026, P1-12).
+function customerToRow(c){
+  const meta={};
+  ['type','salutation','contact','companyName','taxId','kdNr'].forEach(k=>{ if(c[k]!==undefined && c[k]!==null) meta[k]=c[k]; });
+  return {name:c.name||'', phone:c.phone||'', email:c.email||'', address:c.address||'', company_id:c.companyId||session?.company?.id||'de',
+          company_name:c.companyName||null, tax_id:c.taxId||null, customer_number:c.kdNr||null, metadata:meta};
+}
+function customerFromRow(r){
+  const m=(r.metadata&&typeof r.metadata==='object')?r.metadata:{};
+  const c={id:'c_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||session?.company?.id||'de',
+           name:r.name||'', phone:r.phone||'', email:r.email||'', address:r.address||''};
+  const put=(k,v)=>{ if(v!==undefined && v!==null && v!=='') c[k]=v; };     // a missing value never overwrites what the device knows
+  put('type',m.type); put('salutation',m.salutation); put('contact',m.contact);
+  put('companyName',m.companyName!==undefined?m.companyName:r.company_name);
+  put('taxId',m.taxId!==undefined?m.taxId:r.tax_id);
+  put('kdNr',m.kdNr!==undefined?m.kdNr:r.customer_number);
+  return c;
+}
 async function loadCustomersFromCloud(){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
     const {data,error}=await loadCompanyPages(sb.from('customers').select('*'));
     if(error||!Array.isArray(data)||!data.length) return false;
-    const mapped=data.map(r=>({
-      id:'c_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||session?.company?.id||'de',
-      name:r.name||'', phone:r.phone||'', email:r.email||'', address:r.address||''
-    })).filter(x=>x.name);
+    const mapped=data.map(r=>customerFromRow(r)).filter(x=>x.name);
     if(mapped.length){ repushLocalWinners(mergeByCompany('customers', mapped), upsertCustomerCloud); return true; }
   }catch(e){console.warn(e)}
   return false;
@@ -245,7 +260,7 @@ async function loadCustomersFromCloud(){
 async function upsertCustomerCloud(c){
   try{
     const sb=window.supabaseClient; if(!sb) return;
-    const row={name:c.name||'',phone:c.phone||'',email:c.email||'',address:c.address||'',company_id:c.companyId||session?.company?.id||'de'};
+    const row=customerToRow(c);
     if(c.cloudId){
       const {error}=await sb.from('customers').update(row).eq('id',c.cloudId);
       if(error){ console.warn('upsertCustomer',error.message); markSyncError(c,error.message); } else markSyncOk(c);
