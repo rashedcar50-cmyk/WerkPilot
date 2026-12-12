@@ -320,8 +320,8 @@ function nextInvoiceNumber(){
 }
 // The number of a new invoice (or draft) from the server counter of the workshop: two devices can never get the same
 // number, and repeating the request for the same document (answer lost, app reopened) returns the same number.
-// Without a connection (or before the server function is installed) the local counter is used as before; the
-// invoice then carries numberSource:'local' and the database refuses a second document with the same number.
+// Before the server function is installed (or without any cloud connection configured) the local counter is used as
+// before; the invoice then carries numberSource:'local'. When the counter exists but cannot be reached, no number is given.
 async function reserveInvoiceNumber(obj){
   if(obj && obj.number) return obj.number;
   const N=window.WP&&WP.Numbers, sb=window.supabaseClient, y=new Date().getFullYear(), w=workshop();
@@ -329,7 +329,11 @@ async function reserveInvoiceNumber(obj){
     if(obj && !obj.numberRequest) obj.numberRequest=N.uuid();
     const known=Math.max(Number(w.invoiceSeq||0), ...(db.invoices||[]).filter(x=>x.companyId===session.company.id).map(x=>N.seqOf(x.number,'RE',y)), 0);
     const r=await N.allocate(sb,{company:session.company.id, series:'RE', year:y, prefix:invoicePrefix(), request:obj?obj.numberRequest:N.uuid(), min:known+1});
-    if(r.ok){ w.invoiceSeq=Math.max(Number(w.invoiceSeq||0), N.seqOf(r.number,'RE',y)); if(obj) obj.numberSource='server'; save(); return r.number; }
+    if(r.ok){ w.invoiceSeq=Math.max(Number(w.invoiceSeq||0), N.seqOf(r.number,'RE',y)); if(obj){ obj.numberSource='server'; delete obj.numberError; } save(); return r.number; }
+    // The counter exists but did not answer (no network) or refused: NO number. A number from the local counter could be
+    // given twice by two devices and reach a customer before the database notices (review 12.12.2026, P0-05).
+    // Only a database without the counter function ('UNAVAILABLE') keeps the old local numbering.
+    if(r.code!=='UNAVAILABLE'){ if(obj) obj.numberError=r.code||'OFFLINE'; return ''; }
   }
   const n=nextInvoiceNumber(); if(obj) obj.numberSource='local'; return n;
 }

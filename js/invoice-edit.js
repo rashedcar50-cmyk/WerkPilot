@@ -411,6 +411,17 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
         upsertInvoiceCloud(obj); audit('invoice.update',obj.number);
       } else {
         if(!obj.number){ obj.number=await reserveInvoiceNumber(obj); }
+        if(!obj.number){                                                       // no confirmed number: nothing is issued or booked
+          obj.lifecycle='draft'; obj.draftAt=obj.draftAt||new Date().toISOString(); obj.date=obj.draftAt;
+          const di=db.invoices.findIndex(x=>x.id===obj.id); if(di>=0) db.invoices[di]=obj; else db.invoices.push(obj);
+          try{ upsertInvoiceCloud(obj); }catch(e){}
+          audit('invoice.draft.nonumber', obj.numberError||'');
+          save(); closeModal(); render();
+          toast(obj.numberError==='DENIED'
+            ? (arUi?'لا صلاحية لإصدار الفاتورة. حُفظت كمسودة.':'Keine Berechtigung zum Ausstellen. Die Rechnung wurde als Entwurf gespeichert.')
+            : (arUi?'لا اتصال بالخادم: حُفظت الفاتورة كمسودة بلا رقم. أصدرها عند عودة الاتصال.':'Keine Verbindung zum Server: Die Rechnung wurde als Entwurf ohne Nummer gespeichert. Bitte ausstellen, sobald die Verbindung wieder steht.'));
+          return;
+        }
         if(typeof freezeInvoiceParties==='function') freezeInvoiceParties(obj);
         // A new invoice written from a cancelled one replaces it: link both ways.
         const LC=window.WP&&WP.InvoiceLifecycle;
