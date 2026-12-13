@@ -73,9 +73,9 @@ if(window.WP){ WP.db=db; WP.session=session; }
 window.db=db;
 
 function clone(x){return JSON.parse(JSON.stringify(x))}
-function load(){
+function load(source){
  try{
-  const raw=loadRaw();
+  const raw=source===undefined?(window.indexedDB?{}:loadRaw()):source;
   const base=clone(seed);
   const merged={...base,...raw};
   // Empty lists stay empty: a new workshop starts without sample data, and sample rows that older
@@ -83,6 +83,9 @@ function load(){
   ['customers','vehicles','repairs','invoices','purchases','inventory','employees','expenses','appointments','estimates','journal'].forEach(k=>{
    if(!Array.isArray(merged[k])) merged[k]=[];
    merged[k]=merged[k].filter(r=>!(r&&/^(c|v|r|ap|i|p|inv|e|x)_demo\d+$/.test(String(r.id||''))));
+  });
+  if(window.WP?.Payments) merged.invoices.forEach(inv=>{
+    if(Array.isArray(inv.payments)) window.WP.Payments.apply(inv);
   });
   if(!Array.isArray(merged.katyCache)) merged.katyCache=[];
   if(!merged.settings) merged.settings=clone(seed.settings);
@@ -139,7 +142,7 @@ function load(){
   ensureCompanyProfiles(merged);
   stripTstBranding(merged); migrateLegalName(merged);
   return merged;
- }catch{return clone(seed)}
+ }catch(e){ if(source!==undefined) throw e; return clone(seed); }
 }
 function defaultWorkshopProfile(co, settings){
   const s=settings||(typeof db!=='undefined'&&db&&db.settings)||seed.settings;
@@ -240,14 +243,8 @@ if(typeof window!=='undefined'){
   window.writeOpenAI=writeOpenAI;
   window.restoreOpenAI=restoreOpenAI;
 }
-function persistJson(key, obj){
-  localStorage.setItem(key, JSON.stringify(obj));
-}
 function slimForStorage(src){
   const slim=clone(src);
-  slim.audit=(slim.audit||[]).slice(0,60);
-  slim.journal=(slim.journal||[]).slice(0,200);
-  if((slim.archive||[]).length>80) slim.archive=slim.archive.slice(0,80);
   // Drop orphaned fingerprints when their local rows disappear.
   const bases=slim.settings?.syncBases;
   if(bases){
@@ -260,11 +257,6 @@ function slimForStorage(src){
     }
     slim.settings.syncBases=live;
   }
-  (slim.vehicles||[]).forEach(v=>{ if((v.photo||'').length>24000) v.photo=''; });
-  (slim.repairs||[]).forEach(r=>{
-    if((r.photos||[]).length>3) r.photos=r.photos.slice(0,3);
-    (r.photos||[]).forEach(p=>{ if(p && p.url && String(p.url).length>24000) p.url=''; });
-  });
   return slim;
 }
 function touch(row){
@@ -274,24 +266,129 @@ function touch(row){
 let _saveTimer=null;
 let _rowsMemo=null,_rowsCid=null;
 function flushRows(){ _rowsMemo=null; _rowsCid=null; }
-function persistNow(){
-  try{
-    flushRows();
-    persistJson(storeKey, slimForStorage(db));
-    try{ persistJson(storeKey+'_bak', slimForStorage(db)); }catch(e){}
-    restoreOpenAI(db);
-    window.db=db;
-    if(window.WP){ WP.db=db; WP.session=session; WP.run('afterSave', db); }
-  }catch(err){
-    try{
-      db=slimForStorage(db);
-      persistJson(storeKey, db);
-      if(typeof toast==='function') toast(typeof t==='function'?t('saveSlim'):'Saved');
-    }catch(err2){
-      console.error('save failed', err2);
-      if(typeof toast==='function') toast(typeof t==='function'?t('saveFail'):'Save failed');
+// One database snapshot and its revision commit together. The revision prevents a stale
+// tab from overwriting a newer snapshot before its notification has arrived.
+let localStore=null, revision=0, changes=null, pendingWrites=0, storageFailed=false;
+function storageError(message){
+  storageFailed=true;
+  const text=message||'Speichern fehlgeschlagen. Daten sind nur im Arbeitsspeicher. Bitte diese Seite nicht schließen.';
+  try{ window.alert(text); }catch(e){ if(typeof toast==='function') toast(text); }
+  return false;
+}
+function storageTransaction(mode,work){
+  return new Promise((resolve,reject)=>{
+    const tx=localStore.transaction('state',mode), store=tx.objectStore('state');
+    let result, failure;
+    tx.oncomplete=()=>resolve(result);
+    tx.onabort=()=>reject(failure||tx.error||new Error('Storage transaction aborted'));
+    function run(fn){
+      try{ fn(); }catch(e){ failure=e; tx.abort(); }
     }
+    run(()=>work(store,value=>{result=value;},run));
+  });
+}
+function openStorage(){
+  return new Promise((resolve,reject)=>{
+    const req=window.indexedDB.open(storeKey,1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('state');
+    req.onerror=()=>reject(req.error);
+    req.onblocked=()=>storageError('Lokaler Speicher blockiert. Bitte andere WerkPilot-Tabs schließen.');
+    req.onsuccess=()=>resolve(req.result);
+  });
+}
+function publishDatabase(){
+  flushRows();
+  window.db=db;
+  if(window.WP) window.WP.db=db;
+}
+async function initializeStorage(){
+  try{
+    if(!window.indexedDB) throw Error("IndexedDB unavailable");
+    localStore=await openStorage();
+  }catch(e){
+    // A previous migration makes a blank localStorage fallback unsafe.
+    try{
+      if(!localStorage.getItem(storeKey+'_migrated')){
+        db=load(loadRaw(true)); publishDatabase();
+        return true;
+      }
+    }catch(ignore){}
+    return storageError('IndexedDB ist nicht verfügbar. WerkPilot kann die gespeicherten Daten nicht öffnen.');
   }
+  let migrated=false;
+  try{
+    revision=await storageTransaction('readwrite',(store,done,run)=>{
+      const read=store.get('db');
+      read.onsuccess=()=>run(()=>{
+        if(read.result===undefined){
+          // Re-read the legacy copy under the initial write lock; a second tab may have migrated first.
+          if(localStorage.getItem(storeKey+'_migrated')) throw Error('Missing IndexedDB snapshot');
+          db=load(loadRaw(true)); publishDatabase();
+          store.put(slimForStorage(db),'db');
+          store.put(1,'revision'); migrated=true; done(1);
+        }else{
+          db=load(read.result); publishDatabase();
+          const rev=store.get('revision');
+          rev.onsuccess=()=>done(rev.result);
+        }
+      });
+    });
+    try{
+      localStorage.setItem(storeKey+'_migrated','1');
+      if(migrated){
+        localStorage.removeItem(storeKey);
+        localStorage.removeItem(storeKey+'_bak');
+      }
+    }catch(e){ /* IndexedDB is authoritative after commit. */ }
+    if(typeof window.BroadcastChannel==='function'){
+      changes=new window.BroadcastChannel(storeKey);
+      changes.onmessage=async e=>{
+        if(e.data<=revision || pendingWrites || _saveTimer || storageFailed || window.WP?.Payments?.posting?.()) return;
+        try{
+          const next=await storageTransaction('readonly',(store,done)=>{
+            const data=store.get('db'), rev=store.get('revision');
+            rev.onsuccess=()=>done({data:data.result,revision:rev.result});
+          });
+          if(next.revision<=revision || pendingWrites || _saveTimer || storageFailed || window.WP?.Payments?.posting?.()) return;
+          db=load(next.data); revision=next.revision; publishDatabase();
+          if(session?.company) session.company=db.companies.find(c=>c.id===session.company.id)||session.company;
+          _mergedFromOtherTab=true; showMergedIfIdle();
+        }catch(e){ storageError('Änderungen aus einem anderen Tab konnten nicht geladen werden.'); }
+      };
+    }
+    return true;
+  }catch(e){
+    return storageError('Lokale Daten konnten nicht geöffnet oder übernommen werden. Bitte Speicher prüfen und erneut laden.');
+  }
+}
+async function persistNow(){
+  _saveTimer=null;
+  pendingWrites++;
+  try{
+    if(!await window.storageReady) return false;
+    const data=slimForStorage(db);
+    if(localStore){
+      revision=await storageTransaction('readwrite',(store,done,run)=>{
+        const rev=store.get('revision');
+        rev.onsuccess=()=>run(()=>{
+          if(rev.result!==revision) throw Error('stale tab');
+          store.put(data,'db'); store.put(revision+1,'revision'); done(revision+1);
+        });
+      });
+      changes?.postMessage(revision);
+    }else{
+      const json=JSON.stringify(data);
+      // One complete, bounded fallback. Never truncate a document to make it fit.
+      if(json.length>1024*1024) throw Error('fallback too large');
+      localStorage.setItem(storeKey,json);
+    }
+    storageFailed=false;
+  }catch(e){
+    return storageError(e.message==='stale tab'?'Ein anderer Tab hat neuere Daten. Änderungen nicht gespeichert. Bitte diesen Tab offen lassen und Daten sichern.':undefined);
+  }finally{ pendingWrites--; }
+  publishDatabase();
+  if(window.WP){ window.WP.session=session; window.WP.run?.('afterSave', db); }
+  return true;
 }
 function save(immediate){
   // Always invalidate the companyRows()/rowById() memo synchronously, even
@@ -303,7 +400,7 @@ function save(immediate){
   // performance reason to debounce it along with the disk write.
   flushRows();
   if(typeof noteWorkshopProfileChange==='function') noteWorkshopProfileChange();
-  if(immediate){ if(_saveTimer) clearTimeout(_saveTimer); persistNow(); return; }
+  if(immediate){ if(_saveTimer) clearTimeout(_saveTimer); return persistNow(); }
   if(_saveTimer) clearTimeout(_saveTimer);
   _saveTimer=setTimeout(persistNow, 80);
 }
@@ -358,7 +455,7 @@ function mergeDbInto(mine, theirs){
 window.mergeDbInto=mergeDbInto;
 let _mergedFromOtherTab=false;
 window.addEventListener('storage', function(e){
-  if(e.key!==storeKey || !e.newValue) return;
+  if(e.key!==storeKey || localStore || !e.newValue) return;
   let theirs; try{ theirs=JSON.parse(e.newValue); }catch(err){ return; }
   if(!mergeDbInto(db, theirs)) return;
   flushRows(); _mergedFromOtherTab=true;
@@ -372,18 +469,21 @@ function showMergedIfIdle(){
   _mergedFromOtherTab=false;
   try{ if(session.company) session.company=db.companies.find(c=>c.id===session.company.id)||session.company; render(true); }catch(err){}
 }
-if(typeof document!=='undefined' && document.addEventListener) document.addEventListener('visibilitychange', function(){ if(!document.hidden) showMergedIfIdle(); });
-window.addEventListener('pagehide', function(){ if(_saveTimer) persistNow(); });
-window.addEventListener('beforeunload', function(){ if(_saveTimer) persistNow(); });
-function loadRaw(){
+if(typeof document!=='undefined' && document.addEventListener) document.addEventListener('visibilitychange', function(){ if(!document.hidden) showMergedIfIdle(); else if(_saveTimer) save(true); });
+window.addEventListener('pagehide', function(){ if(_saveTimer) save(true); });
+window.addEventListener('beforeunload', function(){ if(_saveTimer) save(true); });
+function loadRaw(strict=false){
+  let invalid=false;
   for(const key of [storeKey, storeKey+'_bak']){
     try{
       const raw=localStorage.getItem(key);
       if(!raw) continue;
       const parsed=JSON.parse(raw);
-      if(parsed && typeof parsed==='object') return parsed;
-    }catch(e){ console.warn('load skip', key, e); }
+      if(parsed && typeof parsed==='object' && !Array.isArray(parsed)) return parsed;
+      invalid=true;
+    }catch(e){ invalid=true; }
   }
+  if(invalid && strict) throw Error('Unreadable legacy data');
   return {};
 }
 
@@ -600,7 +700,7 @@ function rememberSyncBase(key,row,fields){
   bases[syncBaseKey(key,row)]=fields;
 }
 function invoiceMergeMark(field){
-  return ['status','paid','paidAt','paidAmount','payment','paymentDate','stornoAt','stornoBy','stornoById','stornoRequest','replacedBy','replacedById'].includes(field);
+  return ['status','payments','paid','paidAt','paidAmount','openAmount','paymentStatus','payment','paymentDate','stornoAt','stornoBy','stornoById','stornoRequest','replacedBy','replacedById'].includes(field);
 }
 function upsertRow(key, incoming){
   if(!incoming) return null;
@@ -625,9 +725,17 @@ function upsertRow(key, incoming){
   const issued=key==='invoices' && local.number && local.lifecycle!=='draft';
   const remote=syncFingerprints(incoming,key);
   const merged={...local,cloudId:local.cloudId||incoming.cloudId,companyId:local.companyId||cid};
+  const ledger=key==='invoices' && window.WP?.Payments && (local.payments?.length || Array.isArray(incoming.payments));
   let localWon=false, changed=false;
+  if(ledger){
+    const combined=window.WP.Payments.combine(local.payments,incoming.payments);
+    localWon=combined.length>(incoming.payments||[]).length;
+    changed=JSON.stringify(local.payments)!==JSON.stringify(combined);
+    merged.payments=combined;
+  }
   for(const field of Object.keys(incoming)){
     if(syncMetadata(field)) continue;
+    if(ledger && ['payments','paid','paidAmount','openAmount','paymentStatus'].includes(field)) continue;
     if(issued && (!invoiceMergeMark(field) || (field==='status' && local.status==='storno'))) continue;
     if(local[field]===incoming[field]) continue;
     // Media and rows without a common base use timestamps without claiming a conflict.
@@ -646,6 +754,11 @@ function upsertRow(key, incoming){
     else if(JSON.stringify(local[field])===JSON.stringify(incoming[field])) continue;
     if(keepLocal) localWon=true;
     else { merged[field]=incoming[field]; changed=true; }
+  }
+  if(key==='invoices' && window.WP?.Payments){
+    // A legacy peer can send an aggregate without a movements list.
+    if(!ledger && !merged.payments?.length && merged.paidAmount>0) delete merged.payments;
+    window.WP.Payments.apply(merged);
   }
   if(incoming.updatedAt && rt>=lt) merged.updatedAt=incoming.updatedAt;
   if(!localWon && local.syncError && !local.deleteRejected){
@@ -668,3 +781,6 @@ function cloudCompanyFilter(query){
 
 
 try{ if(typeof db!=='undefined'&&db){ stripTstBranding(db); try{migrateLegalName(db);}catch(e){}; } }catch(e){}
+
+// The public db stays synchronous. No login, restore or sync starts until hydration commits.
+window.storageReady=initializeStorage();

@@ -46,7 +46,7 @@
         net=r2(total/(1+rate/100)); vat=r2(total-net); if(rate===19){ vat19=vat; net19=net; } else if(rate===7){ vat7=vat; net7=net; } else if(rate===0) net0=net;
       }
       return {id:x.id, date:String(x.date||'').slice(0,10), service:String(x.serviceDate||x.date||'').slice(0,10), number:x.number||'', type:x.type||'', customer:customerName?customerName(x):'',
-        net:r2(net), net0:net0, vat0:0, net19:r2(net19), net7:r2(net7), vat19:r2(vat19), vat7:r2(vat7), vat:r2(vat), total:r2(total), payment:x.payment||'', paid:!!x.paid||['cash','card'].indexOf(x.payment)>=0,
+        net:r2(net), net0:net0, vat0:0, net19:r2(net19), net7:r2(net7), vat19:r2(vat19), vat7:r2(vat7), vat:r2(vat), total:r2(total), payment:x.payment||'', paid:WP.Payments?WP.Payments.balance(x,total).paid:!!x.paid||['cash','card'].indexOf(x.payment)>=0,
         storno:x.status==='storno'||!!x.stornoOf, stornoOf:x.stornoOfNumber||''};
     }).sort(function(a,b){ return (a.date+a.number).localeCompare(b.date+b.number); });
   }

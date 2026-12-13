@@ -380,7 +380,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     const draftMode=!!window.__invDraftMode; window.__invDraftMode=false;
     const wasDraft=!!(existing && existing.lifecycle==='draft');
     const obj={id:existing?existing.id:id('i'),cloudId:existing&&existing.cloudId,companyId:session.company.id,vehicleId:$('#fv').value,km:veh.km||existing&&existing.km||'',customerId:custIdFinal,parts,labor,discount,tax,net,total,date:existing?existing.date:new Date().toISOString(),
-      type:kind==='bar'?'Barverkauf':'Rechnung', payment:payCode($('#pay')&&$('#pay').value), paid:['cash','card'].includes(payCode($('#pay')&&$('#pay').value)),
+      type:kind==='bar'?'Barverkauf':'Rechnung', payment:payCode($('#pay')&&$('#pay').value), paid:payCode($('#pay')&&$('#pay').value)==='card',
       number:existing?existing.number:'', lines, repairId:existing?existing.repairId:(template&&template.repairId)||undefined, auftrag:existing?existing.auftrag:(template&&template.auftrag)||undefined, updatedAt:new Date().toISOString()};
     if(!existing){ const sd=$('#fsd')&&$('#fsd').value; if(sd) obj.serviceDate=sd; if(template&&template.km) obj.km=template.km; }
     if(wasDraft){ obj.serviceDate=existing.serviceDate; obj.draftAt=existing.draftAt; if(existing.source) obj.source=existing.source; }
@@ -388,7 +388,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     if(draftMode){
       // No number for a draft (owner 06.12.2026): it gets the next free number when it is issued.
       if(existing&&existing.number){ obj.numberRequest=existing.numberRequest; obj.numberSource=existing.numberSource; }
-      obj.lifecycle='draft'; obj.draftAt=obj.draftAt||new Date().toISOString(); obj.date=obj.draftAt; obj.serviceDate=obj.serviceDate||todayISO();
+      obj.lifecycle='draft'; obj.paid=false; obj.draftAt=obj.draftAt||new Date().toISOString(); obj.date=obj.draftAt; obj.serviceDate=obj.serviceDate||todayISO();
       const di=db.invoices.findIndex(x=>x.id===obj.id); if(di>=0) db.invoices[di]=obj; else db.invoices.push(obj);
       upsertInvoiceCloud(obj); audit(wasDraft?'invoice.draft.update':'invoice.draft', obj.number||'Entwurf');
       save(); closeModal(); render(); toast((arUi?'حُفظت المسودة':'Entwurf gespeichert')+(obj.number?' · '+obj.number:''));
@@ -412,7 +412,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       } else {
         if(!obj.number){ obj.number=await reserveInvoiceNumber(obj); }
         if(!obj.number){                                                       // no confirmed number: nothing is issued or booked
-          obj.lifecycle='draft'; obj.draftAt=obj.draftAt||new Date().toISOString(); obj.date=obj.draftAt;
+          obj.lifecycle='draft'; obj.paid=false; obj.draftAt=obj.draftAt||new Date().toISOString(); obj.date=obj.draftAt;
           const di=db.invoices.findIndex(x=>x.id===obj.id); if(di>=0) db.invoices[di]=obj; else db.invoices.push(obj);
           try{ upsertInvoiceCloud(obj); }catch(e){}
           audit('invoice.draft.nonumber', obj.numberError||'');
@@ -422,6 +422,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
             : (arUi?'لا اتصال بالخادم: حُفظت الفاتورة كمسودة بلا رقم. أصدرها عند عودة الاتصال.':'Keine Verbindung zum Server: Die Rechnung wurde als Entwurf ohne Nummer gespeichert. Bitte ausstellen, sobald die Verbindung wieder steht.'));
           return;
         }
+        WP.Payments.initialize(obj);
         if(typeof freezeInvoiceParties==='function') freezeInvoiceParties(obj);
         // A new invoice written from a cancelled one replaces it: link both ways.
         const LC=window.WP&&WP.InvoiceLifecycle;
@@ -443,6 +444,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       if((!existing||wasDraft) && obj.repairId){ const rr=db.repairs.find(x=>x.id===obj.repairId); if(rr){ rr.invoiceId=obj.id; delete rr.noInvoiceReason; try{ consumePartsFromRepair(rr); }catch(e){} } }
       archiveBeleg(obj);
       save(); closeModal(); render();
+      if(obj.payment==='cash') toast(arUi?'الفاتورة مفتوحة. سجّل النقد من الدفعات عبر TSE.':'Rechnung offen. Barzahlung unter Zahlungen mit TSE buchen.');
       setTimeout(()=>previewInvoice(obj.id), 200);
     };
     if(existing && !wasDraft) return issue();
