@@ -39,6 +39,71 @@
     };
   }
 
+  const EN='urn:cen.eu:en16931:2017';
+  const XR=EN+'#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0';
+  function validIban(iban){
+    if(!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban||'')) return false;
+    const digits=(iban.slice(4)+iban.slice(0,4)).replace(/[A-Z]/g,c=>String(c.charCodeAt(0)-55));
+    let remainder=0;
+    for(const digit of digits) remainder=(remainder*10+Number(digit))%97;
+    return remainder===1;
+  }
+  // Validate the CII semantic model before serialization. This exporter has no document charges.
+  function validate(m){
+    const rules=new Set();
+    const check=(id,ok)=>{ if(!ok) rules.add('BR-'+id); };
+    const present=v=>typeof v==='string' && !!v.trim();
+    const money=v=>Number.isFinite(v) && Number.isSafeInteger(Math.round(v*100)) && Math.round(v*100)/100===v;
+    const cents=v=>money(v)?Math.round(v*100):NaN;
+    const sum=(rows,key)=>rows.reduce((n,r)=>n+cents(r[key]),0);
+    const seller=m.seller||{}, buyer=m.buyer||{};
+    const lines=Array.isArray(m.lines)?m.lines:[], allowances=m.allowances||[], taxes=m.taxRows||[];
+    check('01',present(m.guideline));
+    check('02',present(m.number));
+    const iso=String(m.date||'').replace(/^(\d{4})(\d\d)(\d\d)$/,'$1-$2-$3');
+    check('03',/^\d{4}-\d\d-\d\d$/.test(iso) && Number.isFinite(Date.parse(iso)) && new Date(iso).toISOString().slice(0,10)===iso);
+    check('04',['380','381'].includes(m.type));
+    check('05',m.currency==='EUR');
+    check('06',present(seller.name));
+    check('07',present(buyer.name));
+    check('08',present(seller.street) && present(seller.zip) && present(seller.city));
+    check('09',/^[A-Z]{2}$/.test(seller.country));
+    check('10',present(buyer.street) && present(buyer.zip) && present(buyer.city));
+    check('11',/^[A-Z]{2}$/.test(buyer.country));
+    check('12',money(m.lineTotal));
+    check('13',money(m.taxBasis));
+    check('14',money(m.grand));
+    check('15',money(m.due));
+    check('16',lines.length>0);
+    check('CO-10',cents(m.lineTotal)===sum(lines,'net'));
+    check('CO-11',cents(m.allowanceTotal)===sum(allowances,'amount'));
+    check('CO-13',cents(m.taxBasis)===cents(m.lineTotal)-cents(m.allowanceTotal));
+    check('CO-14',cents(m.taxTotal)===sum(taxes,'tax'));
+    check('CO-15',cents(m.grand)===cents(m.taxBasis)+cents(m.taxTotal));
+    check('CO-16',cents(m.due)===cents(m.grand)-cents(m.prepaid));
+    check('CO-25',m.due<=0 || present(m.dueDate) || present(m.terms));
+    for(const rate of new Set([...lines,...allowances,...taxes].map(r=>r.rate))){
+      const matches=r=>r.rate===rate, rows=taxes.filter(matches), category=rate>0?'S':'Z';
+      const basis=sum(lines.filter(matches),'net')-sum(allowances.filter(matches),'amount');
+      check(category+'-08',rows.length===1 && rows[0].cat===category && cents(rows[0].basis)===basis);
+      // A half-cent tie in legacy single-rate print totals may round in either direction.
+      if(rows.length) check(category+'-09',Math.abs(cents(rows[0].tax)*100-basis*rate)<=50);
+    }
+    if(m.profile==='xrechnung' || m.guideline===XR){
+      check('01',m.guideline===XR);
+      check('DE-1',present(m.means));
+      check('DE-2',!!m.contact);
+      check('DE-5',present(m.contact?.name));
+      check('DE-6',present(m.contact?.phone));
+      check('DE-7',present(m.contact?.email));
+      check('DE-15',present(m.buyerReference));
+      if(m.means==='58') check('61',validIban(m.iban));
+      if(!present(m.buyerEmail)) rules.add('PEPPOL-EN16931-R010');
+      if(!present(m.contact?.email)) rules.add('PEPPOL-EN16931-R020');
+    }
+    return [...rules];
+  }
+
   /* inv: the stored invoice. seller: workshopInfo(). buyer: customer (snapshot).
      opts: {isLabor(line) -> bool, dueDate 'YYYY-MM-DD', printedTotal, precedingNumber, precedingDate}
      Returns {ok:true, xml, fileName, totals} or {ok:false, errors:[...]} */
@@ -86,17 +151,29 @@
     if(!Number.isFinite(prepaid) || prepaid<0 || prepaid>grand) errors.push('Zahlungen und Erstattungen prüfen');
     var due=r2(grand-prepaid);
     var iban=String((seller&&seller.iban)||'').replace(/\s+/g,'').toUpperCase();
-    var means = inv.payment==='cash' ? '10' : inv.payment==='card' ? '48' : (iban ? '58' : '1');
+    const xr=opts.profile==='xrechnung';
+    var means = inv.payment==='cash' ? '10' : inv.payment==='card' ? '48' : (xr || iban ? '58' : '1');
     var dueDate=d102(opts.dueDate);
-    var terms = credit ? ('Storno'+(opts.precedingNumber?' der Rechnung Nr. '+opts.precedingNumber:'')+'. Kein Zahlbetrag offen.') : due>0 ? (dueDate ? 'Zahlbar bis '+String(opts.dueDate).slice(0,10).split('-').reverse().join('.')+' ohne Abzug.' : 'Zahlbar sofort ohne Abzug.') : '';
+    var terms = credit ? ('Storno'+(opts.precedingNumber?' der Rechnung Nr. '+opts.precedingNumber:'')+'. Kein Zahlbetrag offen.') : due>0 ? (dueDate ? 'Zahlbar bis '+String(opts.dueDate).slice(0,10).split('-').reverse().join('.')+' ohne Abzug.' : 'Zahlbar sofort ohne Abzug.') : (xr?'Kein Zahlbetrag offen.':'');
     var delivery=d102(inv.serviceDate||inv.date);
 
-    if(errors.length) return {ok:false, errors:errors};
+    const contactName=String(seller?.contact||seller?.owner||'').trim();
+    const contact=contactName?{name:contactName,phone:seller.phone,email:seller.email}:null;
+    const model={profile:opts.profile,guideline:xr?XR:EN,number:inv.number,date:issue,type:credit?'381':'380',currency:'EUR',
+      seller:S,buyer:B,lines,allowances,taxRows,lineTotal,allowanceTotal,taxBasis,taxTotal,grand,prepaid,due,means,iban,terms,dueDate,
+      contact,buyerReference:opts.buyerReference||inv.buyerReference,buyerEmail:opts.buyerEmail||buyer?.email};
+    const rules=validate(model);
+    const hints={'BR-DE-1':'Zahlungsart','BR-DE-2':'Verkäuferkontakt','BR-DE-5':'Ansprechpartner','BR-DE-6':'Telefon',
+      'BR-DE-7':'E-Mail','BR-DE-15':'Käuferreferenz (BT-10)','BR-61':'IBAN','PEPPOL-EN16931-R010':'E-Mail des Käufers'};
+    if(rules.length) errors.unshift(...rules.map(id=>id+(hints[id]?' '+hints[id]:'')));
+    if(errors.length) return {ok:false, errors:errors, rules};
 
     var o=[];
     o.push('<?xml version="1.0" encoding="UTF-8"?>');
     o.push('<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100" xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100" xmlns:udt="urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100" xmlns:qdt="urn:un:unece:uncefact:data:standard:QualifiedDataType:100">');
-    o.push('<rsm:ExchangedDocumentContext><ram:GuidelineSpecifiedDocumentContextParameter><ram:ID>urn:cen.eu:en16931:2017</ram:ID></ram:GuidelineSpecifiedDocumentContextParameter></rsm:ExchangedDocumentContext>');
+    o.push('<rsm:ExchangedDocumentContext>'+
+      (xr?'<ram:BusinessProcessSpecifiedDocumentContextParameter><ram:ID>urn:fdc:peppol.eu:2017:poacc:billing:01:1.0</ram:ID></ram:BusinessProcessSpecifiedDocumentContextParameter>':'')+
+      '<ram:GuidelineSpecifiedDocumentContextParameter><ram:ID>'+model.guideline+'</ram:ID></ram:GuidelineSpecifiedDocumentContextParameter></rsm:ExchangedDocumentContext>');
     o.push('<rsm:ExchangedDocument><ram:ID>'+x(inv.number)+'</ram:ID><ram:TypeCode>'+(credit?'381':'380')+'</ram:TypeCode><ram:IssueDateTime><udt:DateTimeString format="102">'+issue+'</udt:DateTimeString></ram:IssueDateTime>'+
       (opts.note?'<ram:IncludedNote><ram:Content>'+x(opts.note)+'</ram:Content></ram:IncludedNote>':'')+'</rsm:ExchangedDocument>');
     o.push('<rsm:SupplyChainTradeTransaction>');
@@ -109,11 +186,17 @@
         '<ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>'+amt(l.net)+'</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation></ram:SpecifiedLineTradeSettlement></ram:IncludedSupplyChainTradeLineItem>');
     });
     function addr(p){ return '<ram:PostalTradeAddress><ram:PostcodeCode>'+x(p.zip)+'</ram:PostcodeCode><ram:LineOne>'+x(p.street)+'</ram:LineOne><ram:CityName>'+x(p.city)+'</ram:CityName><ram:CountryID>'+x(p.country)+'</ram:CountryID></ram:PostalTradeAddress>'; }
+    const endpoint=email=>xr?'<ram:URIUniversalCommunication><ram:URIID schemeID="EM">'+x(email)+'</ram:URIID></ram:URIUniversalCommunication>':'';
     o.push('<ram:ApplicableHeaderTradeAgreement>'+
-      '<ram:SellerTradeParty><ram:Name>'+x(S.name)+'</ram:Name>'+addr(S)+
+      (xr?'<ram:BuyerReference>'+x(model.buyerReference)+'</ram:BuyerReference>':'')+
+      '<ram:SellerTradeParty><ram:Name>'+x(S.name)+'</ram:Name>'+
+        (xr?'<ram:DefinedTradeContact><ram:PersonName>'+x(contact.name)+'</ram:PersonName>'+
+          '<ram:TelephoneUniversalCommunication><ram:CompleteNumber>'+x(contact.phone)+'</ram:CompleteNumber></ram:TelephoneUniversalCommunication>'+
+          '<ram:EmailURIUniversalCommunication><ram:URIID>'+x(contact.email)+'</ram:URIID></ram:EmailURIUniversalCommunication></ram:DefinedTradeContact>':'')+
+        addr(S)+endpoint(seller.email)+
         (sVat?'<ram:SpecifiedTaxRegistration><ram:ID schemeID="VA">'+x(sVat)+'</ram:ID></ram:SpecifiedTaxRegistration>':'')+
         (S.taxNo?'<ram:SpecifiedTaxRegistration><ram:ID schemeID="FC">'+x(S.taxNo)+'</ram:ID></ram:SpecifiedTaxRegistration>':'')+'</ram:SellerTradeParty>'+
-      '<ram:BuyerTradeParty><ram:Name>'+x(B.name)+'</ram:Name>'+addr(B)+
+      '<ram:BuyerTradeParty><ram:Name>'+x(B.name)+'</ram:Name>'+addr(B)+endpoint(model.buyerEmail)+
         (/^[A-Z]{2}[A-Z0-9]{2,12}$/.test(B.vatId)?'<ram:SpecifiedTaxRegistration><ram:ID schemeID="VA">'+x(B.vatId)+'</ram:ID></ram:SpecifiedTaxRegistration>':'')+'</ram:BuyerTradeParty>'+
       '</ram:ApplicableHeaderTradeAgreement>');
     o.push('<ram:ApplicableHeaderTradeDelivery>'+(delivery?'<ram:ActualDeliverySupplyChainEvent><ram:OccurrenceDateTime><udt:DateTimeString format="102">'+delivery+'</udt:DateTimeString></ram:OccurrenceDateTime></ram:ActualDeliverySupplyChainEvent>':'')+'</ram:ApplicableHeaderTradeDelivery>');
@@ -124,7 +207,7 @@
       '</ram:SpecifiedTradeSettlementPaymentMeans>'+
       taxRows.map(function(t){ return '<ram:ApplicableTradeTax><ram:CalculatedAmount>'+amt(t.tax)+'</ram:CalculatedAmount><ram:TypeCode>VAT</ram:TypeCode><ram:BasisAmount>'+amt(t.basis)+'</ram:BasisAmount><ram:CategoryCode>'+t.cat+'</ram:CategoryCode><ram:RateApplicablePercent>'+num(t.rate)+'</ram:RateApplicablePercent></ram:ApplicableTradeTax>'; }).join('')+
       allowances.map(function(a){ return '<ram:SpecifiedTradeAllowanceCharge><ram:ChargeIndicator><udt:Indicator>false</udt:Indicator></ram:ChargeIndicator><ram:ActualAmount>'+amt(a.amount)+'</ram:ActualAmount><ram:Reason>Rabatt</ram:Reason><ram:CategoryTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>'+(a.rate>0?'S':'Z')+'</ram:CategoryCode><ram:RateApplicablePercent>'+num(a.rate)+'</ram:RateApplicablePercent></ram:CategoryTradeTax></ram:SpecifiedTradeAllowanceCharge>'; }).join('')+
-      (terms?'<ram:SpecifiedTradePaymentTerms><ram:Description>'+x(terms)+'</ram:Description>'+(dueDate&&!credit?'<ram:DueDateDateTime><udt:DateTimeString format="102">'+dueDate+'</udt:DateTimeString></ram:DueDateDateTime>':'')+'</ram:SpecifiedTradePaymentTerms>':'')+
+      (terms?'<ram:SpecifiedTradePaymentTerms><ram:Description>'+x(terms)+'</ram:Description>'+(dueDate&&!credit&&due>0?'<ram:DueDateDateTime><udt:DateTimeString format="102">'+dueDate+'</udt:DateTimeString></ram:DueDateDateTime>':'')+'</ram:SpecifiedTradePaymentTerms>':'')+
       '<ram:SpecifiedTradeSettlementHeaderMonetarySummation><ram:LineTotalAmount>'+amt(lineTotal)+'</ram:LineTotalAmount>'+
         (allowanceTotal>0?'<ram:AllowanceTotalAmount>'+amt(allowanceTotal)+'</ram:AllowanceTotalAmount>':'')+
         '<ram:TaxBasisTotalAmount>'+amt(taxBasis)+'</ram:TaxBasisTotalAmount><ram:TaxTotalAmount currencyID="EUR">'+amt(taxTotal)+'</ram:TaxTotalAmount><ram:GrandTotalAmount>'+amt(grand)+'</ram:GrandTotalAmount>'+
@@ -134,16 +217,16 @@
       '</ram:ApplicableHeaderTradeSettlement>');
     o.push('</rsm:SupplyChainTradeTransaction>');
     o.push('</rsm:CrossIndustryInvoice>');
-    return {ok:true, xml:o.join('\n'), fileName:String(inv.number).replace(/[^A-Za-z0-9._-]+/g,'_')+'.xml',
+    return {ok:true, model, rules, xml:o.join('\n'), fileName:String(inv.number).replace(/[^A-Za-z0-9._-]+/g,'_')+(xr?'-xrechnung':'')+'.xml',
             totals:{lineTotal:lineTotal, allowanceTotal:allowanceTotal, taxBasis:taxBasis, taxTotal:taxTotal, grand:grand, prepaid:prepaid, due:due, taxRows:taxRows}};
   }
 
-  WP.EInvoice={ build:build, splitAddress:splitAddress };
+  WP.EInvoice={ validate, build:build, splitAddress:splitAddress };
 
   /* ---------------- glue to the app (browser only) ---------------- */
   if(typeof document==='undefined') return;
 
-  W.eInvoiceFor=function(iid){
+  W.eInvoiceFor=function(iid,options={}){
     var inv=(db.invoices||[]).find(function(i){ return i.id===iid; });
     if(!inv) return {ok:false, errors:['Rechnung nicht gefunden']};
     var m=typeof invoiceModel==='function' ? invoiceModel(inv) : null;
@@ -153,13 +236,14 @@
     var dueIso=Number(seller.paymentDays)>0
       ? (m ? m.dueIso : snap.dueDate || WP.InvoiceLifecycle.dueDateIso(inv.date,seller.paymentDays)) : '';
     return build(inv, seller, buyer, {
+      profile:options.profile, buyerReference:options.buyerReference, buyerEmail:options.buyerEmail,
       isLabor: typeof isLaborLine==='function' ? isLaborLine : undefined,
       dueDate: dueIso, printedTotal: m ? m.total : inv.total,
       precedingNumber: inv.stornoOfNumber || inv.replacesNumber || '', precedingDate: inv.stornoOfDate || inv.replacesDate || ''
     });
   };
-  W.downloadEInvoice=function(iid){
-    var r=W.eInvoiceFor(iid);
+  W.downloadEInvoice=function(iid,options){
+    var r=W.eInvoiceFor(iid,options);
     if(!r.ok){ if(typeof toast==='function') toast('E-Rechnung nicht möglich:\n'+r.errors.join('\n')); return false; }
     var blob=new Blob([r.xml],{type:'application/xml'}), a=document.createElement('a');
     a.href=URL.createObjectURL(blob); a.download=r.fileName; document.body.appendChild(a); a.click();

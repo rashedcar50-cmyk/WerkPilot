@@ -2222,9 +2222,9 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/<input id="doc" type="file" accept="image\/\*,application\/pdf,\.pdf"/.test(sw), 'schein: the file picker also shows PDF files');
   assert(/async function readFile\(file\)\{\n    file=await \(WP\.pdfToImage/.test(sw) && (sw.match(/WP\.pdfToImage\(/g)||[]).length>=3, 'schein: a PDF is turned into a picture before it is read and shown');
   assert(/WP\.pdfToImage = async function\(file\)/.test(cf) && /pdf\.js\/3\.11\.174\/pdf\.min\.js/.test(cf) && /getPage\(1\)/.test(cf), 'pdf reader: first page rendered with pdf.js');
-  // owner 10.12.2026 12:14: every upload box takes pictures AND PDFs; only data imports (CSV price list, JSON backup) differ
+  // owner 10.12.2026 12:14: every upload box takes pictures AND PDFs; only data imports (CSV price list, JSON backup, XML/PDF original) differ
   const inputs=['app.js','customers.js','invoice-edit.js','repairs.js','schein-wizard.js'].flatMap(f=>(fs.readFileSync(path.join(root,'js',f),'utf8').match(/<input[^>]*type="file"[^>]*>/g)||[]).map(x=>f+': '+x));
-  const narrow=inputs.filter(x=>!/capture=/.test(x) && !/accept="(\.csv|application\/json)/.test(x) && !/accept="image\/\*,application\/pdf,\.pdf/.test(x));
+  const narrow=inputs.filter(x=>!x.includes('id="originalFile" accept=".xml,.pdf,application/xml,text/xml,application/pdf"') && !/capture=/.test(x) && !/accept="(\.csv|application\/json)/.test(x) && !/accept="image\/\*,application\/pdf,\.pdf/.test(x));
   assert(inputs.length>=9 && !narrow.length, 'uploads: every file box accepts pictures and PDF'+(narrow.length?' -- '+narrow.join(' | '):''));
   assert(/async function read\(file\)\{\n    file=await \(W\.pdfToImage/.test(fs.readFileSync(path.join(root,'js/ocr.js'),'utf8')), 'uploads: every OCR reader receives a picture (PDF page 1)');
   assert(/compressVehiclePhoto\(await WP\.pdfToImage\(f\)\)/.test(fs.readFileSync(path.join(root,'js/customers.js'),'utf8')) && /file=await WP\.pdfToImage\(file\)/.test(fs.readFileSync(path.join(root,'js/repairs.js'),'utf8')), 'uploads: vehicle and job photos from a PDF are stored as a picture');

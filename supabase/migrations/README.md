@@ -20,6 +20,16 @@ No workshop, membership, user or sample rows are seeded. Existing membership pro
 | 0008_activity.sql | Creates the activity log, employees and time entries. Attaches explicit triggers to existing targets from 0001, 0004, 0006 and this file, using 0002 staff helpers. |
 | 0009_vehicle_factory_data.sql | Adds the vehicle-factory-data JSONB field to 0001 vehicles. |
 | 0010_issued_invoices.sql | Protects 0001 invoices. The 0003 cancellation RPC uses permitted marks and a separate insert. Only ../rollback/issued-invoices.sql reverses this step. It removes the protection and leaves records untouched. |
+| 0011_mark_issued_invoice.sql | Requires 0001 invoices and the 0002 billing helper. The RPC accepts the 0010 mark list and updates existing metadata in place. |
+| 0012_original_invoices.sql | Requires 0001 purchases and expenses plus the 0007 receipts bucket. Adds separate original_invoice JSONB references and allows application/xml alongside existing MIME types. |
+
+## Upgrading an existing workshop
+
+The guard and RPC are separate for rollout. On an existing schema with the required tables and billing helper, make the RPC available before enabling the guard and ensure that deployed clients can use it. A client seeing an unavailable RPC falls back to the old full-row update, which can fail against 0010. Permission and network failures never activate the fallback. A server draft is finalized with a conditional full update that checks draft status again at write time.
+
+Original document storage requires 0012. Keep the existing private bucket policies and file size limit. Each original_invoice holds the storage reference, MIME type and SHA-256 of the entire file. A PDF is preserved in full even though its XML attachment is used for prefill.
+
+## Historical sources
 
 The historical rls-fix-proposal relied on JWT company lists. The chain uses its workshop scoping principle with the later cloud-sync-fix active membership checks. Membership reads are limited to the caller. The directory uses an authenticated RPC. Only staff roles allowed by the final matrix can perform each operation. Explicit policies and triggers replace conditional DDL loops and staff's runtime rewriting of RPC bodies. Optional historical targets outside the client schema are omitted. No unrestricted legacy policies are installed.
 
