@@ -152,6 +152,7 @@
       }catch(e){ m.failed.push({path,kind:'receipt'}); }
     }
     m.filesCopied=m.failed.length===0;
+    if(!m.filesCopied) WP.Diagnostics?.record('backup','workshop_backups',null,cid);
     return m.filesCopied;
   }
   // Puts the pictures back into the rows and the missing / damaged receipts back into the receipts bucket.

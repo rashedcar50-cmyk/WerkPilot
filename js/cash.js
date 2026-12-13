@@ -249,6 +249,10 @@
     var next=prev.then(fn, fn); chains[k]=next.catch(function(){}); return next;
   }
 
+  function failed(table,error,book){
+    WP.Diagnostics?.record('sync',table,error,book.companyId);
+    return false;
+  }
   // Sends what the server does not have yet. Insert only. If the server already has this number, the stored
   // movement is compared: the same movement (a repeated send, e.g. the answer got lost) counts as sent; a
   // different movement under the same number is a conflict -- nothing is overwritten, renumbered or marked as sent.
@@ -256,29 +260,31 @@
     return serial(book, async function(){
       if(!sb || !book) return false;
       book.sync=book.sync||{entries:0, closings:0};
+      let table='cash_entries';
       try{
         for(var i=book.sync.entries; i<book.entries.length; i++){
           var e=book.entries[i], r=await sb.from('cash_entries').insert(entryRow(e));
           if(r && r.error){
-            if(r.error.code!=='23505') return false;
+            if(r.error.code!=='23505') return failed(table,r.error,book);
             var got=await sb.from('cash_entries').select('*').eq('company_id', book.companyId).eq('seq', e.seq);
-            if(!got || got.error || !got.data || !got.data.length) return false;       // cannot prove it: do not advance
-            if(!sameEntry(e, entryOf(got.data[0]))){ book.conflict={seq:e.seq, side:'push'}; return false; }
+            if(!got || got.error || !got.data || !got.data.length) return failed(table,got?.error,book);       // cannot prove it: do not advance
+            if(!sameEntry(e, entryOf(got.data[0]))){ book.conflict={seq:e.seq, side:'push'}; return failed(table,'constraint',book); }
           }
           book.sync.entries=i+1;
         }
+        table='cash_closings';
         for(var j=book.sync.closings; j<book.closings.length; j++){
           var c=book.closings[j], r2x=await sb.from('cash_closings').insert(closingRow(c));
           if(r2x && r2x.error){
-            if(r2x.error.code!=='23505') return false;
+            if(r2x.error.code!=='23505') return failed(table,r2x.error,book);
             var gc=await sb.from('cash_closings').select('*').eq('company_id', book.companyId).eq('number', c.number);
-            if(!gc || gc.error || !gc.data || !gc.data.length) return false;
-            if(!sameClosing(c, gc.data[0].report)){ book.conflict={closing:c.number, side:'push'}; return false; }
+            if(!gc || gc.error || !gc.data || !gc.data.length) return failed(table,gc?.error,book);
+            if(!sameClosing(c, gc.data[0].report)){ book.conflict={closing:c.number, side:'push'}; return failed(table,'constraint',book); }
           }
           book.sync.closings=j+1;
         }
         return true;
-      }catch(x){ return false; }
+      }catch(x){ return failed(table,x,book); }
     });
   }
 
@@ -286,7 +292,7 @@
     const data=[], size=1000;
     for(let from=0;;from+=size){
       const page=await query.range(from,from+size-1);
-      if(!page || page.error || !Array.isArray(page.data)) return null;
+      if(!page || page.error || !Array.isArray(page.data)) return page?.error?{error:page.error}:null;
       data.push(...page.data);
       if(page.data.length<size) return {data};
     }
@@ -298,9 +304,10 @@
     return serial(book, async function(){
       if(!sb || !book) return false;
       book.sync=book.sync||{entries:0, closings:0};
+      let table='cash_entries';
       try{
         var er=await cashPages(sb.from('cash_entries').select('*').eq('company_id', book.companyId).gt('seq', book.sync.entries).order('seq',{ascending:true}));
-        if(!er || er.error) return false;
+        if(!er || er.error) return failed(table,er?.error,book);
         var rows=er.data||[];
         for(var i=0;i<rows.length;i++){
           var r=entryOf(rows[i]);
@@ -312,8 +319,9 @@
             else { book.conflict={seq:r.seq, side:'pull'}; break; }
           } else break;                                                                      // a gap: wait for the missing number
         }
+        table='cash_closings';
         var cr=await cashPages(sb.from('cash_closings').select('*').eq('company_id', book.companyId).gt('number', book.sync.closings).order('number',{ascending:true}));
-        if(!cr || cr.error) return false;
+        if(!cr || cr.error) return failed(table,cr?.error,book);
         var crow=cr.data||[];
         for(var k=0;k<crow.length;k++){
           var rep=crow[k].report, n=crow[k].number;
@@ -323,8 +331,9 @@
             else { book.conflict={closing:n, side:'pull'}; break; }
           } else break;
         }
-        return !book.conflict;
-      }catch(x){ return false; }
+        if(book.conflict) return failed(book.conflict.closing?'cash_closings':'cash_entries','constraint',book);
+        return true;
+      }catch(x){ return failed(table,x,book); }
     });
   }
 

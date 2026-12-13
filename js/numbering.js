@@ -42,8 +42,12 @@
   // (e.g. issued offline earlier). Same `request` -> same number.
   async function allocate(sb, o){
     var r=await call(sb, 'next_document_number', {p_company:o.company, p_series:o.series, p_year:o.year, p_request:o.request, p_min:o.min||1});
-    if(!r.ok) return r;
-    var n=Number(r.data); if(!(n>0)) return {ok:false, code:'OFFLINE', message:'bad answer'};
+    if(!r.ok){ WP.Diagnostics?.record('number','document_counters',r.code,o.company); return r; }
+    var n=Number(r.data);
+    if(!(n>0)){
+      WP.Diagnostics?.record('number','document_counters','OFFLINE',o.company);
+      return {ok:false, code:'OFFLINE', message:'bad answer'};
+    }
     return {ok:true, value:n, number:format(o.series, o.prefix, o.year, n), source:'server'};
   }
 

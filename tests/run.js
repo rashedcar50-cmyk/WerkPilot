@@ -138,6 +138,7 @@ assert(fs.existsSync(path.join(root,'privacy.html')),'privacy page for stores');
 assert(sw.includes(ver),'sw cache version matches index');
 
 const app=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
+const appSources=[app,...['purchases','expenses','workshop-settings'].map(name=>fs.readFileSync(path.join(root,'js/'+name+'.js'),'utf8'))].join('\n');
 const cam=fs.readFileSync(path.join(root,'js/camera.js'),'utf8');
 const prn=fs.readFileSync(path.join(root,'js/print.js'),'utf8');
 const invp=fs.readFileSync(path.join(root,'js/invoice-print.js'),'utf8');
@@ -564,7 +565,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   // Proof login() is now a direct Supabase sign-in with whatever email the
   // user typed (not a lookup against a local db.users record), and that
   // completeLogin() is fed the real signed-in user, never a local record.
-  const appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
+  const appSrc3=appSources;
   const loginFnIdx=appSrc3.indexOf('function login()');
   const completeLoginIdx=appSrc3.indexOf('function completeLogin');
   const loginBody=appSrc3.slice(loginFnIdx, completeLoginIdx);
@@ -1597,7 +1598,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const camSrc=fs.readFileSync(path.join(root,'js/camera.js'),'utf8');
   const repSrc=fs.readFileSync(path.join(root,'js/repairs.js'),'utf8');
   const custSrc2=fs.readFileSync(path.join(root,'js/customers.js'),'utf8');
-  const appSrcForScan=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
+  const appSrcForScan=appSources;
   assert(/openScheinWizard\(/.test(camSrc), 'camera.js\'s WhatsApp/share-target ingest opens the unified wizard');
   assert(/openScheinWizard\(/.test(repSrc), 'repairs.js\'s scan-to-job flow opens the unified wizard');
   assert((custSrc2.match(/openScheinWizard\(/g)||[]).length>=3, 'customers.js opens the unified wizard from the Customers page, the Vehicles page, and the existing-customer "add vehicle" action');
@@ -1947,7 +1948,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
 }
 // ---- The workshop that was open last is reopened after login (1.35.0) ----
 {
-  const ap=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
+  const ap=appSources;
   assert(/vis\.find\(c=>c\.id===db\.settings\.lastCompanyId\)\|\|vis\[0\]/.test(ap) && (ap.match(/db\.settings\.lastCompanyId=/g)||[]).length>=2, 'login reopens the last workshop; switching and creating remember it');
 }
 // ---- Session restore (1.36.0) ----
@@ -2018,7 +2019,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
 }
 // ---- Workshop onboarding: memberships decide what a login sees (1.41.0) ----
 {
-  const co=fs.readFileSync(path.join(root,'js/core.js'),'utf8'), ap=fs.readFileSync(path.join(root,'js/app.js'),'utf8'), au=fs.readFileSync(path.join(root,'js/auth.js'),'utf8');
+  const co=fs.readFileSync(path.join(root,'js/core.js'),'utf8'), ap=appSources, au=fs.readFileSync(path.join(root,'js/auth.js'),'utf8');
   const fnA=co.match(/function applyCloudMemberships\(profile, rows, meta, companies\)\{[\s\S]*?\n\}/)[0];
   const fnR=co.match(/function roleForCompany\(profile, cid\)\{[\s\S]*?\n\}/)[0];
   const fnV=co.match(/function visibleCompanies\(\)\{[\s\S]*?\n\}/)[0];
@@ -2104,7 +2105,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
 }
 // ---- Seven languages, picker with a flag (1.48.0) ----
 {
-  const i18=fs.readFileSync(path.join(root,'i18n.js'),'utf8'), css=fs.readFileSync(path.join(root,'css/app.css'),'utf8'), ap=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
+  const i18=fs.readFileSync(path.join(root,'i18n.js'),'utf8'), css=fs.readFileSync(path.join(root,'css/app.css'),'utf8'), ap=appSources;
   const sb={window:{},document:{documentElement:{},querySelectorAll(){return[];}},localStorage:{getItem(){return null;}},console}; sb.window=sb; vm.createContext(sb); vm.runInContext(i18,sb);
   const codes=sb.WP_LANGS.map(x=>x[0]);
   assert(codes.join()==='de,en,ar,tr,pl,ru,es', 'the picker offers seven languages');
@@ -2223,7 +2224,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/async function readFile\(file\)\{\n    file=await \(WP\.pdfToImage/.test(sw) && (sw.match(/WP\.pdfToImage\(/g)||[]).length>=3, 'schein: a PDF is turned into a picture before it is read and shown');
   assert(/WP\.pdfToImage = async function\(file\)/.test(cf) && /pdf\.js\/3\.11\.174\/pdf\.min\.js/.test(cf) && /getPage\(1\)/.test(cf), 'pdf reader: first page rendered with pdf.js');
   // owner 10.12.2026 12:14: every upload box takes pictures AND PDFs; only data imports (CSV price list, JSON backup, XML/PDF original) differ
-  const inputs=['app.js','customers.js','invoice-edit.js','repairs.js','schein-wizard.js'].flatMap(f=>(fs.readFileSync(path.join(root,'js',f),'utf8').match(/<input[^>]*type="file"[^>]*>/g)||[]).map(x=>f+': '+x));
+  const inputs=['app.js','expenses.js','purchases.js','workshop-settings.js','customers.js','invoice-edit.js','repairs.js','schein-wizard.js'].flatMap(f=>(fs.readFileSync(path.join(root,'js',f),'utf8').match(/<input[^>]*type="file"[^>]*>/g)||[]).map(x=>f+': '+x));
   const narrow=inputs.filter(x=>!x.includes('id="originalFile" accept=".xml,.pdf,application/xml,text/xml,application/pdf"') && !/capture=/.test(x) && !/accept="(\.csv|application\/json)/.test(x) && !/accept="image\/\*,application\/pdf,\.pdf/.test(x));
   assert(inputs.length>=9 && !narrow.length, 'uploads: every file box accepts pictures and PDF'+(narrow.length?' -- '+narrow.join(' | '):''));
   assert(/async function read\(file\)\{\n    file=await \(W\.pdfToImage/.test(fs.readFileSync(path.join(root,'js/ocr.js'),'utf8')), 'uploads: every OCR reader receives a picture (PDF page 1)');
@@ -2312,7 +2313,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
 }
 // ---- Labour default text in the quick entry; totals of an opened draft (1.74.3) ----
 {
-  const ie=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), ap=fs.readFileSync(path.join(root,'js/app.js'),'utf8'), co=fs.readFileSync(path.join(root,'js/core.js'),'utf8'), i18=fs.readFileSync(path.join(root,'i18n.js'),'utf8');
+  const ie=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), ap=fs.readFileSync(path.join(root,'js/workshop-settings.js'),'utf8'), co=fs.readFileSync(path.join(root,'js/core.js'),'utf8'), i18=fs.readFileSync(path.join(root,'i18n.js'),'utf8');
   const lt=new Function('workshop',ie.match(/const LABOR_TEXT_DEFAULT=[^\n]*\n/)[0]+ie.match(/function laborText\(\)[^\n]*\n/)[0]+'return laborText();');
   assert(lt(()=>({}))==='Arbeitswert: Aus- und Einbau, Funktionsprüfung' && lt(()=>({laborText:'  Inspektion nach Herstellervorgabe '}))==='Inspektion nach Herstellervorgabe','labour text: the workshop\'s own text, else a short default');
   assert(/qArt\.addEventListener\('change',fillLabor\)/.test(ie) && /qName\.value=laborText\(\); try\{ qName\.focus\(\); qName\.select\(\);/.test(ie) && /else if\(qName\.value\.trim\(\)===laborText\(\)\) qName\.value='';/.test(ie),'choosing labour writes the text (selected, editable); back to parts removes it if unchanged');
@@ -2339,13 +2340,13 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
 }
 // ---- Hourly rate typed with a German comma is kept (1.74.3) ----
 {
-  const ap=fs.readFileSync(path.join(root,'js/app.js'),'utf8'), pr=fs.readFileSync(path.join(root,'js/invoice-print.js'),'utf8');
+  const ap=fs.readFileSync(path.join(root,'js/workshop-settings.js'),'utf8'), pr=fs.readFileSync(path.join(root,'js/invoice-print.js'),'utf8');
   const latNum=new Function(pr.match(/function latNum\(v\)\{[\s\S]*?\n\}/)[0]+';return latNum;')();
   assert(/hourlyRate:\(\(\)=>\{ const n=latNum\(\$\('#hrate'\)\.value\)/.test(ap) && latNum('92,50')===92.5 && latNum('100')===100,'settings: hourly rate 92,50 is saved as 92.5, not replaced by 85');
 }
 // ---- Public name WerkPilot for search engines, access by invitation only (1.70.2) ----
 {
-  const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), mf=JSON.parse(fs.readFileSync(path.join(root,'manifest.json'),'utf8')), ap=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
+  const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), mf=JSON.parse(fs.readFileSync(path.join(root,'manifest.json'),'utf8')), ap=appSources;
   assert(/<title>WerkPilot – Werkstattsoftware/.test(ih) && /name="description" content="WerkPilot/.test(ih) && /index,follow/.test(ih) && /<h1>WerkPilot/.test(ih) && mf.short_name==='WerkPilot','the program is findable as WerkPilot');
   assert(/Zugang nur auf Einladung/.test(ih) && /Zugang anfragen/.test(ap) && !/signUp\(/.test(ap+fs.readFileSync(path.join(root,'js/auth.js'),'utf8')),'no self sign-up: access only by invitation');
   assert((ap.match(/src="logo-werkpilot\.png" alt="WerkPilot/g)||[]).length===2 && fs.existsSync(path.join(root,'logo-werkpilot.png')) && /logo-werkpilot\.png/.test(fs.readFileSync(path.join(root,'sw.js'),'utf8')),'login pages show the WerkPilot logo');
@@ -2589,7 +2590,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/onclick=\(\)=>openTeiltool\(/.test(fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8')) && /window\.open\(teiltoolOpenUrl\(vehicleId\)/.test(appSrcT), 'the invoice editor uses that link');
   }
   {
-    const all=['js/customers.js','js/lookup.js','js/config.js','js/app.js','js/invoice-edit.js','index.html'].map(f=>fs.readFileSync(path.join(root,f),'utf8')).join('\n');
+    const all=['js/customers.js','js/lookup.js','js/config.js','js/app.js','js/expenses.js','js/purchases.js','js/workshop-settings.js','js/invoice-edit.js','index.html'].map(f=>fs.readFileSync(path.join(root,f),'utf8')).join('\n');
     assert(!/distriauto/i.test(all), 'the app links to no competing parts shop (DistriAuto removed, owner 29.11.2026)');
     const appS=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
     const a=appS.indexOf("const TEILTOOL_URL="), b=appS.indexOf("const TEILTOOL_PREVIEW_THEME");
@@ -2613,7 +2614,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(plan.add.length===1 && plan.add[0].invoice_number==='RE-1006' && plan.paid.length===1 && plan.corr.length===1, 'only missing invoices and corrections are booked; a booked one is only marked paid');
   assert(TT.plan([{invoice_number:'RE-1006', payment_status:'pending'}], [Object.assign({},row,{invoice:{nr:'RE-1006',date:'x'}, corrections:[]})]).paid.length===0, 'a manual entry with the same number is neither booked twice nor changed');
   assert(JSON.stringify(TT.parseRef('teiltool:555#K2'))==='{"id":"gid://shopify/Order/555","k":2}' && TT.parseRef('teiltool:5 OR 1')===null, 'document references are checked');
-  const src=fs.readFileSync(path.join(root,'js/teiltool-belege.js'),'utf8'), ap=fs.readFileSync(path.join(root,'js/app.js'),'utf8'), cl=fs.readFileSync(path.join(root,'js/cloud.js'),'utf8'), tb=fs.readFileSync(path.join(root,'js/tax-book.js'),'utf8'), sa=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8'), lk=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
+  const src=fs.readFileSync(path.join(root,'js/teiltool-belege.js'),'utf8'), ap=appSources, cl=fs.readFileSync(path.join(root,'js/cloud.js'),'utf8'), tb=fs.readFileSync(path.join(root,'js/tax-book.js'),'utf8'), sa=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8'), lk=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/\/wp\/my\/orders\?since=/.test(src) && /\/wp\/my\/order\?id=/.test(src) && !/\/wp\/shop\//.test(src), 'the page uses only the workshop routes, never the owner routes');
   assert(/if\(own\(\)\|\|!W\.supabaseClient\) return 0;/.test(src), 'the owner workshop does not book its own shop invoices (one company)');
   assert(/\['ttBelege',/.test(ap) && /\/\^teiltool:\/\.test\(String\(ref\)\)/.test(ap) && /\/\^teiltool:\/\.test\(String\(ref\|\|''\)\)/.test(cl) && /WP\.TeiltoolBelege\.sync\(false\)/.test(tb) && /'purchases','ttBelege'/.test(lk), 'menu entry, document view, ZIP documents and tax book sync are wired');
@@ -2674,7 +2675,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const cl=fs.readFileSync(path.join(root,'js/cloud.js'),'utf8');
   vm.runInContext(grab(lk,'roleCan')+';'+cl.slice(cl.indexOf('const CLOUD_TABLE_SECTION'), cl.indexOf('function cloudSyncTables'))+';this.allowed=cloudTableAllowed;', cctx);
   assert(!cctx.allowed('customers') && !cctx.allowed('vehicles') && !cctx.allowed('repairs') && !cctx.allowed('inventory') && cctx.allowed('invoices') && cctx.allowed('expenses') && cctx.allowed('purchases'), 'accountant device never loads customers or vehicles from the cloud');
-  const ap=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
+  const ap=appSources;
   const inv=ap.slice(ap.indexOf('function invoices(){'), ap.indexOf('function invoicesForCustomer('));
   assert(/const ro=!canEdit\(\);/.test(inv) && /\$\{!ro&&x\.lifecycle==='draft'/.test(inv) && /\$\{ro\|\|\(window\.WP&&WP\.InvoiceLifecycle/.test(inv) && /ro\?'':`<div class="bottom-action">/.test(inv), 'accountant: invoice list has no create, draft or cancel buttons');
   const ex=ap.slice(ap.indexOf('function expenses(){'), ap.indexOf('function editExpense('));

@@ -91,7 +91,7 @@
         var o=await order(p.corr[i].row.id), d=(o.corrections||[]).find(function(c){ return c.k===p.corr[i].c.k; });
         var x=correctionOf(p.corr[i].row, p.corr[i].c, d); if(!x) continue;
         x.companyId=session.company.id; db.purchases.push(x); if(typeof upsertPurchaseCloud==='function') upsertPurchaseCloud(x); n++;
-      }catch(e){ failed++; console.warn('teiltool correction', e&&e.message); }
+      }catch(e){ failed++; WP.Diagnostics?.record('sync','teiltool',e); }
     }
     if(failed && !quiet) toast(L(failed+' Korrektur(en) konnten nicht übernommen werden. Bitte später erneut versuchen.','تعذر إضافة '+failed+' تصحيح. حاول لاحقاً.'));
     if(n){ save(); if(typeof audit==='function') audit('teiltool.belege', String(n)); if(!quiet) toast(L(n+' Beleg(e) in Einkäufe übernommen.','أُضيف '+n+' مستند إلى المشتريات.')); }

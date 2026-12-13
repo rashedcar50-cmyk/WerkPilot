@@ -91,10 +91,8 @@ document.addEventListener('change', function(e){ var el=e.target; if(el && el.cl
 window.docLang = window.docLang || function(){ return 'de'; };
 window.WP_RTL = window.WP_RTL || ['ar','fa','ur','he'];
 window.addEventListener('error', function(ev){
-  console.error(ev.error || ev.message);
   WP.run('onError', ev.error || ev.message);
 });
 window.addEventListener('unhandledrejection', function(ev){
-  console.error(ev.reason);
   WP.run('onError', ev.reason);
 });
