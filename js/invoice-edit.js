@@ -490,10 +490,9 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       if(window.__invAfterDraft){ const f=window.__invAfterDraft; window.__invAfterDraft=null; try{ f(obj); }catch(e){ console.error(e); } }
       return;
     }
-    if(WP.InvoiceDrafts && WP.InvoiceDrafts.needsLabor(obj, kind)){
-      const b=$('#addLabor'); if(b){ b.classList.add('vf-bad'); try{ b.scrollIntoView({block:'center'}); }catch(e){} }
-      return toast(arUi?'⚠ أضف وقت العمل (Arbeitswert) قبل حفظ الفاتورة، أو احفظها كمسودة.':'⚠ Bitte zuerst die Arbeitszeit (Arbeitswert) eintragen – oder als Entwurf speichern.');
-    }
+    // Owner 13.12.2026: no working time is not an error. The invoice is issued; the confirmation only warns once
+    // ("Zurück" returns to the editor to add the labour).
+    const noLabor=!!(WP.InvoiceDrafts && WP.InvoiceDrafts.needsLabor(obj, kind));
     if(wasDraft){ delete obj.lifecycle; obj.date=new Date().toISOString(); }
     const issue=async ()=>{
       materializeParties();
@@ -558,7 +557,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     // no longer be changed, only cancelled.
     const cName=(()=>{ const c=db.customers.find(x=>x.id===custIdFinal); return c?(c.companyName||c.name||''):(t('walkIn')||''); })();
     askConfirm(issueLabel,
-      [cName, t('serviceDate')+': '+(obj.serviceDate?deDate(obj.serviceDate):'-'), t('netTotal')+': '+money(net), t('tax')+': '+money(total-net), t('total')+': '+money(total), '', t('issueHint')].filter((x,i)=>x||i===5).join('\n'),
+      [cName, t('serviceDate')+': '+(obj.serviceDate?deDate(obj.serviceDate):'-'), t('netTotal')+': '+money(net), t('tax')+': '+money(total-net), t('total')+': '+money(total), '', t('issueHint')].filter((x,i)=>x||i===5).concat(noLabor?['',arUi?'⚠ بدون أجور عمالة. إلغاء = رجوع لإضافتها، حفظ = إصدار بدونها.':'⚠ Ohne Arbeitslohn. Abbrechen = zurück, um ihn einzutragen; Speichern = ohne ausstellen.']:[]).join('\n'),
       issue);
   }, existing&&existing.lifecycle!=='draft'?t('saveEdit'):issueLabel);
   // "Save as draft": next to the issue button for a new invoice or a draft.
