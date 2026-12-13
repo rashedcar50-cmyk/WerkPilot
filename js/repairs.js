@@ -52,6 +52,7 @@ function repairs(){
     <div class="row"><b>${esc(vehicleName(r.vehicleId))}</b><span class="status ${repairStatusClass(r.status)}">${esc(stLabel(r.status))}</span></div>
     <div class="muted">${esc(dLabel(r.complaint||r.description||'-'))}</div>
     <div class="muted">${esc(r.tech||'-')} · ${esc(r.hours||0)} ${t('hoursShort')} · ${money(repairPartsTotal(r))}</div>
+    ${rowDeleteButton('repairs',r)}
   </div>`).join('') || `<div class="card muted">${t('noOrders')}</div>`;
  // Follow-up list: handed over but not billed (warranty and goodwill are
  // settled and do not appear).

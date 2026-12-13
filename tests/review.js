@@ -160,6 +160,226 @@ module.exports=async function(assert, root){
     assert(!/\$\('#p_date'\)\.value \|\| new Date\(\)\.toISOString\(\)\.slice\(0,10\)/.test(ap), 'P2-06: purchase dates use the local day');
   }
 
+  /* ---- P1-13: two devices, offline delete, reload and a complete scoped pull ---- */
+  {
+    const tables=['customers','vehicles','repairs','appointments','inventory','purchases','expenses'];
+    const remote={}, deletes=[];
+    let updates=0, holdDelete=null;
+    let offline=true, failRead=false, shortRead=false, refusal=null, snapshot=null;
+    const client={from(table){
+      if(table==='workshop_backups') return {
+        select(){ return this; }, eq(){ return this; }, maybeSingle:async()=>({data:{company_id:'w',data:clone(snapshot)}})
+      };
+      const filters={}; let deleting=false;
+      return {
+        update(){ updates++; return this; },
+        insert(row){
+          return {select:()=>({single:async()=>{
+            const created={...row,id:remote[table].length+100};
+            remote[table].push(created);
+            return {data:{id:created.id},error:null};
+          }})};
+        },
+        delete(){ deleting=true; return this; }, eq(k,v){ filters[k]=v; return this; },
+        select(){ return this; }, order(){ return this; }, range(){ return this; },
+        then(ok){
+          const rows=remote[table].filter(r=>Object.keys(filters).every(k=>String(filters[k])===String(r[k])));
+          if(deleting){
+            if(offline) return ok({error:{message:'offline'}});
+            if(refusal) return ok(refusal);
+            if(holdDelete){ const resume=holdDelete; holdDelete=null; return resume(()=>this.then(ok)); }
+            deletes.push([table,filters.company_id,filters.id].join(':'));
+            remote[table]=remote[table].filter(r=>!rows.includes(r));
+          } else if(failRead) return ok({error:{message:'failed read'},data:[]});
+          ok({data:shortRead?[]:rows,count:rows.length,error:null});
+        }
+      };
+    }};
+    const initial={settings:{},invoices:[{id:'bill',companyId:'w',number:'RE-1',cloudId:9}],archive:[{id:'locked',companyId:'w',cloudId:9,locked:true}],cashBooks:{w:{entries:[{seq:1}]}}};
+    for(const table of tables){
+      initial[table]=[{id:'here',companyId:'w',cloudId:1},{id:'other',companyId:'b',cloudId:1}];
+      remote[table]=['w','b'].map(company_id=>({company_id,id:1,name:'test'}));
+    }
+    const clone=x=>JSON.parse(JSON.stringify(x));
+    function device(db){
+      const s={db,session:{company:{id:'w'}},window:{supabaseClient:client},save:()=>{},console:{warn:()=>{}},
+        mergeByCompany:(k,rows)=>{ for(const r of rows) if(!db[k].some(x=>x.companyId===r.companyId && x.cloudId===r.cloudId)) db[k].push(r); }};
+      s.window.WP=s.WP={}; s.messages=[]; s.toast=msg=>s.messages.push(msg);
+      vm.runInNewContext(fn(read('js/core.js'),'cloudCompanyFilter')+'\n'+read('js/backup.js')+'\n'+read('js/cloud.js'),s);
+      return s;
+    }
+    const a=device(clone(initial)), b=device(clone(initial));
+    const app=read('js/app.js');
+    assert(tables.slice(0,5).every(k=>[app,read('js/customers.js'),read('js/repairs.js')].some(src=>src.includes("rowDeleteButton('"+k+"'"))) &&
+      fn(app,'confirmRowDelete').includes('askConfirm('),'P1-13: all five screens offer a confirmed delete');
+    const pull=(s,k)=>s['load'+k[0].toUpperCase()+k.slice(1)+'FromCloud']();
+    const gone=s=>tables.every(k=>s.db[k].every(r=>r.companyId!=='w'||!r.cloudId) && s.db[k].some(r=>r.id==='other'));
+    assert(typeof a.deleteCloudRow==='function','P1-13: scoped delete operation exists');
+    if(a.deleteCloudRow){
+      for(const k of ['invoices','archive','cash_entries','cash_closings','cashBooks']){
+        await a.deleteCloudRow(k,a.db[k]?.[0] || a.db.cashBooks.w.entries[0]);
+      }
+      await a.deleteCloudRow('customers',a.db.customers[1]);
+      for(const k of tables) await a.deleteCloudRow(k,a.db[k][0]);
+      const restarted=device(clone(a.db));
+      for(const k of tables) await pull(restarted,k);
+      assert(gone(restarted) && restarted.pendingSyncCount()===7,'P1-13: offline deletes survive reload and cannot be re-merged');
+      offline=false;
+      await restarted.retryPendingCloud(true);
+      assert(deletes.length===7 && tables.every(k=>deletes.includes(k+':w:1') && remote[k].length===1 && remote[k][0].company_id==='b'),
+        'P1-13: retries target only the deleted workshop and cloud ID');
+      for(const k of tables) await pull(restarted,k);
+      await restarted.retryPendingCloud();
+      assert(deletes.length===7 && restarted.pendingSyncCount()===0,'P1-13: acknowledged deletes stop retrying');
+      assert(restarted.db.invoices[0].number==='RE-1' && restarted.db.archive[0].locked && restarted.db.cashBooks.w.entries.length===1,
+        'P1-13: financial records are never removed');
+      const late={id:'late',companyId:'w'};
+      a.db.inventory.push(late);
+      await a.deleteCloudRow('inventory',late);
+      late.cloudId=84; a.markSyncOk(late);
+      await Promise.resolve();
+      assert(deletes.includes('inventory:w:84'),'P1-13: deleting during the first insert also removes its late cloud ID');
+    }
+    remote.customers=[{id:1,company_id:'w',name:'test'}];
+    shortRead=true; await pull(b,'customers'); shortRead=false;
+    assert(b.db.customers.some(x=>x.id==='here'),'P1-13: a truncated response cannot remove cached rows');
+    remote.customers=[];
+    const loading=pull(b,'customers');
+    b.session.company.id='b'; await loading; b.session.company.id='w';
+    assert(b.db.customers.some(x=>x.id==='here'),'P1-13: changing workshop during a pull cannot prune the previous one');
+    b.session.user={cloudScoped:true,role:'manager'};
+    b.window.WP={CloudAuth:{loadMemberships:async()=>({ok:true,rows:[]})}};
+    await pull(b,'customers');
+    assert(b.db.customers.some(x=>x.id==='here'),'P1-13: empty results after membership loss do not erase local data');
+    b.window.WP.CloudAuth.loadMemberships=async()=>({ok:true,rows:[{company_id:'w',role:'manager',active:true}]});
+    b.db.customers.push({id:'local',companyId:'w'});
+    failRead=true; await pull(b,'customers'); failRead=false;
+    assert(b.db.customers.length===3,'P1-13: failed pulls cannot erase cached rows');
+    await pull(b,'customers');
+    assert(b.db.customers.some(x=>x.id==='here'),'P1-13: even an authorized empty page cannot remove cached rows');
+    for(const k of tables) remote[k]=[{id:2,company_id:'w',name:'remaining'}];
+    if(!b.db.customers.some(x=>x.id==='here')) b.db.customers.push(clone(initial.customers[0]));
+    b.roleCan=()=>false;
+    await pull(b,'customers');
+    assert(b.db.customers.some(x=>x.id==='here'),'P1-13: a role that cannot read the table never prunes it');
+    b.roleCan=()=>true;
+    for(const k of tables) await pull(b,k);
+    assert(tables.every(k=>b.db[k].some(r=>r.id==='other') && b.db[k].some(r=>r.cloudId===2) && !b.db[k].some(r=>r.id==='here')) &&
+      b.db.customers.some(r=>r.id==='local'),'P1-13: a complete nonempty pull removes remote deletions on device B but keeps unsynced rows');
+
+    // Exercise the real restore entry point and sync pipeline with only the customers table enabled.
+    const customer={id:'local-c',companyId:'w',cloudId:7,name:'Snapshot customer'};
+    function fresh(db={settings:{},companies:[{id:'w'}],customers:[clone(customer)]}){
+      const s=device(db);
+      vm.runInNewContext(['upsertRow','mergeByCompany'].map(k=>fn(read('js/core.js'),k)).join('\n'),s);
+      return s;
+    }
+    const restored=fresh();
+    restored.session.user={role:'manager'};
+    restored.roleCan=k=>k==='customers';
+    restored.syncWorkshopProfile=restored.backupWorkshopToCloud=async()=>true;
+    snapshot=restored.WP.Backup.build(restored.db,'w').pack;
+    delete snapshot.manifest; // legacy snapshot: no file/crypto work needed here
+    remote.customers=[{id:7,company_id:'w',name:customer.name}];
+    await restored.deleteCloudRow('customers',restored.db.customers[0]);
+    assert(!remote.customers.length && !restored.db.customers.length,'P1-13: customer deletion reached the server before restore');
+    const ok=await restored.restoreWorkshopBackup('w',1);
+    await restored.syncAllCloud(true);
+    const back=restored.db.customers[0];
+    assert(ok===true && restored.db.customers.length===1 && back.id===customer.id && back.name===customer.name &&
+      back.cloudId!==7 && remote.customers.length===1 && remote.customers[0].id===back.cloudId && remote.customers[0].name===customer.name,
+      'P1-13: restore recreates a deleted customer on both the device and the server with a fresh cloud ID');
+    await restored.syncAllCloud(true);
+    assert(remote.customers.length===1 && restored.pendingSyncCount()===0,'P1-13: subsequent sync neither re-deletes nor duplicates the restored customer');
+    const existing=fresh();
+    remote.customers=[{id:7,company_id:'w',name:customer.name}];
+    offline=true;
+    await existing.deleteCloudRow('customers',existing.db.customers[0]);
+    existing.WP.Backup.apply(existing.db,'w',snapshot);
+    offline=false;
+    await existing.retryPendingCloud(true); await pull(existing,'customers');
+    assert(existing.db.customers[0]?.cloudId===7 && remote.customers.length===1 && remote.customers[0].id===7 &&
+      !existing.cloudDeletes('w','customers').length,'P1-13: restore cancels a queued offline delete and keeps an existing cloud ID');
+
+    const racing=fresh();
+    racing.roleCan=k=>k==='customers';
+    racing.session.user={role:'manager'};
+    racing.syncWorkshopProfile=racing.backupWorkshopToCloud=async()=>true;
+    const delayed=new Promise(resolve=>{ holdDelete=resolve; });
+    const removing=racing.deleteCloudRow('customers',racing.db.customers[0]);
+    const release=await delayed;
+    const restoring=racing.restoreWorkshopBackup('w',1);
+    await new Promise(resolve=>setImmediate(resolve));
+    release(); await removing; await restoring; await racing.syncAllCloud(true);
+    assert(remote.customers.length===1 && racing.db.customers[0]?.cloudId===remote.customers[0].id,
+      'P1-13: a delete already in flight cannot erase a restored customer');
+
+    for(const result of [{error:{code:'23503',message:'foreign key constraint'}},{error:{code:'42501',message:'row-level security'}},{count:0,error:null}]){
+      const d=fresh();
+      remote.customers=[{id:7,company_id:'w',name:customer.name}];
+      offline=true;
+      await d.deleteCloudRow('customers',d.db.customers[0]);
+      const retry=fresh(clone(d.db));
+      const writes=updates;
+      offline=false; refusal=result;
+      await retry.retryPendingCloud(true); await pull(retry,'customers');
+      refusal=null;
+      await retry.retryPendingCloud();
+      const row=retry.db.customers[0];
+      assert(updates===writes && row?.id===customer.id && row.syncError && retry.messages.includes(row.syncError) && !retry.cloudDeletes('w','customers').length &&
+        remote.customers.length===1,'P1-13: refused delete restores the original with a visible error, no further delete or update ('+(result.error?.code||'zero rows')+')');
+    }
+  }
+
+  /* ---- P1-14: each backup must prove its own copies ---- */
+  {
+    const sb={crypto:require('crypto').webcrypto,TextEncoder,TextDecoder,Uint8Array};
+    sb.window=sb; vm.runInNewContext(read('js/backup.js'),sb);
+    const BK=sb.WP.Backup, files=new Map(), receipt='w/einkauf/test.pdf';
+    let missing=false;
+    const client={storage:{from(bucket){ return {
+      async upload(path,bytes){
+        if(files.has(path)) return {error:{message:'The resource already exists'}};
+        files.set(path,Buffer.from(bytes)); return {error:null};
+      },
+      async download(path){
+        const bytes=bucket===BK.BUCKET_BACKUP ? files.get(path) : missing ? null : Buffer.from('receipt');
+        return bytes ? {data:{arrayBuffer:async()=>Uint8Array.from(bytes).buffer}} : {error:{message:'missing'}};
+      }
+    }; }}};
+    const db={vehicles:[{id:'v',companyId:'w',photo:'a'.repeat(25000)}],purchases:[{companyId:'w',receipt:'storage:'+receipt}]};
+    const built=BK.build(db,'w'), m=built.pack.manifest;
+    async function run(){ await BK.backupFiles(client,'w',built); await BK.seal(built.pack); }
+    await run(); await run();
+    assert(m.complete && m.files[0].sha256 && m.omitted[0].sha256,'P1-14: identical existing objects verify successfully');
+    const first=JSON.parse(JSON.stringify(built.pack));
+    const altered=JSON.parse(JSON.stringify(first));
+    altered.manifest.files[0].sha256='changed';
+    assert(!(await BK.verify(altered)).ok,'P1-14: the sealed manifest protects individual file hashes');
+    db.vehicles[0].photo='b'.repeat(25000);
+    const second=BK.build(db,'w');
+    await BK.backupFiles(client,'w',second); await BK.seal(second.pack);
+    const firstResult=await BK.restoreFiles(client,first), secondResult=await BK.restoreFiles(client,second.pack);
+    assert(firstResult.ok && secondResult.ok && first.vehicles[0].photo==='a'.repeat(25000) && second.pack.vehicles[0].photo==='b'.repeat(25000),
+      'P1-14: snapshots of a changed photo restore their own bytes');
+    files.set(receipt,Buffer.from('wrong')); files.set(m.omitted[0].path,Buffer.from('wrong picture'));
+    await run();
+    assert(!m.complete && !m.filesCopied && !m.files[0].sha256 && !m.omitted[0].sha256,
+      'P1-14: an existing object with different bytes cannot reuse an old successful hash');
+    assert(m.failed?.length===2 && m.failed.some(x=>x.path===receipt) && m.failed.some(x=>x.path===m.omitted[0].path),
+      'P1-14: manifest identifies both failed copies');
+    const partial=JSON.parse(JSON.stringify(built.pack));
+    assert(!(await BK.restoreFiles(client,partial)).ok && !partial.vehicles[0].photo,
+      'P1-14: restore never accepts an unverified picture from an incomplete snapshot');
+    files.clear(); await run();
+    assert(m.complete && m.failed?.length===0 && (await BK.verify(JSON.parse(JSON.stringify(built.pack)))).ok,
+      'P1-14: a clean retry clears failures and seals a verifiable manifest');
+    missing=true; await run();
+    assert(!m.complete && !m.files[0].sha256 && m.failed?.length===1,'P1-14: a failed source download clears the previous run’s receipt hash');
+    missing=false; built.blobs=[]; await run();
+    assert(!m.complete && m.failed?.some(x=>x.path===m.omitted[0].path),'P1-14: a missing picture cannot inherit a prior run’s success');
+  }
+
   /* ---- P1-03: issue once, change workshop settings, then print and export on another device ---- */
   {
     const seller={workshopName:'Old Seller',workshopBrand:'Old Brand',workshopAddress:'Old Road 1, 12345 Berlin',

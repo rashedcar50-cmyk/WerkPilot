@@ -52,7 +52,7 @@ function customers(){
   db.vehicles.filter(v=>v.customerId===c.id).length,
   canEdit()?`<button class="btn small" onclick="editCustomer('${c.id}')">${t('edit')}</button>
   <button class="btn small primary" onclick="invoiceForCustomer('${c.id}')">${t('newInvoice')}</button>
-  <button class="btn small" onclick="invoicesForCustomer('${c.id}')">${t('invoicesOf')}</button>`:'—'
+  <button class="btn small" onclick="invoicesForCustomer('${c.id}')">${t('invoicesOf')}</button>`+rowDeleteButton('customers',c):'—'
  ]), 'customers');
  if(canEdit() && $('#add')) $('#add').onclick=()=>customerModal();
  if(canEdit() && $('#scanCust')) $('#scanCust').onclick=()=>openScheinWizard({onDone:(c,v)=>afterCustomerVehicle(c,v)});
@@ -260,7 +260,7 @@ function vehicles(){
  table([t('photo'),t('customer'),t('plate'),'VIN',t('make'),t('model'),t('year'),t('action')],rows.map(v=>[
    carThumb(v),
    esc(customerName(v.customerId)),esc(v.plate||'-')+syncBadge(v,'vehicles'),esc(v.vin||'-'),esc(v.make||'-'),esc(v.model||'-'),esc(v.year||'-'),
-   `<button class="btn small" onclick="openTeiltool('${v.id}')" title="Teile für dieses Fahrzeug bei Teiltool">🛒 Teiltool</button> `+(canEdit()?`<button class="btn small" onclick="editVehicle('${v.id}')">${t('edit')}</button> <button class="btn small" onclick="addVehiclePhoto('${v.id}')">${t('photo')}</button>`:'')
+   `<button class="btn small" onclick="openTeiltool('${v.id}')" title="Teile für dieses Fahrzeug bei Teiltool">🛒 Teiltool</button> `+(canEdit()?`<button class="btn small" onclick="editVehicle('${v.id}')">${t('edit')}</button> <button class="btn small" onclick="addVehiclePhoto('${v.id}')">${t('photo')}</button>`+rowDeleteButton('vehicles',v):'')
  ]), 'vehicles');
  if(canEdit()){
    $('#add').onclick=()=>vehicleModal();

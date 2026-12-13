@@ -878,7 +878,7 @@ function appointments(){
   listShareBar('appointments')+
   table([t('date'),t('time'),t('vehicle'),t('customer'),t('tech'),t('status'),t('action')],rows.map(a=>[
     esc(a.date),esc(a.time),esc(vehicleName(a.vehicleId)),esc(customerName(a.customerId)),esc(dLabel(a.tech||'-')),esc(stLabel(a.status||'')),
-    (normStatus(a.status)==='converted')?'—':`<button class="btn small primary" onclick="appointmentToRepair('${a.id}')">${t('convertJob')}</button>`
+    ((normStatus(a.status)==='converted')?'—':`<button class="btn small primary" onclick="appointmentToRepair('${a.id}')">${t('convertJob')}</button>`)+rowDeleteButton('appointments',a)
   ]),'appointments')+
   `<div class="bottom-action"><button class="btn primary" id="add">${t('newApptBtn')}</button></div>`;
   $('#add').onclick=()=>{
@@ -1149,16 +1149,29 @@ function purchaseManualModal(){
   getPurchaseReceipt=bindReceiptField('pRc');
 }
 
-function deletePurchase(pid){
-  return askConfirm(t('delPurchase'), '', ()=>{ deletePurchaseDo(pid); });
+function rowDeleteButton(table,row){
+  if(!canEdit() || !cloudTableAllowed(table)) return '';
+  return `<button type="button" class="btn small bad" data-row="${esc(row.id)}" onclick="event.stopPropagation();confirmRowDelete('${table}',this.dataset.row)">${t('deleteBtn')}</button>`;
 }
-function deletePurchaseDo(pid){
-  deletePurchaseCloud(pid);
-  db.purchases = db.purchases.filter(x => x.id !== pid);
-  save();
-  audit('purchase.delete', pid);
-  render();
-  toast(t('deleted'));
+function confirmRowDelete(table,id){
+  const cid=session.company.id;
+  const row=companyRows(table).find(x=>String(x.id)===String(id));
+  if(!row || !deletableTables.has(table) || !canEdit() || !cloudTableAllowed(table)) return;
+  const label=row.plate || row.vin || row.name || row.complaint || row.description || [row.date,row.time].filter(Boolean).join(' ');
+  askConfirm(t('deleteBtn')+' · '+t(table),label||id,()=>{
+    if(session?.company?.id!==cid || !canEdit() || !db[table].includes(row)) return;
+    deleteCloudRow(table,row);
+    audit(table+'.delete',id); render(); toast(t('deleted'));
+  });
+}
+function deletePurchase(pid){
+  const row=companyRows('purchases').find(x=>x.id===pid);
+  if(!row) return;
+  return askConfirm(t('delPurchase'), '', ()=>{
+    if(session?.company?.id!==row.companyId || !cloudTableAllowed('purchases')) return;
+    deleteCloudRow('purchases',row);
+    audit('purchase.delete',pid); render(); toast(t('deleted'));
+  });
 }
 
 async function viewReceipt(ref){
@@ -1472,9 +1485,9 @@ function inventory(){
  $('#content').innerHTML=head(t('inventoryTitle'),`<button class="btn primary" id="add">${t('newPart')}</button>`)+
  listShareBar('inventory')+
  (low.length?`<div class="alert"><b>${t('underMin')}:</b> ${low.map(x=>esc(dLabel(x.name))+' ('+x.qty+' / '+t('limit')+' '+ (x.minQty||3)+')').join(' · ')}</div>`:'')+
- table([t('skuCol'),t('name'),t('qty'),t('minQty'),t('buy'),t('sell'),t('status')],rows.map(x=>{
+ table([t('skuCol'),t('name'),t('qty'),t('minQty'),t('buy'),t('sell'),t('status'),t('action')],rows.map(x=>{
    const lowFlag=Number(x.qty||0)<=Number(x.minQty||3);
-   return [esc(x.sku),esc(dLabel(x.name)),x.qty,x.minQty||3,money(x.buy),money(x.sell), lowFlag?`<span class="status warn">${t('shortStock')}</span>`:`<span class="status ok">${t('inStock')}</span>`];
+   return [esc(x.sku),esc(dLabel(x.name)),x.qty,x.minQty||3,money(x.buy),money(x.sell), lowFlag?`<span class="status warn">${t('shortStock')}</span>`:`<span class="status ok">${t('inStock')}</span>`,rowDeleteButton('inventory',x)];
  }), 'inventory');
  $('#add').onclick=()=>simpleModal(t('newPart'),[['sku',t('skuCol')],['name',t('colDesc')||'Bezeichnung'],['qty',t('qty'),'number'],['minQty',t('minQty'),'number'],['buy',t('buy'),'number'],['sell',t('sell'),'number']],o=>{o.companyId=session.company.id;o.id=id('i');o.qty=Number(o.qty||0);o.minQty=Number(o.minQty||3);db.inventory.push(o);save();upsertInventoryCloud(o);audit('inventory.create',o.name);render()});
 }
@@ -1507,9 +1520,10 @@ $('#scanExpense').onclick=scanExpenseDocument;
 function parseAmount(v){ v=String(v==null?'':v).trim().replace(/[^\d.,-]/g,''); if(v.includes(',')) v=v.replace(/\./g,'').replace(',','.'); return Math.round((Number(v)||0)*100)/100; }
 function editExpense(xid){ const x=db.expenses.find(e=>e.id===xid); if(x) expenseModal(x); }
 function deleteExpense(xid){
-  const x=db.expenses.find(e=>e.id===xid); if(!x) return;
+  const x=companyRows('expenses').find(e=>e.id===xid); if(!x || !canEditBooks()) return;
   askConfirm(t('deleteBtn')+': '+(x.note||''), money(expenseAmounts(x).total), ()=>{
-    deleteExpenseCloud(x); db.expenses=db.expenses.filter(e=>e.id!==xid);
+    if(session?.company?.id!==x.companyId || !canEditBooks()) return;
+    deleteExpenseCloud(x);
     audit('expense.delete',(x.date||'')+' '+(x.note||'')+' '+expenseAmounts(x).total); save(); render(); toast(t('deleted'));
   });
 }

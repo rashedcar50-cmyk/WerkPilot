@@ -69,16 +69,25 @@
     }
     (pack.vehicles||[]).forEach(function(v){ if((v.photo||'').length>INLINE_MAX){ take('vehicles', v, 'photo', v.photo); v.photo=''; } });
     (pack.repairs||[]).forEach(function(r){ (r.photos||[]).forEach(function(p,i){ if(p && p.url && String(p.url).length>INLINE_MAX){ take('repairs', r, 'photos', String(p.url), i); p.url=''; } }); });
-    pack.manifest={version:2, counts:counts(pack), sums:sums(pack), omitted:omitted, files:fileRefs(pack).map(function(ref){ return {ref:ref}; }), filesCopied:false, complete:false, sha256:''};
+    pack.manifest={version:2, counts:counts(pack), sums:sums(pack), omitted:omitted, files:fileRefs(pack).map(function(ref){ return {ref:ref}; }), failed:[], filesCopied:false, complete:false, sha256:''};
     return {pack:pack, blobs:blobs};
   }
-  // The hash covers everything except the hash itself, and the file results (which are filled in afterwards).
+  // New manifests seal the copy results too. Keep the original digest for existing snapshots.
+  function fingerprint(pack){
+    var body=clone(pack), m=body.manifest;
+    m.sha256='';
+    if(!Array.isArray(m.failed)){
+      m.complete=null; m.filesCopied=null;
+      m.files=(m.files||[]).map(function(f){ return {ref:f.ref}; });
+      (m.omitted||[]).forEach(function(o){ delete o.sha256; });
+    }
+    return sha256(canonical(body));
+  }
   async function seal(pack){
-    var m=pack.manifest; m.complete = !m.omitted.length || m.omitted.every(function(o){ return o.sha256; });
-    m.complete = m.complete && (!m.files.length || m.files.every(function(f){ return f.sha256; })) && (m.filesCopied===true);
-    var body=clone(pack); body.manifest=clone(m); body.manifest.sha256=''; body.manifest.complete=null; body.manifest.filesCopied=null;
-    body.manifest.files=body.manifest.files.map(function(f){ return {ref:f.ref}; }); body.manifest.omitted=body.manifest.omitted.map(function(o){ var c=clone(o); delete c.sha256; return c; });
-    m.sha256=await sha256(canonical(body));
+    var m=pack.manifest;
+    m.complete=m.filesCopied===true && m.failed?.length===0 &&
+      m.omitted.concat(m.files).every(f=>!!f.sha256);
+    m.sha256=await fingerprint(pack);
     return pack;
   }
   // Is the snapshot what it says it is? (Old snapshots without a manifest are reported as legacy.)
@@ -90,34 +99,50 @@
     Object.keys(m.counts||{}).forEach(function(k){ if(c[k]!==m.counts[k]) problems.push('count of '+k+': '+c[k]+' instead of '+m.counts[k]); });
     Object.keys(c).forEach(function(k){ if(!(k in (m.counts||{}))) problems.push('unexpected list '+k); });
     ['issuedInvoices','invoiceTotal','cashEntries','cashBalance'].forEach(function(k){ if(s[k]!==m.sums[k]) problems.push('sum '+k+': '+s[k]+' instead of '+m.sums[k]); });
-    var body=clone(pack); body.manifest=clone(m); body.manifest.sha256=''; body.manifest.complete=null; body.manifest.filesCopied=null;
-    body.manifest.files=(m.files||[]).map(function(f){ return {ref:f.ref}; }); body.manifest.omitted=(m.omitted||[]).map(function(o){ var x=clone(o); delete x.sha256; return x; });
-    if(await sha256(canonical(body))!==m.sha256) problems.push('fingerprint of the data does not match');
+    if(await fingerprint(pack)!==m.sha256) problems.push('fingerprint of the data does not match');
     return {ok:problems.length===0, legacy:false, problems:problems};
   }
 
   /* ---- files ---- */
   // Copies every picture taken out of the pack and every receipt into the backup bucket (never overwrites).
   async function backupFiles(sb, cid, built){
-    var m=built.pack.manifest, ok=true;
-    async function put(path, bytes, type){
-      var up=await sb.storage.from(BUCKET_BACKUP).upload(path, bytes, {contentType:type, upsert:false});
-      if(up.error && !/exists|duplicate|already/i.test(String(up.error.message||''))) throw new Error(up.error.message);
+    var m=built.pack.manifest;
+    m.complete=false; m.filesCopied=false; m.failed=[]; m.sha256='';
+    m.omitted.concat(m.files).forEach(f=>{ delete f.sha256; });
+    async function copy(item,path,bytes,type,hash){
+      if(!path.startsWith(cid+'/')) throw new Error('workshop');
+      const bucket=sb.storage.from(BUCKET_BACKUP);
+      const up=await bucket.upload(path,bytes,{contentType:type,upsert:false});
+      if(up.error && !/exists|duplicate|already/i.test(up.error.message||up.error.error||'')) throw new Error('upload');
+      // Upload conflicts are only a success when the stored content matches this run.
+      const stored=await bucket.download(path);
+      if(stored.error || !stored.data) throw new Error('readback');
+      if(await sha256(new Uint8Array(await stored.data.arrayBuffer()))!==hash) throw new Error('hash');
+      item.bytes=bytes.length; item.sha256=hash;
     }
-    for(var i=0;i<built.blobs.length;i++){
-      var b=built.blobs[i], o=m.omitted[i];
-      try{ var bytes=new TextEncoder().encode(b.text); o.sha256=await sha256(bytes); await put(b.path, bytes, 'text/plain'); }catch(e){ ok=false; }
-    }
-    for(var j=0;j<m.files.length;j++){
-      var f=m.files[j], path=f.ref.slice(8);
+    for(const [i,o] of m.omitted.entries()){
       try{
-        var dl=await sb.storage.from(BUCKET_RECEIPTS).download(path); if(dl.error||!dl.data) throw new Error('download');
-        var buf=new Uint8Array(await dl.data.arrayBuffer());
-        f.sha256=await sha256(buf); f.bytes=buf.length; await put(path, buf, dl.data.type||'application/octet-stream');
-      }catch(e){ ok=false; }
+        const blob=built.blobs[i];
+        if(!blob || blob.path!==o.path || !blob.text) throw new Error('missing');
+        const bytes=new TextEncoder().encode(blob.text), hash=await sha256(bytes);
+        // A changed photo gets its own immutable object; old snapshots keep their original path.
+        blob.path=o.path=cid+'/inline/'+hash+'.txt';
+        await copy(o,o.path,bytes,'text/plain',hash);
+      }catch(e){ m.failed.push({path:o.path,kind:'picture'}); }
     }
-    m.filesCopied=ok;
-    return ok;
+    for(const f of m.files){
+      const path=f.ref.slice(8);
+      delete f.bytes;
+      try{
+        if(!path.startsWith(cid+'/')) throw new Error('workshop');
+        const dl=await sb.storage.from(BUCKET_RECEIPTS).download(path);
+        if(dl.error || !dl.data) throw new Error('download');
+        const bytes=new Uint8Array(await dl.data.arrayBuffer());
+        await copy(f,path,bytes,dl.data.type||'application/octet-stream',await sha256(bytes));
+      }catch(e){ m.failed.push({path,kind:'receipt'}); }
+    }
+    m.filesCopied=m.failed.length===0;
+    return m.filesCopied;
   }
   // Puts the pictures back into the rows and the missing / damaged receipts back into the receipts bucket.
   async function restoreFiles(sb, pack){
@@ -125,6 +150,7 @@
     for(var i=0;i<(m.omitted||[]).length;i++){
       var o=m.omitted[i];
       try{
+        if(m.failed && !o.sha256) throw new Error('not backed up');
         var dl=await sb.storage.from(BUCKET_BACKUP).download(o.path); if(dl.error||!dl.data) throw new Error('missing');
         var buf=new Uint8Array(await dl.data.arrayBuffer());
         if(o.sha256 && await sha256(buf)!==o.sha256) throw new Error('fingerprint');
@@ -135,6 +161,7 @@
     for(var j=0;j<(m.files||[]).length;j++){
       var f=m.files[j], path=f.ref.slice(8);
       try{
+        if(m.failed && !f.sha256) throw new Error('not backed up');
         var have=await sb.storage.from(BUCKET_RECEIPTS).download(path), same=false;
         if(have && !have.error && have.data){ var hb=new Uint8Array(await have.data.arrayBuffer()); same=!!f.sha256 && (await sha256(hb))===f.sha256; }
         if(same) continue;
@@ -175,7 +202,7 @@
     Object.keys(inPack).forEach(function(k){
       if(!Array.isArray(store[k])) store[k]=[];
       inPack[k].forEach(function(r){
-        var c=clone(r); c.updatedAt=now; delete c.syncError; delete c.syncPending;
+        var c=clone(r); c.updatedAt=now; delete c.syncError; delete c.syncPending; delete c.deleteRejected;
         var i=store[k].findIndex(function(x){ return x && same(x,c); });
         var cur=k==='invoices' ? prior.filter(function(x){ return same(x,c); })[0] : null;
         if(cur){
@@ -199,6 +226,18 @@
     store.settings=store.settings||{}; store.settings.restoreGuard=store.settings.restoreGuard||{};
     var g=store.settings.restoreGuard[cid]||{at:'', ids:{}}; g.at=now;
     Object.keys(removed).forEach(function(k){ g.ids[k]=(g.ids[k]||[]).concat(removed[k]); });
+    // A snapshot supersedes older restore exclusions and queued deletes for its own rows.
+    g.restored={};
+    Object.keys(inPack).forEach(function(k){
+      var ids=new Set(inPack[k].filter(function(r){ return r.cloudId; }).map(function(r){ return String(r.cloudId); }));
+      if(!ids.size) return;
+      g.restored[k]=Array.from(ids);
+      if(g.ids[k]) g.ids[k]=g.ids[k].filter(function(id){ return !ids.has(id); });
+      var queued=store.settings.cloudDeletes && store.settings.cloudDeletes[cid];
+      if(queued && queued[k]) queued[k]=queued[k].filter(function(id){ return !ids.has(id); });
+      var copies=store.settings.cloudDeleteRows && store.settings.cloudDeleteRows[cid];
+      if(copies && copies[k]) ids.forEach(function(id){ delete copies[k][id]; });
+    });
     store.settings.restoreGuard[cid]=g;
     return {removed:removed, kept:kept};
   }
