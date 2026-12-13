@@ -55,7 +55,13 @@
 
   // ================= App =================
   var API='https://teiltool-fahrzeugsuche.onrender.com';
-  var state={rows:null, error:'', loading:false, since:'', synced:0};
+  var cache;
+  function workshopState(){
+    var cid=session?.company?.id, user=session?.user;
+    if(!cache || cache.cid!==cid || cache.user!==user)
+      cache={cid:cid,user:user,rows:null,error:'',loading:false,since:'',synced:0};
+    return cache;
+  }
   var ar=function(){ return ((db.settings||{}).uiLang)==='ar'; };
   var L=function(de,a){ return ar()?a:de; };
   var own=function(){ return !!(session&&session.company&&session.company.id==='de'); };
@@ -69,26 +75,32 @@
     finally{ clearTimeout(tm); }
   }
   function sinceDefault(){ var d=new Date(); d.setFullYear(d.getFullYear()-1); return d.toISOString().slice(0,10); }
-  async function load(){
+  async function load(state){
     var r=await api('/wp/my/orders?since='+(state.since||sinceDefault()));
+    if(state!==workshopState()) return null;
     if(!r.ok){ state.error=r.status===401?L('Bitte mit dem Cloud-Konto anmelden.','سجّل الدخول بحساب السحابة.'):(r.data&&r.data.message)||L('Der Server antwortet nicht. Bitte in einer Minute erneut versuchen.','الخادم لا يستجيب، أعد المحاولة بعد دقيقة.'); return null; }
     state.error=''; state.customer=!!r.data.customer; state.rows=r.data.orders||[]; return state.rows;
   }
   async function order(id){
+    var state=workshopState();
     var r=await api('/wp/my/order?id='+encodeURIComponent(id));
+    if(state!==workshopState()) throw new Error('Workshop changed');
     if(!r.ok) throw new Error((r.data&&r.data.message)||'offline');
     return r.data;
   }
   // Books missing invoices/corrections into the purchases. Returns the number of changed entries.
   async function sync(quiet){
     if(own()||!W.supabaseClient) return 0;
-    var rows=state.rows||await load(); if(!rows) return 0;
+    var state=workshopState();
+    var rows=state.rows||await load(state); if(!rows || state!==workshopState()) return 0;
     var p=plan(db.purchases, rows, session.company.id), n=0, failed=0;
     p.add.forEach(function(x){ x.companyId=session.company.id; db.purchases.push(x); if(typeof upsertPurchaseCloud==='function') upsertPurchaseCloud(x); n++; });
     p.paid.forEach(function(x){ x.payment_status='paid'; if(typeof upsertPurchaseCloud==='function') upsertPurchaseCloud(x); n++; });
     for(var i=0;i<p.corr.length;i++){
+      if(state!==workshopState()) return n;
       try{
         var o=await order(p.corr[i].row.id), d=(o.corrections||[]).find(function(c){ return c.k===p.corr[i].c.k; });
+        if(state!==workshopState()) return n;
         var x=correctionOf(p.corr[i].row, p.corr[i].c, d); if(!x) continue;
         x.companyId=session.company.id; db.purchases.push(x); if(typeof upsertPurchaseCloud==='function') upsertPurchaseCloud(x); n++;
       }catch(e){ failed++; WP.Diagnostics?.record('sync','teiltool',e); }
@@ -127,9 +139,10 @@
   var PAID={PAID:['bezahlt','مدفوعة'],PENDING:['offen','غير مدفوعة'],AUTHORIZED:['offen','غير مدفوعة'],PARTIALLY_PAID:['teilweise bezahlt','مدفوعة جزئياً'],
     PARTIALLY_REFUNDED:['teilweise erstattet','مستردة جزئياً'],REFUNDED:['erstattet','مستردة'],VOIDED:['storniert','ملغاة']};
   function draw(){
+    var state=workshopState();
     var c=$('#content'); if(!c||session.page!=='ttBelege') return;
     var eur=function(n){ return money(Number(n)||0); }, dd=function(s){ var m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})/); return m?m[3]+'.'+m[2]+'.'+m[1]:''; };
-    var booked={}; (db.purchases||[]).forEach(function(p){ if(p.invoice_number) booked[low(p.invoice_number)]=1; });
+    var booked={}; (db.purchases||[]).forEach(function(p){ if(p.companyId===state.cid && p.invoice_number) booked[low(p.invoice_number)]=1; });
     var rows=state.rows||[];
     var list=rows.map(function(o){
       var st=PAID[o.paid]||[String(o.paid||'').toLowerCase(),String(o.paid||'').toLowerCase()], paid=paidStatus(o)==='paid';
@@ -158,11 +171,13 @@
     var rb=$('#ttReload'); if(rb) rb.onclick=function(){ state.rows=null; start(); };
   }
   async function start(){
+    var state=workshopState();
     state.loading=true; draw();
-    await load(); state.loading=false;
-    await sync(true);
-    draw();
+    var rows=await load(state); state.loading=false;
+    if(state!==workshopState()) return;
+    if(rows) await sync(true);
+    if(state===workshopState()) draw();
   }
   WP.TeiltoolBelege.sync=sync; WP.TeiltoolBelege.open=open; WP.TeiltoolBelege.blob=blob;
-  WP.pages=WP.pages||{}; WP.pages.ttBelege=function(){ if(!state.rows&&!state.loading) start(); else draw(); };
+  WP.pages=WP.pages||{}; WP.pages.ttBelege=function(){ var state=workshopState(); if(!state.rows&&!state.loading) start(); else draw(); };
 })(typeof window!=='undefined'?window:globalThis);

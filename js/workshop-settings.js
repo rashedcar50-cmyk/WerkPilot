@@ -235,9 +235,9 @@ function settings(){
  };
  $('#syncCloud').onclick=async()=>{
   toast(t('syncing'));
-  await syncAllCloud(true); // explicit user action -- also retries anything stuck on a company/auth error
+  const ok=await syncAllCloud(true); // explicit user action -- also retries anything stuck on a company/auth error
   render();
-  toast(t('synced'));
+  toast(t(ok?'synced':'cloudDataErrorTitle'));
  };
  $('#reset').onclick=()=>{askConfirm(t('resetConfirm'),'',()=>{db=clone(seed);save();toast(t('resetDone'));render()});};
 }

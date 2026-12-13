@@ -133,10 +133,13 @@ module.exports=async function(assert, root){
     const A=device(srv,[JSON.parse(JSON.stringify(o))]), r=await A.stornoInvoice('i1');
     assert(r.error==='OFFLINE' && JSON.parse(vm.runInContext('JSON.stringify(db.invoices.length+"|"+db.journal.length)',A))==='1|0', 'integrity: offline the cancellation is refused and nothing changes (no document, no journal entry)');
   }
-  { // function not installed yet: old behaviour, marked as local
+  { // missing RPC with a configured client
     const srv=makeSrv(), o=issued('i1','RE-DE-'+Y+'-0001','c1',119); srvInvoice(srv,o); srv.unavailable=true;
     const A=device(srv,[JSON.parse(JSON.stringify(o))]), r=await A.stornoInvoice('i1');
-    assert(r.doc && r.doc.numberSource==='local' && r.doc.number==='ST-DE-'+Y+'-0001', 'integrity: without the server function the old local numbering still works and the document says numberSource=local');
+    assert(r.error==='OFFLINE' && A.W_.stornoSeq===0 && A.db.invoices.length===1,'integrity: no local ST fallback on a cloud workshop');
+    A.supabaseClient=null;
+    const local=await A.stornoInvoice('i1');
+    assert(local.doc?.numberSource==='local' && local.doc.number==='ST-DE-'+Y+'-0001','integrity: standalone mode retains local cancellation');
   }
   { // not a member: refused, nothing changes
     const srv=makeSrv(), o=issued('i1','RE-DE-'+Y+'-0001','c1',119); srvInvoice(srv,o); srv.members=false;

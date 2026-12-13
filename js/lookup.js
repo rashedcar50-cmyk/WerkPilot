@@ -312,6 +312,7 @@ function invoicePrefix(){
   return ini||'WS';
 }
 function nextInvoiceNumber(){
+  if(window.supabaseClient) return "";
   const y=new Date().getFullYear();
   const w=workshop();
   w.invoiceSeq=Number(w.invoiceSeq||0)+1;
@@ -320,8 +321,7 @@ function nextInvoiceNumber(){
 }
 // The number of a new invoice (or draft) from the server counter of the workshop: two devices can never get the same
 // number, and repeating the request for the same document (answer lost, app reopened) returns the same number.
-// Before the server function is installed (or without any cloud connection configured) the local counter is used as
-// before; the invoice then carries numberSource:'local'. When the counter exists but cannot be reached, no number is given.
+// Only standalone installations can use local counters.
 async function reserveInvoiceNumber(obj){
   if(obj && obj.number) return obj.number;
   const N=window.WP&&WP.Numbers, sb=window.supabaseClient, y=new Date().getFullYear(), w=workshop();
@@ -332,9 +332,10 @@ async function reserveInvoiceNumber(obj){
     if(r.ok){ w.invoiceSeq=Math.max(Number(w.invoiceSeq||0), N.seqOf(r.number,'RE',y)); if(obj){ obj.numberSource='server'; delete obj.numberError; } save(); return r.number; }
     // The counter exists but did not answer (no network) or refused: NO number. A number from the local counter could be
     // given twice by two devices and reach a customer before the database notices (review 12.12.2026, P0-05).
-    // Only a database without the counter function ('UNAVAILABLE') keeps the old local numbering.
-    if(r.code!=='UNAVAILABLE'){ if(obj) obj.numberError=r.code||'OFFLINE'; return ''; }
+    if(obj) obj.numberError=r.code==='DENIED'?'DENIED':'OFFLINE';
+    return '';
   }
+  if(sb){ if(obj) obj.numberError='OFFLINE'; return ''; }
   const n=nextInvoiceNumber(); if(obj) obj.numberSource='local'; return n;
 }
 function nextAuftragNumber(){
@@ -378,19 +379,57 @@ function globalSearch(q){
     inventory: companyRows('inventory').filter(i=>has(i.sku)||has(i.name))
   };
 }
-function consumePartsFromRepair(r){
-  (r.parts||[]).forEach(p=>{
-    if(p.consumed) return;
-    // by article number first; the name only for a part without number (review 12.12.2026, P2-03)
+function consumePartsFromRepair(r,add,selected){
+  // Stage all changes. The two rows must never be sent as independent upserts.
+  const busy=consumePartsFromRepair.busy ||= new WeakSet();
+  if(busy.has(r)) return Promise.resolve(false);
+  busy.add(r);
+  const sb=typeof window!=='undefined' && window.supabaseClient;
+  async function commit(){
+    const before=r.parts||[], parts=before.slice(), changes=[], stock=new Map();
+    if(add) parts.push(add);
     const own=db.inventory.filter(x=>x.companyId===r.companyId);
-    const inv=(p.sku && own.find(x=>x.sku===p.sku)) || (!p.sku && own.find(x=>x.name===p.name)) || null;
-    if(inv){
-      inv.qty=Math.max(0, Number(inv.qty||0)-Number(p.qty||0));
-      upsertInventoryCloud(inv);
-      p.consumed=true;
+    for(let i=add?before.length:0;i<parts.length;i++){
+      const p=parts[i];
+      if(p.consumed) continue;
+      const item=selected ? own.find(x=>x===selected) : own.find(x=>p.sku?x.sku===p.sku:x.name===p.name);
+      if(!item){ if(add) return false; continue; }
+      const qty=Number(p.qty), left=(stock.get(item)??Number(item.qty))-qty;
+      if(!(qty>0) || !Number.isFinite(left) || left<0) return false;
+      stock.set(item,left);
+      parts[i]={...p,consumed:true};
+      changes.push({idx:i,stock:item.cloudId});
     }
-  });
-  save(); upsertRepairCloud(r);
+    if(!changes.length) return true;
+    if(sb){
+      if(!r.cloudId || changes.some(c=>!c.stock) || session?.company?.id!==r.companyId) return false;
+      const {data,error}=await sb.rpc('consume_repair_stock',{
+        p_company:r.companyId,p_repair:r.cloudId,p_before:before,p_changes:changes,p_add:add||null
+      });
+      if(error) throw error;
+      if(!Array.isArray(data?.parts) || changes.some(c=>data.parts[c.idx]?.consumed!==true)) throw Error('Missing booking');
+      for(const item of stock.keys()){
+        const qty=data.stock?.[item.cloudId];
+        if(!Number.isFinite(qty)) throw Error('Missing stock');
+        stock.set(item,qty);
+      }
+      if(!db.repairs.includes(r) || r.parts && r.parts!==before || [...stock.keys()].some(item=>!db.inventory.includes(item))) return false;
+    }
+    r.parts=parts;
+    for(const [item,qty] of stock) item.qty=qty;
+    if(sb && typeof rememberSyncBase==='function'){
+      // Acknowledge only the committed fields, never unrelated pending edits.
+      for(const [table,row,key] of [['repairs',r,'parts'],...[...stock.keys()].map(x=>['inventory',x,'qty'])]){
+        const base=syncBase(table,row);
+        if(base) rememberSyncBase(table,row,{...base,[key]:syncFingerprint(row[key])});
+      }
+    }
+    return (await save(true))!==false;
+  }
+  return commit().catch(e=>{
+    if(sb) window.WP?.Diagnostics?.record('sync','inventory',e,r.companyId);
+    return false;
+  }).finally(()=>busy.delete(r));
 }
 async function uploadWorkshopFile(file, folder){
   const sb=window.supabaseClient;
@@ -456,6 +495,11 @@ function createInvoiceAuto(payload){
     updatedAt:new Date().toISOString()
   };
   db.invoices=db.invoices||[];
+  // The synchronous legacy API cannot reserve a number. Finish issuing in the editor.
+  if(!inv.number){
+    inv.lifecycle='draft'; inv.draftAt=inv.date; inv.paid=false;
+    db.invoices.push(inv); save(); return inv;
+  }
   WP.Payments.initialize(inv);
   db.invoices.push(inv);
   if(custId && typeof assignKdNr==='function') assignKdNr(custId);

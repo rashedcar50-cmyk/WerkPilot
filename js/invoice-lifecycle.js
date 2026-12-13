@@ -219,6 +219,7 @@
 
   // Own number series for cancellation documents: ST-<company>-<year>-0001.
   W.nextStornoNumber=function(){
+    if(W.supabaseClient) return "";
     var y=new Date().getFullYear();
     var w=workshop();
     w.stornoSeq=Number(w.stornoSeq||0)+1;
@@ -258,8 +259,7 @@
   //   NOT_POSSIBLE (cannot be cancelled / already cancelled), BUSY, OFFLINE (nothing was changed), ALREADY (another
   //   device cancelled it), DENIED.
   // With a connection the server does it in one transaction (number, document and mark on the original); the
-  // result is shown only after the server confirmed it. Without the server function (not installed yet, or a
-  // workshop that is not in the cloud) the old local behaviour remains, and the document says so (numberSource).
+  // result is shown only after the server confirmed it. Only standalone installations may use the local ST counter.
   W.stornoInvoice=async function(iid){
     var inv=(db.invoices||[]).find(function(x){ return x.id===iid; });
     if(!canCancel(inv)) return {error:'NOT_POSSIBLE'};
@@ -282,8 +282,8 @@
         }
         if(r.code==='ALREADY') return {error:'ALREADY'};
         if(r.code==='DENIED') return {error:'DENIED'};
-        if(r.code!=='UNAVAILABLE') return {error:'OFFLINE'};                   // unknown outcome: nothing is shown as done
       }
+      if(sb) return {error:'OFFLINE'};
       draft.number=W.nextStornoNumber(); draft.numberSource='local';
       applyStorno(inv, draft, now);
       if(typeof upsertInvoiceCloud==='function'){

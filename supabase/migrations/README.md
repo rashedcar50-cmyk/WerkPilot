@@ -22,6 +22,7 @@ No workshop, membership, user or sample rows are seeded. Existing membership pro
 | 0010_issued_invoices.sql | Protects 0001 invoices. The 0003 cancellation RPC uses permitted marks and a separate insert. Only ../rollback/issued-invoices.sql reverses this step. It removes the protection and leaves records untouched. |
 | 0011_mark_issued_invoice.sql | Requires 0001 invoices and the 0002 billing helper. The RPC accepts the 0010 mark list and updates existing metadata in place. |
 | 0012_original_invoices.sql | Requires 0001 purchases and expenses plus the 0007 receipts bucket. Adds separate original_invoice JSONB references and allows application/xml alongside existing MIME types. |
+| 0013_consume_repair_stock.sql | Requires 0001 repairs.parts (JSON array in text), inventory.qty, inventory.updated_at and 0002 workshop and stock RLS rights. Install before enabling the updated stock controls. The invoker RPC locks the repair and stock rows. A trigger rejects updates that discard booked part occurrences. |
 
 ## Upgrading an existing workshop
 

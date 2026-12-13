@@ -796,7 +796,7 @@ window.cloudForceRelogin=cloudForceRelogin;
 // manual:true so it also retries anything stuck on a company/auth error.
 async function cloudSyncNowBtn(btn){
   if(btn){ btn.disabled=true; btn.textContent=t('cloudSyncingNow'); }
-  try{ await syncAllCloud(true); toast(t('cloudSyncDone')); render(); }
+  try{ const ok=await syncAllCloud(true); toast(t(ok?'cloudSyncDone':'cloudDataErrorTitle')); render(); }
   catch(e){ console.warn(e); }
 }
 window.cloudSyncNowBtn=cloudSyncNowBtn;
@@ -1054,7 +1054,7 @@ function financeModal(type, vehicleId='', customerId=''){
  <div class="field"><label>${t('discEuro')}</label><input id="fd" class="latnum" inputmode="decimal" lang="de" step=".01" value="0"></div>
  <div class="field"><label>${t('taxPct2')}</label><input id="ft" class="latnum" inputmode="decimal" lang="de" step=".01" value="19"></div>
  ${type==='estimate'?`<div class="field"><label>${t('quoteFee2')}</label><input id="ff" class="latnum" inputmode="decimal" lang="de" step=".01" value="0"></div>`:`<div class="field"><label>${t('payMethod')}</label><select id="pay"><option value="open">${t('payOpen')}</option><option value="cash">${t('payCash')}</option><option value="card">${t('payCard')}</option><option value="bank">${t('payBank')}</option></select></div>`}
- </div>`,()=>{
+ </div>`,async()=>{
   const parts=+$('#fp').value||0,labor=+$('#fl').value||0,discount=+$('#fd').value||0,tax=+$('#ft').value||0,net=Math.max(0,parts+labor-discount),total=net*(1+tax/100);
   const obj={id:id(type[0]),companyId:session.company.id,vehicleId:$('#fv').value,parts,labor,discount,tax,net,total,date:new Date().toISOString()};
   if(type==='estimate'){obj.fee=+$('#ff').value||0;db.estimates.push(obj);audit('estimate.create',money(total))}
@@ -1062,9 +1062,13 @@ function financeModal(type, vehicleId='', customerId=''){
     obj.type=type==='bar'?'Barverkauf':'Rechnung';
     obj.payment=payCode($('#pay').value);
     obj.paid=obj.payment==='card';
-    WP.Payments.initialize(obj);
-    obj.number=nextInvoiceNumber();
+    obj.number=await reserveInvoiceNumber(obj);
     obj.lines=[{name:'Teile',qty:1,price:parts,kind:'parts'},{name:'Arbeitswert',qty:1,price:labor,kind:'labor'}];
+    if(!obj.number){
+      obj.lifecycle='draft'; obj.draftAt=obj.date; obj.paid=false;
+      db.invoices.push(obj); save(); closeModal(); render(); toast('Als Entwurf ohne Nummer gespeichert.'); return;
+    }
+    WP.Payments.initialize(obj);
     db.invoices.push(obj);
     upsertInvoiceCloud(obj);
     if(obj.payment==='cash') toast('Barzahlung separat unter Zahlungen buchen.');

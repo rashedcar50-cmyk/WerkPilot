@@ -15,14 +15,16 @@
   function vatTable(o){
     const lines=(o.lines||[]).filter(l=>num(l.total)>0||num(l.price)>0).map(l=>({gross:num(l.total)||num(l.price)*(Number(l.qty)||0),rate:Number(l.vat)||DEFAULT_VAT}));
     (o.shippingLines||[]).forEach(s=>{ if(num(s.total)>0) lines.push({gross:num(s.total),rate:Number(s.vat)||DEFAULT_VAT}); });
-    const itemsGross=lines.reduce((a,b)=>a+b.gross,0);
-    const total=num(o.total);
-    const discount=r2(total-itemsGross);                 // order-level discount (e.g. pickup 5 %), negative
-    if(Math.abs(discount)>=0.01) lines.push({gross:discount,rate:DEFAULT_VAT});
     const by={};
-    lines.forEach(l=>{ by[l.rate]=(by[l.rate]||0)+l.gross; });
-    const rates=Object.keys(by).map(Number).sort((a,b)=>b-a).map(rate=>{
-      const gross=r2(by[rate]), net=r2(gross/(1+rate/100)); return {rate,gross,net,vat:r2(gross-net)};
+    lines.forEach(l=>{ by[l.rate]=(by[l.rate]||0)+Math.round(l.gross*100); });
+    const base=Object.values(by).reduce((a,b)=>a+b,0);
+    const delta=Math.round(num(o.total)*100)-base, discount=delta/100;
+    let remaining=delta;
+    const rates=Object.keys(by).map(Number).sort((a,b)=>b-a).map((rate,i,keys)=>{
+      const share=i===keys.length-1 ? remaining : Math.sign(delta)*Math.round(Math.abs(delta)*by[rate]/base);
+      remaining-=share;
+      const gross=(by[rate]+share)/100, net=r2(gross/(1+rate/100));
+      return {rate,gross,net,vat:r2(gross-net)};
     });
     return {rates,discount:Math.abs(discount)>=0.01?discount:0,total:r2(rates.reduce((a,b)=>a+b.gross,0)),
       net:r2(rates.reduce((a,b)=>a+b.net,0)),vat:r2(rates.reduce((a,b)=>a+b.vat,0))};
