@@ -364,7 +364,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       <div class="hy-f"><span>${t('invDate')}</span><output>${new Date().toLocaleDateString('de-DE')}</output></div>
       ${existing&&existing.lifecycle==='draft'?`<div class="hy-f"><span>${t('serviceDate')}</span><output>${esc(deDate(existing.serviceDate||existing.date))}</output></div>`:''}
       ${existing?'':`<label class="hy-f"><span>${t('serviceDate')}</span><input id="fsd" type="date" value="${esc(String((template&&template.serviceDate)||todayISO()).slice(0,10))}"></label>`}
-      <label class="hy-f"><span>${t('payMethod')}</span><select id="pay">${[['open',t('payOpen')],['cash',t('payCash')],['card',t('payCard')],['bank',t('payBank')]].map(([v,p])=>`<option value="${v}" ${((existing&&existing.payment)|| (kind==='bar'?'cash':'open'))===v?'selected':''}>${p}</option>`).join('')}</select></label>
+      <label class="hy-f"><span>${t('payMethod')}</span><select id="pay">${[['open',t('payOpen')],['cash',t('payCash')],['card',t('payCard')],['bank',t('payBank')]].map(([v,p])=>`<option value="${v}" ${((existing&&existing.lifecycle!=='draft'&&existing.payment)||(existing&&existing.lifecycle==='draft'&&existing.payment!=='open'&&existing.payment)||'cash')===v?'selected':''}>${p}</option>`).join('')}</select></label>
       <div class="hy-scan">
         <button type="button" class="btn small" id="scanInvCam" title="${t('openCam')}">📷 ${t('openCam')}</button>
         ${waBtn("#scanInvFile","small")}
