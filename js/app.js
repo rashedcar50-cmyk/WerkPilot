@@ -1056,6 +1056,13 @@ function deleteInvoice(iid){
       render();
       if(!doc) return toast(stornoError(res.error));
       toast(t('stornoDone')+'\n'+doc.number+' → '+(inv.number||''));
+      // A cancelled invoice that was paid still holds the money: open the payments dialog so the refund is booked
+      // (cash through the signed cash book) instead of being forgotten.
+      const now=db.invoices.find(x=>x.id===iid);
+      if(now && WP.Payments.balance(now).paidAmount>0 && roleCan('invoices')){
+        toast(db.settings.uiLang==='ar'?'الفاتورة كانت مدفوعة. سجّل استرداد المبلغ الآن.':'Die Rechnung war bezahlt. Bitte jetzt die Erstattung buchen.');
+        paymentModal(iid);
+      }
     }
   );
 }
