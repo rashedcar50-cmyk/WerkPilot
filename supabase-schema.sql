@@ -1,3 +1,5 @@
+-- SUPERSEDED by supabase/migrations/ (see its README). Historical only.
+-- DO NOT APPLY. This file includes obsolete unrestricted policies.
 -- WerkPilot: إصلاح الجداول + فتح الكتابة للتجربة
 -- الصق في: Supabase → SQL Editor → Run
 
