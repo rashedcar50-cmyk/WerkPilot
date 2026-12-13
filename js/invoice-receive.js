@@ -23,7 +23,8 @@
       if(!Number.isSafeInteger(cents)) throw Error('Betrag zu groß');
       return cents;
     };
-    let number,date,supplier,net,tax,total,currency;
+    let number,date,supplier,net,tax,total,currency,vatId='';
+    if(root.localName==='CreditNote') throw Error('UBL CreditNote: Gutschrift separat prüfen');
     if(root.localName==='CrossIndustryInvoice'){
       const header=at(root,'ExchangedDocument'), trade=at(root,'SupplyChainTradeTransaction');
       const settlement=at(trade,'ApplicableHeaderTradeSettlement');
@@ -31,43 +32,84 @@
       number=value(header,'ID');
       date=value(header,'IssueDateTime/DateTimeString').replace(/^(\d{4})(\d\d)(\d\d)$/,'$1-$2-$3');
       supplier=value(trade,'ApplicableHeaderTradeAgreement/SellerTradeParty/Name');
+      const seller=at(trade,'ApplicableHeaderTradeAgreement/SellerTradeParty');
+      for(const field of seller?.children||[]){
+        if(field.localName!=='SpecifiedTaxRegistration') continue;
+        const id=at(field,'ID');
+        if(id?.getAttribute('schemeID')==='VA') vatId=id.textContent.trim();
+      }
+      if(value(header,'TypeCode')==='381') throw Error('CII 381: Gutschrift separat prüfen');
       currency=value(settlement,'InvoiceCurrencyCode');
+      if(currency!=='EUR') throw Error('Währung fehlt oder ist nicht EUR');
       net=amount(sum,'TaxBasisTotalAmount'); tax=amount(sum,'TaxTotalAmount'); total=amount(sum,'GrandTotalAmount');
-      if(value(header,'TypeCode')==='381') throw Error('Gutschrift separat prüfen');
     }else if(root.localName==='Invoice'){
       const party=at(root,'AccountingSupplierParty/Party'), sum=at(root,'LegalMonetaryTotal');
       supplier=value(party,'PartyLegalEntity/RegistrationName')||value(party,'PartyName/Name');
       number=value(root,'ID'); date=value(root,'IssueDate'); currency=value(root,'DocumentCurrencyCode');
+      if(value(root,'InvoiceTypeCode')==='381') throw Error('Gutschrift separat prüfen');
+      if(currency!=='EUR') throw Error('Währung fehlt oder ist nicht EUR');
+      for(const field of party?.children||[]){
+        if(field.localName==='PartyTaxScheme' && value(field,'TaxScheme/ID')==='VAT') vatId=value(field,'CompanyID');
+      }
       net=amount(sum,'TaxExclusiveAmount'); tax=amount(root,'TaxTotal/TaxAmount'); total=amount(sum,'TaxInclusiveAmount');
     }else throw Error('CII- oder UBL-Rechnung erwartet');
+    if(total<=0) throw Error('Bruttobetrag ist null oder negativ');
+    if(net<0 || tax<0 || net+tax!==total) throw Error('Netto und Steuer stimmen nicht mit Brutto überein');
     if(!number || !supplier || !/^\d{4}-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date)) ||
-      new Date(date).toISOString().slice(0,10)!==date || (currency && currency!=='EUR') || total<=0 || net+tax!==total)
+      new Date(date).toISOString().slice(0,10)!==date)
       throw Error('Rechnungsdaten oder EUR-Summen prüfen');
-    return {number,date,supplier,net:net/100,tax:tax/100,total:total/100};
+    return {number,date,supplier,currency,vatId,net:net/100,tax:tax/100,total:total/100};
   }
 
   async function prepare(file){
     if(!file?.size || file.size>limit) throw Error('Original bis 10 MB auswählen');
     const bytes=new Uint8Array(await file.arrayBuffer());
     const pdf=new TextDecoder().decode(bytes.subarray(0,5))==='%PDF-';
-    const decode=data=>parse(new TextDecoder('utf-8',{fatal:true}).decode(data));
-    let values;
-    if(pdf){
-      const reader=await WP.loadPdfReader();
-      // PDF.js can transfer the supplied buffer to its worker. Retain the original bytes separately.
-      const doc=await reader.getDocument({data:bytes.slice(),isEvalSupported:false}).promise;
-      try{
-        const attachments=Object.values(await doc.getAttachments()||{});
-        const found=[];
-        for(const a of attachments){
-          if(!/\.xml$/i.test(a.filename) || a.content.length>limit) continue;
-          try{ found.push(decode(a.content)); }catch(e){ /* unrelated attachment */ }
-        }
-        if(found.length!==1) throw Error('Genau eine lesbare CII-/UBL-Rechnung im PDF erforderlich');
-        values=found[0];
-      }finally{ await doc.destroy(); }
-    }else values=decode(bytes);
-    return {values,bytes,sha256:await WP.Backup.sha256(bytes),type:pdf?'application/pdf':'application/xml'};
+    return {bytes,sha256:await WP.Backup.sha256(bytes),type:pdf?'application/pdf':'application/xml'};
+  }
+
+  async function receive(sb,company,kind,file){
+    const prepared=await prepare(file);
+    // Persist and verify the exact bytes before passing any data to the XML or PDF reader.
+    const original=await upload(sb,company,kind,prepared);
+    try{
+      let xml=prepared.bytes;
+      if(original.type==='application/pdf'){
+        const reader=await WP.loadPdfReader();
+        const doc=await reader.getDocument({data:xml.slice(),isEvalSupported:false}).promise;
+        try{
+          const files=Object.values(await doc.getAttachments()||{}).filter(a=>/\.xml$/i.test(a.filename));
+          if(files.length!==1 || files[0].content.length>limit) throw Error('Genau eine XML-Rechnung im PDF erforderlich');
+          xml=files[0].content.slice();
+        }finally{ await doc.destroy(); }
+      }
+      original.parsed=parse(new TextDecoder('utf-8',{fatal:true}).decode(xml));
+    }catch(error){
+      original.review=error.message||'Original konnte nicht gelesen werden';
+    }
+    return original;
+  }
+
+  function mismatch(row,v,currency){
+    const norm=x=>String(x||'').trim().replace(/\s+/g,' ').toUpperCase();
+    const vat=x=>norm(x).replace(/\s/g,'');
+    if(v.total!==Number(row.total_amount)) return 'Bruttobetrag';
+    if(v.number!==String(row.invoice_number||'').trim()) return 'Rechnungsnummer';
+    if(norm(v.supplier)!==norm(row.supplier)) return 'Lieferant';
+    if(v.date!==String(row.date||'').slice(0,10)) return 'Rechnungsdatum';
+    if(v.currency!==norm(row.currency||currency)) return 'Währung';
+    if(vat(v.vatId)!==vat(row.vatId||row.supplierVatId||row.vat_id||row.taxId)) return 'USt-IdNr.';
+    return '';
+  }
+
+  function withEdits(original,row){
+    const edits={}, v=original.parsed;
+    if(v){
+      for(const [key,value] of Object.entries({supplier:row.supplier??row.supplier_name,number:row.invoice_number??row.receipt_number,date:row.date})){
+        if(value!==v[key]) edits[key]=value;
+      }
+    }
+    return {...original,edits};
   }
 
   async function verifiedBlob(sb,company,original){
@@ -82,11 +124,11 @@
     const {bytes,type,sha256}=prepared;
     const filename='original-'+sha256.slice(0,16)+(type==='application/pdf'?'.pdf':'.xml');
     const path=receiptPath(company,kind,filename);
-    const result=await sb.storage.from('workshop-receipts').upload(path,bytes,{contentType:type,upsert:false});
+    const result=await sb.storage.from('workshop-receipts').upload(path,bytes,{contentType:type,upsert:false,metadata:{sha256}});
     if(result.error) throw result.error;
     const original={ref:'storage:'+path,sha256,type};
     await verifiedBlob(sb,company,original);
     return original;
   }
-  WP.InvoiceReceive={parse,prepare,upload,verifiedBlob};
+  WP.InvoiceReceive={parse,prepare,upload,verifiedBlob,receive,mismatch,withEdits};
 })(window);

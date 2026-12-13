@@ -4,6 +4,7 @@ function workshopInfo(){
   return {
     brand: (typeof stripTstToken==='function'?stripTstToken(s.workshopBrand):s.workshopBrand) || 'TABAH AUTO',
     name: (typeof stripTstToken==='function'?stripTstToken(s.workshopName||session?.company?.name||''): (s.workshopName || session?.company?.name || '')),
+    country: s.workshopCountry||'',
     address: s.workshopAddress || '',
     phone: s.workshopPhone || '',
     email: s.workshopEmail || '',
@@ -135,7 +136,7 @@ function computeInvoiceTotals(lines, discount, defaultRate){
     const basis=amount-share;
     let tax=round(basis*rate/100);
     // Keep the original print evaluation order for undiscounted single-rate half-cent ties
-    // (e.g. 42.50 at 19%). Mirror its magnitude for a type-381 credit note.
+    // 42.50 at 19% stays 8.07 VAT and 50.57 gross for compatibility. Mirror its magnitude for a type-381 credit note.
     if(preservePrint && Math.abs(basis*rate%100)===50){
       const unrounded=lineRows.reduce((sum,l)=>sum+l.net*(rate/100),0);
       tax=Math.sign(unrounded)*Math.round(Math.abs(unrounded)*100);

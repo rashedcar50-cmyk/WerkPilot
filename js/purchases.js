@@ -27,7 +27,7 @@ function applyPurchaseToInventory(p){
 
 function purchases(){
   const rows = companyRows('purchases').slice().sort((a,b)=> (b.date||'').localeCompare(a.date||''));
-  const totalSpend = rows.reduce((s,x)=> s + Number(x.total_amount || (x.qty||0)*(x.price||0) || 0), 0);
+  const totalSpend = rows.filter(purchaseBooked).reduce((s,x)=> s + Number(x.total_amount || (x.qty||0)*(x.price||0) || 0), 0);
 
   $('#content').innerHTML = head(t('purchasesTitle'), `
     <div class="toolbar">
@@ -43,11 +43,12 @@ function purchases(){
     [t('supplier'),t('invNum'),t('date'),t('total'),t('status'),t('document'),t('send'),t('action')],
     rows.map(x=>{
       const total = Number(x.total_amount || (Number(x.qty||0)*Number(x.price||0)) || 0);
-      const status = x.payment_status || 'pending';
+      const status = x.original?.void ? 'Storniert · '+x.original.void.reason :
+        x.original?.review ? 'Manuelle Prüfung erforderlich · '+x.original.review : x.payment_status || 'pending';
       const statusLabel = status==='paid' ? t('paid') : status==='pending' ? t('pending') : status;
       const statusClass = status==='paid' ? 'ok' : 'warn';
       return [
-        esc(x.supplier || '-'),
+        esc(x.supplier || '-')+originalChanges(x.original),
         esc(x.invoice_number || x.item || '-'),
         esc(x.date || '-'),
         money(total),
@@ -59,7 +60,7 @@ function purchases(){
          <button class="btn small" onclick="exportPDF('purchases','${x.id}')">📄</button>
          <button class="btn small" onclick="exportEmail('purchases','${x.id}')">✉️</button>
          <button class="btn small" onclick="exportWhatsApp('purchases','${x.id}')">💬</button>`,
-        `<button class="btn small bad" onclick="deletePurchase('${x.id}')">${t('deleteBtn')}</button>`
+        x.original?.void?'—':`<button class="btn small bad" data-id="${esc(x.id)}" onclick="deletePurchase(this.dataset.id)">${x.original?'Stornieren':t('deleteBtn')}</button>`
       ];
     }), 'purchases'
   );
@@ -82,23 +83,49 @@ function originalButton(row,table){
   return '<button type="button" class="btn small" title="SHA-256 '+esc(row.original.sha256)+'" data-id="'+esc(row.id)+
     '" onclick="downloadOriginal(this.dataset.id,\''+table+'\')">Original</button>';
 }
+function purchaseBooked(row){
+  return !row.original?.review && !row.original?.void;
+}
+function originalChanges(original){
+  if(!original?.parsed || !Object.keys(original.edits||{}).length) return '';
+  const v=original.parsed;
+  return '<details><summary>Geändert</summary>Original: '+esc([v.supplier,v.number,v.date].join(' · '))+'</details>';
+}
+async function retainForReview(cid,original,reason){
+  const row={companyId:cid,id:id('p'),supplier:original.parsed?.supplier||'E-Rechnung',date:original.parsed?.date||todayISO(),
+    qty:0,price:0,subtotal:0,tax_amount:0,total_amount:0,original:{...original,review:reason}};
+  db.purchases.push(row);
+  touch(row);
+  await save(true);
+  if(session?.company?.id===cid){
+    audit('purchase.review',row.id);
+    await upsertPurchaseCloud(row);
+  }
+  return row;
+}
 async function attachPurchaseOriginal(id){
   const row=rowById('purchases',id), cid=session.company.id;
   const allowed=()=>row && row.companyId===cid && session?.company?.id===cid && !row.original &&
     db.purchases.includes(row) && canEditBooks() && cloudTableAllowed('purchases');
   if(!allowed()) return;
-  modal('Original · '+esc(row.invoice_number||row.supplier),originalField(),async()=>{
+  // Older manual purchases have no VAT-ID column. Allow independent entry
+  // from the existing receipt, never prefill it from the candidate XML.
+  const vat=row.vatId||row.supplierVatId||row.vat_id||row.taxId;
+  const checkVat=vat?'':'<label>USt-IdNr. laut Einkaufsbeleg (falls vorhanden)<input id="purchaseVatCheck"></label>';
+  modal('Original · '+esc(row.invoice_number||row.supplier),checkVat+originalField(),async()=>{
     const field=$('#originalFile');
     if(!allowed()) throw Error('Einkauf nicht verfügbar');
-    const prepared=await WP.InvoiceReceive.prepare(field.files[0]);
-    const v=prepared.values;
-    if(v.total!==Number(row.total_amount) || (row.invoice_number && v.number!==row.invoice_number))
-      throw Error('Rechnungsnummer oder Brutto weicht vom Einkauf ab.');
-    if(!allowed() || !field.isConnected) return;
-    const original=await WP.InvoiceReceive.upload(window.supabaseClient,cid,'purchase',prepared);
-    if(!allowed()) throw Error('Einkauf wurde geändert');
+    const vatId=vat||$('#purchaseVatCheck')?.value?.trim();
+    const original=await WP.InvoiceReceive.receive(window.supabaseClient,cid,'purchase',field.files[0]);
+    const reason=original.review || (!allowed() || !field.isConnected ? 'Einkauf wurde geändert' :
+      WP.InvoiceReceive.mismatch({...row,vatId},original.parsed,session.company.currency));
+    if(reason){
+      await retainForReview(cid,original,reason);
+      if(field.isConnected){ closeModal(); render(); toast('Nicht zugeordnet. Manuelle Prüfung: '+reason); }
+      return;
+    }
     row.original=original; touch(row);
-    save(); upsertPurchaseCloud(row);
+    await save(true); await upsertPurchaseCloud(row);
     if(field.isConnected){ closeModal(); render(); }
   });
 }
@@ -137,9 +164,16 @@ function bindOriginal(kind,existing){
     if(!selected) return;
     submit.disabled=true; file.disabled=true;
     try{
-      prepared=await WP.InvoiceReceive.prepare(selected);
-      if(!file.isConnected || session?.company?.id!==cid) return;
-      const v=prepared.values;
+      const original=await WP.InvoiceReceive.receive(window.supabaseClient,cid,kind,selected);
+      if(original.review || !file.isConnected || session?.company?.id!==cid){
+        failed=true;
+        const reason=original.review||'Import unterbrochen';
+        await retainForReview(cid,original,reason);
+        if(file.isConnected){ closeModal(); render(); toast('Manuelle Prüfung erforderlich: '+reason); }
+        return;
+      }
+      prepared=original;
+      const v=original.parsed;
       $(purchase?'#p_supplier':'#xSupp').value=v.supplier;
       $(purchase?'#p_inv':'#xNo').value=v.number;
       $(purchase?'#p_date':'#xDate').value=v.date;
@@ -153,13 +187,8 @@ function bindOriginal(kind,existing){
     if(failed || file?.disabled) throw Error('Bitte Original prüfen oder erneut auswählen');
     if(session?.company?.id!==cid || row.companyId!==cid) throw Error('Werkstatt gewechselt');
     if(!prepared && !existing?.original) return;
-    const v=prepared?.values||expenseAmounts(existing);
-    if(prepared){
-      file.disabled=true;
-      try{ row.original=await WP.InvoiceReceive.upload(window.supabaseClient,cid,kind,prepared); }
-      finally{ file.disabled=false; }
-      if(session?.company?.id!==cid || !file.isConnected) throw Error('Werkstatt oder Formular gewechselt');
-    }
+    const v=prepared?.parsed||expenseAmounts(existing);
+    row.original=WP.InvoiceReceive.withEdits(prepared||existing.original,row);
     // Preserve the actual split even if several rates were used.
     row.total_amount=v.total; row.tax_amount=v.tax;
     if(purchase) row.subtotal=v.net;
@@ -227,8 +256,16 @@ function purchaseManualModal(){
 function deletePurchase(pid){
   const row=companyRows('purchases').find(x=>x.id===pid);
   if(!row) return;
+  if(row.original){
+    if(row.original.void || !canEditBooks() || !cloudTableAllowed('purchases')) return;
+    const reason=window.prompt('Stornogrund (Pflichtfeld). Das Original bleibt erhalten.')?.trim();
+    if(!reason || !db.purchases.includes(row) || session?.company?.id!==row.companyId) return;
+    row.original={...row.original,void:{reason,at:new Date().toISOString()}};
+    touch(row); audit('purchase.void',row.id+' · '+reason);
+    save(true); upsertPurchaseCloud(row); render(); return;
+  }
   return askConfirm(t('delPurchase'), '', ()=>{
-    if(session?.company?.id!==row.companyId || !cloudTableAllowed('purchases')) return;
+    if(row.original || session?.company?.id!==row.companyId || !db.purchases.includes(row) || !cloudTableAllowed('purchases')) return;
     deleteCloudRow('purchases',row);
     audit('purchase.delete',pid); render(); toast(t('deleted'));
   });

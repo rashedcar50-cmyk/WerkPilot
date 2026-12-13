@@ -169,17 +169,21 @@
         if(row){ if(o.field==='photo') row.photo=text; else if(o.field==='photos' && row.photos && row.photos[o.index]) row.photos[o.index].url=text; }
       }catch(e){ problems.push('picture '+o.path+': '+e.message); }
     }
+    const originals=new Map([...(pack.purchases||[]),...(pack.expenses||[])].filter(r=>r.original).map(r=>[r.original.ref,r.original.sha256]));
     for(var j=0;j<(m.files||[]).length;j++){
       var f=m.files[j], path=f.ref.slice(8);
       try{
+        const immutable=originals.has(f.ref) || /\/[^/]*original-[a-f0-9]+\.(xml|pdf)$/i.test(path);
+        if(originals.has(f.ref) && (!f.sha256 || originals.get(f.ref)!==f.sha256)) throw Error('original fingerprint');
         if(m.failed && !f.sha256) throw new Error('not backed up');
         var have=await sb.storage.from(BUCKET_RECEIPTS).download(path), same=false;
         if(have && !have.error && have.data){ var hb=new Uint8Array(await have.data.arrayBuffer()); same=!!f.sha256 && (await sha256(hb))===f.sha256; }
         if(same) continue;
+        if(immutable && have?.data) throw Error('original fingerprint conflict');
         var src=await sb.storage.from(BUCKET_BACKUP).download(path); if(src.error||!src.data) throw new Error('missing in backup');
         var sb2=new Uint8Array(await src.data.arrayBuffer());
         if(f.sha256 && await sha256(sb2)!==f.sha256) throw new Error('fingerprint');
-        var up=await sb.storage.from(BUCKET_RECEIPTS).upload(path, sb2, {contentType:src.data.type||'application/octet-stream', upsert:true});
+        var up=await sb.storage.from(BUCKET_RECEIPTS).upload(path, sb2, {contentType:src.data.type||'application/octet-stream', upsert:!immutable});
         if(up.error) throw new Error(up.error.message);
       }catch(e){ problems.push('file '+path+': '+e.message); }
     }
@@ -203,6 +207,8 @@
       var snap=inPack[k]||[], keepRows=[], gone=[];
       store[k].forEach(function(r){
         if(!(r && r.companyId===cid)){ keepRows.push(r); return; }
+        // An older snapshot must not undo attachment, review or void decisions.
+        if(k==='purchases' && r.original){ keepRows.push(r); return; }
         var inSnap=snap.some(function(s){ return same(s,r); });
         if(inSnap){ if(k==='invoices') prior.push(r); return; }                  // replaced by the snapshot's version below
         if((k==='invoices' && isIssued(r)) || (k==='archive' && r.locked)){ keepRows.push(r); kept[k]++; return; }
@@ -217,10 +223,12 @@
       inPack[k].forEach(function(r){
         var c=clone(r); c.updatedAt=now; delete c.syncError; delete c.syncPending; delete c.deleteRejected;
         var i=store[k].findIndex(function(x){ return x && same(x,c); });
+        if(k==='purchases' && i>=0 && store[k][i].original) return;
         var cur=k==='invoices' ? prior.filter(function(x){ return same(x,c); })[0] : null;
         if(cur){
           // An issue or a cancellation that happened after the snapshot is never taken back (review 12.12.2026, P0-07).
           if(isIssued(cur) && !isIssued(c)){ store[k].push(cur); kept.invoices++; return; }
+          if(cur.issuedXml) c.issuedXml=clone(cur.issuedXml);
           var newer=(Date.parse(cur.updatedAt)||0)>=(Date.parse(r.updatedAt)||0);
           ['replacedBy','replacedById','replaces','replacesNumber'].forEach(function(f){
             if(cur[f] && (newer || !c[f])) c[f]=cur[f];
