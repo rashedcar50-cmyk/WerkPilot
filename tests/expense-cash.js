@@ -76,4 +76,28 @@ module.exports = async (assert, root) => {
   const edSrc3 = fs.readFileSync(path.join(root, 'js/invoice-edit.js'), 'utf8');
   assert(edSrc3.includes("el.id==='katySku'") && edSrc3.includes("classList.contains('c-sku')") && edSrc3.includes('setTimeout(()=>show(v),600)') &&
     edSrc3.includes('if(mine!==seq') && edSrc3.includes('Verkaufspreis: '), 'X32: typing a part number shows the Teiltool selling price');
+  // X33: typed customer and vehicle in the invoice editor (pure helpers run in a sandbox).
+  {
+    const src = fs.readFileSync(path.join(root, 'js/invoice-edit.js'), 'utf8');
+    const part = src.split('// <invoice-parties>')[1].split('// </invoice-parties>')[0];
+    const sandbox = { window: {} }; require('vm').runInNewContext(part.replace('window.WP=window.WP||{}; WP.InvoiceParties=InvoiceParties;', 'window.P=InvoiceParties;'), sandbox);
+    const P = sandbox.window.P;
+    const cars = [{ id: 'v1', plate: 'HH-AB 123', hsn: '0035', tsn: 'ASL', kba: '0035 ASL' }, { id: 'v2', plate: 'B XY 9', vin: 'WVWZZZ1KZAW000001' }];
+    assert(P.parseKey('0035asl') && P.parseKey('0035 ASL').hsn === '0035' && P.parseKey(' 0035-asl ').tsn === 'ASL' && P.parseKey('0035AS') === null && P.parseKey('HH-AB 123') === null,
+      'X33a: a key number is recognised in any case, with or without spaces');
+    assert(P.findVehicles('0035 asl', cars)[0].id === 'v1' && P.findVehicles('hh ab123', cars)[0].id === 'v1' && P.findVehicles('wvwzzz1kzaw000001', cars)[0].id === 'v2' && P.findVehicles('zzz', cars).length === 0,
+      'X33b: our own vehicles are found by key number, plate or VIN regardless of case and spacing');
+    const custs = [{ id: 'c1', name: 'Müller GmbH', companyName: 'Müller GmbH', kdNr: '1001' }];
+    assert(P.findCustomer('müller gmbh', custs).id === 'c1' && P.findCustomer('  MÜLLER  GMBH', custs).id === 'c1' && P.findCustomer('Meier', custs) === null,
+      'X33c: a typed name finds the customer regardless of case and spacing');
+    const nc = P.newCustomer('  Ali   Hassan ', 'de', 'c9');
+    assert(nc.name === 'Ali Hassan' && nc.companyId === 'de' && nc.kdNr === '' && nc.id === 'c9', 'X33d: a new customer has no customer number until an invoice is issued');
+    const nv = P.newVehicle({ key: { hsn: '0035', tsn: 'ASL' }, hit: { make: 'Opel', model: 'Astra', engine: '1.6', kw: 85.2, ccm: 1598, fuel: 'Benzin', vehicleId: 77 } }, 'de', 'v9', 'c9');
+    assert(nv.hsn === '0035' && nv.kba === '0035 ASL' && nv.make === 'Opel' && nv.model === 'Astra 1.6' && nv.engine_power_kw === '85' && nv.engine_displacement_cm3 === '1598' && nv.customerId === 'c9',
+      'X33e: a catalogue hit becomes a complete vehicle record');
+    const pv = P.newVehicle({ plate: 'hh ab 1' }, 'de', 'v8', '');
+    assert(pv.plate === 'HH AB 1' && pv.make === '', 'X33f: a typed plate becomes a vehicle with the plate only');
+    assert(src.includes('materializeParties()') && src.indexOf('const issue=async ()=>{\n      materializeParties();') > 0 && src.includes('if(draftMode){\n      materializeParties();') &&
+      src.includes('newCustName') && src.includes('window.__invPendingVehicle'), 'X33g: new customer and vehicle are created only when the invoice is saved or issued');
+  }
 };
