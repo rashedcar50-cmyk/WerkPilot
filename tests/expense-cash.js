@@ -64,4 +64,12 @@ module.exports = async (assert, root) => {
   const del = appSrc.slice(appSrc.indexOf('function deleteInvoice('), appSrc.indexOf('function financeModal('));
   assert(del.includes('WP.Payments.balance(now).paidAmount>0') && del.indexOf('paymentModal(iid)') > del.indexOf('stornoInvoice(iid)'),
     'X29: after the storno of a paid invoice the refund dialog opens');
+  // X30: issue and pay in one step; "Zahlung später" issues unpaid; no "review" wording; payment only after the invoice exists.
+  const edSrc2 = fs.readFileSync(path.join(root, 'js/invoice-edit.js'), 'utf8');
+  assert(edSrc2.includes("id='mlater'") && edSrc2.includes('window.__invPayLater=true') && edSrc2.includes("const payMethod=payLater?'open':payCode(") &&
+    edSrc2.includes('await settleOnIssue(obj)') && edSrc2.indexOf('await settleOnIssue(obj)') > edSrc2.indexOf('obj.number=await reserveInvoiceNumber(') &&
+    !edSrc2.includes("t('reviewIssue')") && edSrc2.includes("['cash','bank'].includes(obj.payment)") && edSrc2.includes('!payLater'),
+    'X30: issuing pays by the chosen method after the number exists; "Zahlung später" issues unpaid');
+  assert(edSrc2.includes('WP.Payments.record(target,{amount,date:WP.Payments.today(),method') && edSrc2.includes('Die Rechnung ist ausgestellt, die Zahlung wurde nicht gebucht'),
+    'X31: the payment uses the same booking as the payments dialog; a refused payment leaves the issued invoice open with the reason');
 };
