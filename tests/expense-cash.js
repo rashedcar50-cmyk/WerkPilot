@@ -53,4 +53,6 @@ module.exports = async (assert, root) => {
     'X26: a finished withdrawal is linked only with the same amount and kind; an aborted one frees the draft for a new key');
   const cloud = fs.readFileSync(path.join(root, 'js/cloud.js'), 'utf8');
   assert(cloud.includes('cashOperation:x.cashOperation') && cloud.includes('cashOperation:(r.metadata') && cloud.includes('cashPending:(r.metadata&&r.metadata.cashPending)||null'), 'X9: the cash link survives the cloud round trip');
+  // X27: expenses.js is a plain script, so a bare `W.` is undefined there (it broke every cash expense save in the test project).
+  assert(!/(^|[^\w.$])W\.\w+/m.test(expSrc), 'X27: expenses.js must not use a bare W. (only window.)');
 };

@@ -108,15 +108,15 @@ function expenseModal(existing){
     const stored=db.expenses.find(e=>e.id===o.id);          // also a draft saved by an earlier attempt
     const before=stored||x, isNew=!stored;
     const put=()=>{ const i=db.expenses.findIndex(e=>e.id===o.id); if(i>=0) db.expenses[i]=o; else db.expenses.push(o); };
-    if($('#xPay').value==='cash' && W.cashStatus && W.cashStatus().known===false && WP.Fiscal && WP.Fiscal.observe){ try{ await WP.Fiscal.observe(true); }catch(e){} }
-    const cashState=expenseCashState(W.cashStatus&&W.cashStatus(),db.settings,W.cashBook&&W.cashBook());
+    if($('#xPay').value==='cash' && window.cashStatus && window.cashStatus().known===false && WP.Fiscal && WP.Fiscal.observe){ try{ await WP.Fiscal.observe(true); }catch(e){} }
+    const cashState=expenseCashState(window.cashStatus&&window.cashStatus(),db.settings,window.cashBook&&window.cashBook());
     const plan=expenseCashPlan(before,o,cashState,todayISO());
     if(plan.error==='booked') return toast(T('Diese Barausgabe ist in der Kasse gebucht. Betrag, Zahlungsart und Datum sind gesperrt.','هذه النفقة النقدية مسجلة في الصندوق، ومبلغها وطريقة دفعها وتاريخها مقفلة.'));
     if(plan.error==='pending') return toast(T('Die Kassenbuchung dieser Barausgabe ist noch offen. Erst mit gleichem Betrag als Bar speichern.','تسجيل هذه النفقة في الصندوق لم يكتمل. احفظها أولاً نقداً بالمبلغ نفسه.'));
     if(plan.error==='down') return toast(T('Die Kasse ist eingerichtet, aber gerade nicht verfügbar. Barausgabe jetzt nicht speichern: erst die Kasse verbinden.','الصندوق مُعدّ لكنه غير متاح الآن. لا تُحفظ النفقة النقدية قبل ربط الصندوق.'));
     if(plan.error==='date') return toast(T('Barausgaben aus der Kasse nur mit dem heutigen Datum buchen.','تُسجَّل النفقات النقدية من الصندوق بتاريخ اليوم فقط.'));
     if(plan.book){
-      const book=W.cashBook&&W.cashBook();
+      const book=window.cashBook&&window.cashBook();
       if(!roleCan('cashbook') || !book || book.companyId!==o.companyId) return toast(T('Kasse nicht verfügbar. Barausgabe nicht gebucht.','الصندوق غير متاح. لم تُسجَّل النفقة النقدية.'));
       const btn=$('#msave'); if(btn) btn.disabled=true;
       // The expense is stored on the device before anything is signed. If the app closes in between, the draft
