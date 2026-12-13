@@ -52,10 +52,10 @@ begin
     case when tg_op='INSERT' then null else old.id end,
     case when tg_op='DELETE' then null else new.id end);
   if tg_op<>'INSERT' then
-    -- A booked cash expense keeps its amount, payment method and link, and is never deleted.
+    -- A booked cash expense keeps its date, amount, payment method and link, and is never deleted.
     if old_link<>'' then
       if tg_op='DELETE' then raise exception 'Cash expense is booked in the cash book' using errcode='42501'; end if;
-      if new.total_amount is distinct from old.total_amount or new.payment_method is distinct from old.payment_method
+      if new.expense_date is distinct from old.expense_date or new.total_amount is distinct from old.total_amount or new.payment_method is distinct from old.payment_method
          or coalesce(new.metadata->>'cashOperation','') is distinct from old_link then
         raise exception 'Cash expense is booked in the cash book' using errcode='42501';
       end if;
@@ -70,8 +70,9 @@ begin
     select * into op from public.cash_operations where id=link::uuid;
     if not found or op.company_id is distinct from new.company_id or op.state<>'finished' or op.kind<>'withdrawal'
        or op.amount is distinct from -coalesce(new.total_amount,0) or new.payment_method is distinct from 'cash'
+       or new.expense_date is distinct from op.business_date
        or exists(select 1 from public.expenses e where e.metadata->>'cashOperation'=link and e.id is distinct from new.id) then
-      raise exception 'Cash link does not match a finished withdrawal of this amount' using errcode='23514';
+      raise exception 'Cash link does not match a finished withdrawal of this amount and day' using errcode='23514';
     end if;
   end if;
   return new;

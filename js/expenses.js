@@ -10,7 +10,7 @@ $('#content').innerHTML=head(t('expensesTitle'),`<button class="btn primary" id=
    <div class="card"><div class="muted">${T('Vorsteuer','ضريبة المشتريات')}</div><div class="metric">${money(sum('tax'))}</div></div>
    <div class="card"><div class="muted">${T('Brutto','الإجمالي')}</div><div class="metric">${money(sum('total'))}</div></div>
  </div>`+
- table([t('date'),T('Empfänger','المستلم'),t('statement'),t('category'),T('Netto','الصافي'),T('USt','الضريبة'),T('Brutto','الإجمالي'),t('action')],rows.map(x=>{ const a=expenseAmounts(x); return [esc(x.date),esc(x.supplier_name||'—'),esc(x.note)+(x.receipt_number?' · '+esc(x.receipt_number):'')+originalButton(x,'expenses')+(x.receipt_url?` <button class="btn small" onclick="viewReceipt('${esc(x.receipt_url)}')">📄</button>`:''),esc(x.category),money(a.net),(x.taxRate===undefined&&!a.tax)?'<span class="badge warn">?</span>':money(a.tax),money(a.total),
+ table([t('date'),T('Empfänger','المستلم'),t('statement'),t('category'),T('Netto','الصافي'),T('USt','الضريبة'),T('Brutto','الإجمالي'),t('action')],rows.map(x=>{ const a=expenseAmounts(x); return [esc(x.date),esc(x.supplier_name||'—'),(x.cashPending?'⚠ '+T('Kasse offen','الصندوق معلّق')+' · ':'')+esc(x.note)+(x.receipt_number?' · '+esc(x.receipt_number):'')+originalButton(x,'expenses')+(x.receipt_url?` <button class="btn small" onclick="viewReceipt('${esc(x.receipt_url)}')">📄</button>`:''),esc(x.category),money(a.net),(x.taxRate===undefined&&!a.tax)?'<span class="badge warn">?</span>':money(a.tax),money(a.total),
    canEditBooks()?`<button class="btn small" onclick="editExpense('${x.id}')">${t('edit')}</button> <button class="btn small bad" onclick="deleteExpense('${x.id}')">${t('deleteBtn')}</button>`:'']; }),'expenses');
  $('#add').onclick=()=>expenseModal();
 $('#scanExpense').onclick=scanExpenseDocument;
@@ -19,15 +19,24 @@ $('#scanExpense').onclick=scanExpenseDocument;
 function parseAmount(v){ v=String(v==null?'':v).trim().replace(/[^\d.,-]/g,''); if(v.includes(',')) v=v.replace(/\./g,'').replace(',','.'); return Math.round((Number(v)||0)*100)/100; }
 // <expense-cash>
 // A cash expense paid out of the till is booked once as a withdrawal in the signed cash book. After that the
-// amount and the payment method are fixed. An old cash expense that is only being relabelled is left alone.
+// amount, the payment method and the date are fixed. An old cash expense that is only being relabelled is left alone.
 // cashState: 'off' (no cash book in use), 'on' (cash book ready), 'down' (cash book is set up but not available now).
 function expenseCashPlan(old,next,cashState,today){
   const same=Math.abs(Number(old.total_amount)-Number(next.total_amount))<0.005;
-  if(old.cashOperation) return next.payment_method==='cash' && same?{}:{error:'booked'};
+  if(old.cashOperation) return next.payment_method==='cash' && same && next.date===old.date?{}:{error:'booked'};
+  // Saved before signing and not finished: only the same booking may be completed, on any day.
+  if(old.cashPending) return next.payment_method==='cash' && same?(cashState==='on'?{book:true}:{error:'down'}):{error:'pending'};
   if(next.payment_method!=='cash' || cashState==='off') return {};
   if(old.id && old.payment_method==='cash' && same) return {};
   if(cashState==='down') return {error:'down'};
   return next.date===today?{book:true}:{error:'date'};
+}
+// 'off' only when nothing says a cash register is in use: not ready, not switched on, no provider set up, no book.
+function expenseCashState(status,settings,book){
+  if(status && status.enabled) return 'on';
+  const unused=!status || !status.reason || status.reason==='cash_off' || status.reason==='NOT_CONFIGURED';
+  const used=(settings && settings.cashMode==='tse') || !!(book && (book.registerId || book.server || (book.entries||[]).length));
+  return unused && !used?'off':'down';
 }
 // </expense-cash>
 function editExpense(xid){ const x=db.expenses.find(e=>e.id===xid); if(x) expenseModal(x); }
@@ -57,7 +66,7 @@ function expenseModal(existing){
     <div class="field span2"><label>${t('statement')}</label><input id="xNote" value="${esc(x.note||'')}"></div>
     <div class="field"><label>${T('Betrag brutto','المبلغ الإجمالي')}</label><input id="xTotal" class="latnum" inputmode="decimal" lang="de" value="${esc(String(tot).replace('.',','))}"></div>
     <div class="field"><label>${T('Umsatzsteuer','ضريبة القيمة المضافة')}</label><select id="xRate"><option value="19" ${rate===19?'selected':''}>19 %</option><option value="7" ${rate===7?'selected':''}>7 %</option><option value="0" ${rate===0?'selected':''}>0 % / ${T('keine','بدون')}</option></select></div>
-    <div class="field"><label>${T('Zahlungsart','طريقة الدفع')}</label><select id="xPay">${[['bank',T('Überweisung / Lastschrift','تحويل بنكي')],['card',T('Karte','بطاقة')],['cash',T('Bar','نقداً')]].map(o=>`<option value="${o[0]}" ${(x.payment_method||'bank')===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select></div>
+    <div class="field"><label>${T('Zahlungsart','طريقة الدفع')}</label><select id="xPay">${(existing&&!x.payment_method?[['',T('— bitte wählen —','— اختر —')]]:[]).concat([['bank',T('Überweisung / Lastschrift','تحويل بنكي')],['card',T('Karte','بطاقة')],['cash',T('Bar','نقداً')]]).map(o=>`<option value="${o[0]}" ${(x.payment_method||(existing?'':'bank'))===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select></div>
     <div class="field"><label>${T('Netto / Vorsteuer','الصافي / الضريبة')}</label><div class="hint" id="xSplit" style="padding-top:10px">—</div></div>
     ${x.receipt_url?`<div class="field span2"><button type="button" class="btn small" onclick="viewReceipt('${esc(x.receipt_url)}')">📄 ${T('Beleg ansehen','عرض الإيصال')}</button></div>`:''}
     ${x.original?originalButton(x,'expenses'):originalField()}
@@ -67,30 +76,46 @@ function expenseModal(existing){
     const note=$('#xNote').value.trim()||$('#xSupp').value.trim();
     if(!note) return toast(t('needName'));
     if(!(total>0)) return toast(t('needQtyPrice'));
+    if(!$('#xPay').value) return toast(T('Bitte die Zahlungsart wählen.','اختر طريقة الدفع.'));
     const sp=splitGross(total, Number($('#xRate').value));
     const o=Object.assign({}, x, {id:x.id||newId, companyId:x.companyId||session.company.id, date:$('#xDate').value.trim()||todayISO(), note, category:$('#xCat').value,
       supplier_name:$('#xSupp').value.trim(), receipt_number:$('#xNo').value.trim(), taxRate:Number($('#xRate').value), amount:sp.total, total_amount:sp.total, net_amount:sp.net, tax_amount:sp.tax, payment_method:$('#xPay').value});
-    const cashState=W.cashStatus&&W.cashStatus().enabled?'on':(db.settings&&db.settings.cashMode==='tse'?'down':'off');
-    const plan=expenseCashPlan(x,o,cashState,todayISO());
-    if(plan.error==='booked') return toast(T('Diese Barausgabe ist in der Kasse gebucht. Betrag und Zahlungsart sind gesperrt.','هذه النفقة النقدية مسجلة في الصندوق، ومبلغها وطريقة دفعها مقفلان.'));
+    const stored=db.expenses.find(e=>e.id===o.id);          // also a draft saved by an earlier attempt
+    const before=stored||x, isNew=!stored;
+    const put=()=>{ const i=db.expenses.findIndex(e=>e.id===o.id); if(i>=0) db.expenses[i]=o; else db.expenses.push(o); };
+    const cashState=expenseCashState(W.cashStatus&&W.cashStatus(),db.settings,W.cashBook&&W.cashBook());
+    const plan=expenseCashPlan(before,o,cashState,todayISO());
+    if(plan.error==='booked') return toast(T('Diese Barausgabe ist in der Kasse gebucht. Betrag, Zahlungsart und Datum sind gesperrt.','هذه النفقة النقدية مسجلة في الصندوق، ومبلغها وطريقة دفعها وتاريخها مقفلة.'));
+    if(plan.error==='pending') return toast(T('Die Kassenbuchung dieser Barausgabe ist noch offen. Erst mit gleichem Betrag als Bar speichern.','تسجيل هذه النفقة في الصندوق لم يكتمل. احفظها أولاً نقداً بالمبلغ نفسه.'));
     if(plan.error==='down') return toast(T('Die Kasse ist eingerichtet, aber gerade nicht verfügbar. Barausgabe jetzt nicht speichern: erst die Kasse verbinden.','الصندوق مُعدّ لكنه غير متاح الآن. لا تُحفظ النفقة النقدية قبل ربط الصندوق.'));
     if(plan.error==='date') return toast(T('Barausgaben aus der Kasse nur mit dem heutigen Datum buchen.','تُسجَّل النفقات النقدية من الصندوق بتاريخ اليوم فقط.'));
     if(plan.book){
       const book=W.cashBook&&W.cashBook();
       if(!roleCan('cashbook') || !book || book.companyId!==o.companyId) return toast(T('Kasse nicht verfügbar. Barausgabe nicht gebucht.','الصندوق غير متاح. لم تُسجَّل النفقة النقدية.'));
       const btn=$('#msave'); if(btn) btn.disabled=true;
+      // The expense is stored on the device before anything is signed. If the app closes in between, the draft
+      // keeps its id and booking text, and saving it again completes the same withdrawal instead of a second one.
+      o.cashPending=before.cashPending||{note:'Barausgabe: '+note};
+      put(); save();
       try{
         const entry=await WP.Cash.record(book,{type:'withdrawal',amount:o.total_amount,at:new Date().toISOString(),user:session.user.name,
-          note:'Barausgabe: '+note,idempotencyKey:'expense:'+o.id},WP.CashTse);
-        o.cashOperation=entry.operationId||('seq:'+entry.seq);
-      }catch(e){ if(btn) btn.disabled=false; return toast((e&&e.message)||'Kassenbuchung fehlgeschlagen'); }
+          note:o.cashPending.note,idempotencyKey:'expense:'+o.id,requireServer:true},WP.CashTse);
+        if(!entry.operationId) throw Error('Kassenbuchung ohne Server-Beleg');
+        o.cashOperation=entry.operationId;
+        o.date=entry.businessDate||o.date;
+        delete o.cashPending;
+      }catch(e){
+        if(btn) btn.disabled=false; if(typeof upsertExpenseCloud==='function') upsertExpenseCloud(o); render();
+        return toast(T('Kassenbuchung nicht abgeschlossen: ','لم يكتمل تسجيل الصندوق: ')+((e&&e.message)||'')+T(' Die Ausgabe ist als offen gespeichert. Erneut speichern, nicht neu anlegen.',' النفقة محفوظة كمعلّقة. أعد حفظها ولا تنشئ نفقة جديدة.'));
+      }
     }
     await saveOriginal(o);
     if(o.original) touch(o);
     const rf=getExpReceipt&&getExpReceipt();
-    if(rf){ try{ $('#msave').disabled=true; o.receipt_url=await uploadReceipt(rf,'expense'); }catch(e){ $('#msave').disabled=false; return toast((t('errorGeneric')||'Fehler')+': '+(e.message||'')); } }
-    if(existing){ const i=db.expenses.findIndex(e=>e.id===x.id); if(i>=0) db.expenses[i]=o; audit('expense.update',o.note+' '+o.total_amount); }
-    else { db.expenses.push(o); db.journal.push({id:id('j'),companyId:session.company.id,date:o.date,account:t('expenses'),debit:sp.total,credit:0,note:o.note}); audit('expense.create',o.note); }
+    if(rf){ try{ $('#msave').disabled=true; o.receipt_url=await uploadReceipt(rf,'expense'); }catch(e){ $('#msave').disabled=false; put(); save(); return toast((t('errorGeneric')||'Fehler')+': '+(e.message||'')); } }
+    put();
+    if(isNew){ db.journal.push({id:id('j'),companyId:session.company.id,date:o.date,account:t('expenses'),debit:sp.total,credit:0,note:o.note}); audit('expense.create',o.note); }
+    else audit('expense.update',o.note+' '+o.total_amount);
     save(); if(typeof upsertExpenseCloud==='function') upsertExpenseCloud(o); closeModal(); render();
   });
   const getExpReceipt=bindReceiptField('xRc');
