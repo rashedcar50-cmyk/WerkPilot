@@ -600,6 +600,223 @@ module.exports=async function(assert, root){
       'P1-04: a valid local ID takes precedence over a conflicting number');
   }
 
+  /* ---- P2-02 / P2-04 / P2-09: the real login, workshop selector, sync and restore on one device ---- */
+  {
+    const fake=require('./fakesupabase.js'), tables=['customers','vehicles','repairs','appointments','purchases','inventory','invoices','expenses'];
+    const server=fake.withNumbering(fake({workshop_profiles:['company_id'],customers:['id'],vehicles:['id'],inventory:['id']}));
+    const stamp=n=>'2026-12-0'+n+'T00:00:00.000Z';
+    const app=read('js/app.js'), lookup=read('js/lookup.js'), edit=read('js/invoice-edit.js');
+    function device(){
+      const s=core(), select={};
+      s.document.querySelector=k=>k==='#company'?select:null;
+      s.document.visibilityState='visible';
+      s.document.addEventListener=()=>{};
+      s.window.supabaseClient=server.client();
+      s.window.WP=s.WP={run:()=>{}};
+      Object.assign(s,{location:{search:''},setInterval:cb=>{ s.tick=cb; },
+        setTimeout:(cb,ms)=>{ if(ms===700) s.profileTimer=cb; },clearTimeout:()=>{},
+        consumeSharedWhatsApp:async()=>false,render:()=>{},closeMobileMenus:()=>{}});
+      vm.runInContext("db={settings:{},companies:[],cloudUsers:{},katyCache:[],customers:[],vehicles:[],invoices:[],inventory:[],repairs:[],appointments:[],purchases:[],expenses:[]};this.store=db;save=()=>{flushRows();noteWorkshopProfileChange()};this.active=()=>session;",s);
+      for(const module of ['auth','backup','numbering','cloud','supplier-orders']) vm.runInContext(read('js/'+module+'.js'),s);
+      vm.runInContext([fn(lookup,'roleCan'),lookup.split('\n').find(l=>l.startsWith('function isDev(')),fn(lookup,'invoicePrefix'),'async '+fn(lookup,'reserveInvoiceNumber'),
+        fn(edit,'lookupKatyArticle'),fn(edit,'rememberKatyArticle'),'async '+fn(app,'completeLogin'),
+        fn(app,'bindShellEvents'),'bindShellEvents();',
+        "audit=()=>{};backupWorkshopToCloud=async()=>true;this.waitSync=()=>_cloudSyncInFlight;"].join('\n'),s);
+      s.switchTo=async id=>{ select.onchange({target:{value:id}}); await s.waitSync(); };
+      s.login=async role=>{
+        const signed=await s.WP.CloudAuth.signInCloud(role+'@example.invalid','');
+        if(!signed.ok) throw new Error('fake login failed');
+        vm.runInContext("session=null;db.settings.lastCompanyId='a';",s);
+        await s.completeLogin(signed.user);
+        await s.waitSync();
+      };
+      return s;
+    }
+    server.tables.company_memberships=['manager','mechanic','accountant','developer'].flatMap(role=>
+      ['a','b'].map(company_id=>({company_id,role,user_id:role+'@example.invalid',active:true})));
+    server.tables.workshop_profiles=['a','b'].map(company_id=>({company_id,profile:{workshopName:company_id,invoiceSeq:company_id==='a'?100:10,_updatedAt:stamp(1)}}));
+    for(const table of tables){
+      server.tables[table]=['a','b'].map((company_id,i)=>{
+        const id=i+1, marker='only-'+company_id;
+        const row={company_id,id,updated_at:stamp(1),name:marker,vin:marker,sku:marker,description:marker,notes:marker,
+          supplier:'same',invoice_number:table==='invoices'?'RE-'+company_id.toUpperCase()+'-2026-0001':'same',item:marker,
+          total_amount:10,customer_id:id,vehicle_id:id};
+        if(table==='repairs') delete row.updated_at;
+        return row;
+      });
+    }
+    const s=device();
+    function isolated(cid){
+      const other=cid==='a'?'b':'a';
+      return s.active().company.id===cid && tables.every(k=>{
+        const rows=s.companyRows(k);
+        return rows.length===1 && rows[0].companyId===cid && rows[0].cloudId===(cid==='a'?1:2) &&
+          !JSON.stringify(rows).includes('only-'+other);
+      }) && s.companyRows('purchases')[0].item==='only-'+cid && s.companyRows('invoices')[0].number.startsWith('RE-'+cid.toUpperCase()+'-') &&
+        !s.lookupKatyArticle('mem-'+other) && !s.lookupKatyArticle('only-'+other);
+    }
+    await s.login('manager');
+    s.rememberKatyArticle({sku:'mem-a',name:'A',price:100});
+    const numberA=await s.reserveInvoiceNumber({});
+    assert(isolated('a') && /^RE-A-\d{4}-0101$/.test(numberA),'P2-09: manager login syncs A and reserves its own number');
+    const pack=s.workshopPack('a'); delete pack.manifest;
+    server.tables.workshop_backups=[{id:1,company_id:'a',data:pack}];
+    await s.switchTo('b');
+    s.rememberKatyArticle({sku:'mem-b',name:'B',price:10});
+    const numberB=await s.reserveInvoiceNumber({});
+    assert(isolated('b') && /^RE-B-\d{4}-0011$/.test(numberB) && s.lookupKatyArticle('mem-b')?.price===10,
+      'P2-09: B has independent counter, purchases, inventory, article memory and rows');
+    assert(s.localIdForCloudId('customers',1)==='' && await s.resolveCloudId('customers','c_cloud_1')===null,
+      'P2-09: relations never resolve against cached records of the other workshop');
+    const before=JSON.stringify(tables.concat('katyCache').map(k=>s.companyRows(k)));
+    await s.switchTo('a');
+    s.store.katyCache=s.store.katyCache.filter(r=>r.companyId!=='a');
+    const ok=await s.restoreWorkshopBackup('a',1); await s.waitSync();
+    assert(ok===true && isolated('a') && s.lookupKatyArticle('mem-a')?.price===100,'P2-09: restoring A brings back only A memory and rows');
+    await s.switchTo('b');
+    assert(isolated('b') && JSON.stringify(tables.concat('katyCache').map(k=>s.companyRows(k)))===before,'P2-09: restore leaves B unchanged');
+    for(const role of ['mechanic','accountant']){
+      server.reads=[];
+      await s.login(role);
+      const a=isolated('a');
+      await s.switchTo('b');
+      const allowed=role==='mechanic'?['customers','vehicles','repairs','appointments']:['invoices','purchases','expenses'];
+      const reads=server.reads.filter(r=>tables.includes(r.table));
+      assert(a && isolated('b') && s.active().user.role===role && reads.every(r=>allowed.includes(r.table)) &&
+        ['a','b'].every(cid=>allowed.every(k=>reads.some(r=>r.company===cid && r.table===k))),
+        'P2-09: '+role+' login and switch read only permitted tables, scoped to each workshop');
+    }
+
+    await s.login('manager');
+    server.tables.customers.push({id:3,company_id:'a',name:'changed',updated_at:stamp(2)});
+    // A cached cursor must never make the client filter a column that repairs lacks.
+    s.store.settings.cloudPulls.a.repairs.newest=stamp(1);
+    server.reads=[]; s.tick(); await s.waitSync();
+    const queryFor=k=>server.reads.find(r=>r.table===k);
+    const since=n=>new Date(Date.parse(stamp(n))-10*60000).toISOString();
+    assert(queryFor('customers')?.gte?.join()==='updated_at,'+since(1) && queryFor('customers').returned===2 &&
+      s.companyRows('customers').length===2,'P2-02: periodic sync overlaps the last ten minutes');
+    assert(!queryFor('repairs').gt && !queryFor('repairs').gte && queryFor('repairs').returned===1,
+      'P2-02: repairs has no updated_at column and always gets a full read, even with a stale cursor');
+    assert(tables.filter(k=>k!=='repairs').every(k=>queryFor(k)?.gte?.[1]===since(1)),'P2-02: each timestamped table uses its own cursor');
+    server.tables.customers=server.tables.customers.filter(c=>c.company_id!=='a');
+    server.reads=[]; await s.syncAllCloud();
+    assert(queryFor('customers')?.gte?.[1]===since(2) && queryFor('invoices')?.gte?.[1]===since(1) &&
+      s.companyRows('customers').length===2,'P2-02: empty deltas never reconcile deletes or advance unrelated cursors');
+    server.reads=[]; await s.switchTo('b');
+    assert(queryFor('customers')?.company==='b' && queryFor('customers').gte?.[1]===since(1),'P2-02: switching back uses B’s own cursor');
+    server.tables.customers.push({id:3,company_id:'a',name:'changed',updated_at:stamp(2)});
+    await s.switchTo('a'); server.reads=[]; await s.syncAllCloud(true);
+    assert(!queryFor('customers').gt && !queryFor('customers').gte && s.companyRows('customers').length===1 && s.companyRows('customers')[0].cloudId===3,
+      'P2-02: a manual full pull reconciles confirmed remote deletions');
+    vm.runInContext('Date.now=()=>new Date().getTime()+6*3600000+1000',s);
+    server.reads=[]; await s.syncAllCloud();
+    assert(!queryFor('customers').gt && !queryFor('customers').gte,'P2-02: after six hours the periodic pass refreshes all rows');
+    server.reads=[]; await s.syncAllCloud();
+    assert(queryFor('customers')?.gte?.[1]===since(2),'P2-02: after the scheduled full pass incremental reads resume');
+
+    server.tables.customers.find(r=>r.id===3).updated_at=stamp(3);
+    server.failRead='customers'; await s.syncAllCloud(); server.failRead=null;
+    server.reads=[]; await s.syncAllCloud();
+    assert(queryFor('customers')?.gte?.[1]===since(2) && queryFor('customers').returned===1,
+      'P2-02: failed reads leave the previous cursor intact');
+    server.tables.customers.push({id:4,company_id:'a',name:'newer',updated_at:stamp(4)});
+    await s.syncAllCloud();
+    s.companyRows('customers')[0].syncError='Failed to fetch';
+    server.reads=[]; await s.syncAllCloud();
+    assert(server.reads.some(q=>q.table==='customers' && q.company==='a' && q.ids?.join()==='3') &&
+      !s.companyRows('customers')[0].syncError,'P2-02: unchanged pending updates are checked by ID before retry');
+    server.tables.repairs.push({id:9,company_id:'a',description:'fallback'});
+    await s.syncAllCloud(true);
+    server.tables.repairs=server.tables.repairs.filter(x=>x.id!==9);
+    await s.syncAllCloud();
+    assert(s.companyRows('repairs').some(x=>x.cloudId===9),'P2-02: periodic fallback reads do not prune missing IDs');
+    await s.syncAllCloud(true);
+    assert(!s.companyRows('repairs').some(x=>x.cloudId===9),'P2-02: full reads still reconcile tables without timestamps');
+
+    server.tables.workshop_profiles.find(x=>x.company_id==='a').profile._updatedAt=stamp(1);
+    const first=device(), second=device();
+    await first.login('developer'); await second.login('developer');
+    const orders=first.WP.SupplierOrders, peer=second.WP.SupplierOrders;
+    assert(typeof orders.saveMarks==='function','P2-04: supplier marks can be saved through the workshop profile');
+    for(const [d,id] of [[first,'localA'],[second,'localB']]){
+      Object.assign(d.companyRows('invoices').find(x=>x.cloudId===1),{id,source:'teiltool',date:new Date().toISOString(),lines:[{sku:'TEST',qty:1}]});
+    }
+    const line=orders.workshopItems()[0].line;
+    assert(line===peer.workshopItems()[0].line,'P2-04: workshop lines share a stable ID on different devices');
+    if(orders.saveMarks){
+      const remote=server.tables.workshop_profiles.find(x=>x.company_id==='a').profile;
+      remote.workshopName='Edited elsewhere';
+      remote._updatedAt=new Date(Date.now()-1000).toISOString();
+      orders.saveMarks({'123':Date.now(),[line]:Date.now()}); await first.profileTimer(); await second.syncWorkshopProfile();
+      assert(peer.marks()['123'] && peer.marks()[line] && second.active().company.profile.workshopName==='Edited elsewhere','P2-04: device B sees A’s order mark without losing profile details');
+      await second.switchTo('b'); assert(!peer.marks()['123'],'P2-04: no supplier mark leaks across workshops');
+      await second.switchTo('a'); peer.saveMarks({}); await second.profileTimer(); await first.syncWorkshopProfile();
+      assert(!orders.marks()['123'],'P2-04: clearing a mark also syncs');
+      orders.saveMarks({'456':Date.now()}); peer.saveMarks({'789':Date.now()});
+      await first.profileTimer(); await second.profileTimer(); await first.syncWorkshopProfile();
+      assert(orders.marks()['456'] && orders.marks()['789'] && !orders.marks()['123'],
+        'P2-04: independent offline marks from both devices converge without reviving cleared lines');
+    }
+
+    // Two devices with independent clocks. The fake server never stamps an UPDATE.
+    const writes=[
+      ['customers','upsertCustomerCloud','name','edited',{name:'old'}],
+      ['vehicles','upsertVehicleCloud','plate','edited',{plate:'old'}],
+      ['inventory','upsertInventoryCloud','qty',7,{name:'part',qty:1}]
+    ];
+    const writer=device(), reader=device();
+    const clock='2026-12-10T12:00:00.000Z';
+    for(const [table,,,,fields] of writes){
+      server.tables[table]=[{...fields,id:1,company_id:'a',updated_at:stamp(1)},
+        {...fields,id:2,company_id:'a',updated_at:clock}];
+    }
+    await writer.login('manager'); await reader.login('manager');
+    // Simulate A five minutes behind the latest row B has seen.
+    const behind='2026-12-10T11:55:00.000Z';
+    const clockAt=iso=>class extends Date {
+      constructor(...args){ super(...(args.length?args:[iso])); }
+      static now(){ return Date.parse(iso); }
+    };
+    writer.Date=clockAt(behind);
+    for(const [table,upsert,key,value] of writes){
+      const row=writer.companyRows(table).find(x=>x.cloudId===1);
+      row[key]=value;
+      await writer[upsert](row);
+      assert(server.tables[table][0].updated_at===behind && row.updatedAt===behind,
+        'P2-02: '+table+' update replaces a stale loaded timestamp on both sides');
+    }
+    server.reads=[]; reader.tick(); await reader.waitSync();
+    for(const [table,,key,value] of writes){
+      const q=queryFor(table);
+      assert(q?.gte?.[1]==='2026-12-10T11:50:00.000Z' && reader.companyRows(table).find(x=>x.cloudId===1)?.[key]===value,
+        'P2-02: B sees A’s '+table+' edit on the next delta even with five minutes of clock skew');
+    }
+    const previous=writes.map(([table])=>reader.companyRows(table)[0]);
+    const beforeWrites=server.log.length;
+    server.reads=[]; reader.tick(); await reader.waitSync();
+    assert(writes.every(([table],i)=>queryFor(table)?.gte?.[1]==='2026-12-10T11:50:00.000Z' &&
+      reader.companyRows(table)[0]===previous[i]) && !reader.store.conflicts?.length && server.log.length===beforeWrites,
+      'P2-02: replaying identical overlap rows preserves objects, cursor, conflict log and write count');
+    const ahead='2026-12-10T12:15:00.000Z';
+    writer.Date=clockAt(ahead);
+    for(const [table,upsert,key,value] of writes){
+      const row=writer.companyRows(table).find(x=>x.cloudId===1);
+      row[key]=typeof value==='number'?value+1:'newer';
+      await writer[upsert](row);
+    }
+    server.reads=[]; reader.tick(); await reader.waitSync();
+    assert(writes.every(([table,,key,value])=>queryFor(table)?.gte &&
+      reader.companyRows(table).find(x=>x.cloudId===1)?.[key]===(typeof value==='number'?value+1:'newer')),
+      'P2-02: all three later edits arrive in the next periodic delta without a full refresh');
+    for(const [table,upsert,,,fields] of writes){
+      const fresh={...fields,id:'fresh',companyId:'a'};
+      await writer[upsert](fresh);
+      assert(fresh.cloudId && fresh.updatedAt===ahead && server.tables[table].find(x=>x.id===fresh.cloudId)?.updated_at===ahead,
+        'P2-02: '+table+' insert also stores the same write time locally and remotely');
+    }
+  }
+
   /* ---- P2-01: every workshop and cash pull reads beyond the first 1000 rows ---- */
   {
     const calls={}, merged={};
@@ -678,7 +895,7 @@ module.exports=async function(assert, root){
   /* ---- P1-12: all fields of a customer reach the other devices ---- */
   {
     const cl=read('js/cloud.js');
-    const f=new Function('session', fn(cl,'customerToRow')+fn(cl,'customerFromRow')+'; return {to:typeof customerToRow==="function"?customerToRow:null, from:typeof customerFromRow==="function"?customerFromRow:null};')({company:{id:'ws_1'}});
+    const f=new Function('session', fn(cl,'syncTimestamp')+fn(cl,'customerToRow')+fn(cl,'customerFromRow')+'; return {to:typeof customerToRow==="function"?customerToRow:null, from:typeof customerFromRow==="function"?customerFromRow:null};')({company:{id:'ws_1'}});
     assert(f.to && f.from, 'P1-12: customerToRow()/customerFromRow() exist');
     if(f.to && f.from){
       const c={id:'c1', companyId:'ws_1', type:'company', salutation:'Firma', name:'Müller GmbH', contact:'Hans Müller', companyName:'Müller GmbH', taxId:'DE123456789', phone:'040 1', email:'a@b.de', address:'Weg 1, 21493 Schwarzenbek', kdNr:'K-1007'};

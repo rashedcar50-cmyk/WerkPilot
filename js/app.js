@@ -352,7 +352,16 @@ function bindShellEvents(){
  if($('#backBtn')) $('#backBtn').onclick=()=>{ closeMobileMenus(); goBack(); };
  const lo=$('#logout');
  if(lo) lo.onclick=async ()=>{audit('logout'); try{ if(WP.Team&&WP.Team.autoClockOut) await WP.Team.autoClockOut(); }catch(e){} try{ if(WP.Activity) await WP.Activity.flush(); }catch(e){} try{ await WP.CloudAuth.signOutCloud(); }catch(e){} session=null; const f=$('#devFab'); if(f)f.remove(); const p=$('#devPanel'); if(p)p.remove(); login()};
- if($('#company')) $('#company').onchange=e=>{closeMobileMenus();session.company=db.companies.find(c=>c.id===e.target.value);session.user.role=roleForCompany(session.user,session.company.id);db.settings.lastCompanyId=session.company&&session.company.id;save();session.page='dashboard';syncAllCloud(true).finally(()=>render(true))};
+ if($('#company')) $('#company').onchange=e=>{
+   const next=visibleCompanies().find(c=>c.id===e.target.value);
+   if(!next) return;
+   closeMobileMenus();
+   session.company=next;
+   session.user.role=roleForCompany(session.user,next.id);
+   db.settings.lastCompanyId=next.id;
+   save(); session.page='dashboard';
+   syncAllCloud().finally(()=>render(true));
+ };
  if($('#addWorkshop')) $('#addWorkshop').onclick=()=>{ closeMobileMenus(); newWorkshopModal(); };
  if($('#uiLangTop')) $('#uiLangTop').onchange=e=>{closeMobileMenus();db.settings.uiLang=e.target.value;save(true);applyUiLang();render(true);};
  if($('#menu')) $('#menu').onclick=()=>{

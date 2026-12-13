@@ -15,7 +15,7 @@ async function sbReady(){
    into local state. */
 async function resolveCloudId(table, localId, upsertFn){
   if(!localId) return null;
-  const row = (db[table]||[]).find(x=>x.id===localId);
+  const row = (db[table]||[]).find(x=>x.companyId===session?.company?.id && x.id===localId);
   if(!row) return null;
   if(!row.cloudId && typeof upsertFn==='function'){
     try{ await upsertFn(row); }catch(e){ console.warn('resolveCloudId', table, e); }
@@ -25,7 +25,7 @@ async function resolveCloudId(table, localId, upsertFn){
 function localIdForCloudId(table, cloudId){
   if(cloudId===null || cloudId===undefined || cloudId==='') return '';
   const n = Number(cloudId);
-  const row = (db[table]||[]).find(x=>x.cloudId===n || x.cloudId===cloudId);
+  const row = (db[table]||[]).find(x=>x.companyId===session?.company?.id && (x.cloudId===n || x.cloudId===cloudId));
   return row ? row.id : '';
 }
 // Cross-device sync bugfix (2026-11-12): a pending-sync badge that only
@@ -81,7 +81,8 @@ function isoDateToGerman(s){
 function captureSyncBase(table,row){
   return typeof syncFingerprints==='function' ? syncFingerprints(row,table) : null;
 }
-function markSyncOk(x,table,sent){
+function markSyncOk(x,table,sent,syncedAt){
+  if(syncedAt) x.updatedAt=syncedAt;
   // A local delete can race the response to the first insert.
   if(x?.cloudId && deletedDuringInsert.has(x)){
     const table=deletedDuringInsert.get(x);
@@ -98,19 +99,12 @@ function markSyncOk(x,table,sent){
   // Once nothing is left pending, the last recorded sync error is history and is cleared.
   try{ if(db && db.settings && db.settings.lastSyncError && pendingSyncCount()===0) delete db.settings.lastSyncError; }catch(e){}
 }
-// Repeated-conflict bugfix, part 2 (2026-11-13): fixing mergeByCompany()
-// to re-push a "local wins" record (above) still wasn't enough on its
-// own for the four tables whose conflict check tracks a real `updatedAt`
-// (invoices/purchases/appointments/expenses -- confirmed live: production's
-// invoices.updated_at is a plain column with no auto-touch-on-update
-// trigger, so it only ever gets set once, at insert). A push that never
-// sends updated_at leaves the cloud row's timestamp frozen at its
-// original value forever -- so even a successful, correct repush still
-// looks "older than local" on the very next pull, and the SAME conflict
-// fires again, endlessly, even though the content now genuinely matches.
-// Returns the single timestamp both sides must end up sharing: the
-// record's own pending edit time if it has one, else right now.
-function syncTimestamp(x){ return x.updatedAt || new Date().toISOString(); }
+// Send one timestamp and keep it locally on success. Editors that track pending
+// edit times pass the record. Customer, vehicle and inventory edits can retain the
+// last pull's timestamp, so those writes must take a fresh reading of the clock.
+function syncTimestamp(x){
+  return x?.updatedAt || new Date().toISOString();
+}
 function markSyncError(x, message){
   if(x){ x.syncError=message||'sync failed'; x.syncPending=false; save(); scheduleSyncRerender(); }
   if(db && db.settings){ db.settings.lastSyncError={message, at:new Date().toISOString()}; }
@@ -195,6 +189,7 @@ async function performCloudDelete(cid,table,id){
   const sb=window.supabaseClient;
   if(!sb || !deletableTables.has(table) || session?.company?.id!==cid || !cloudTableAllowed(table) || !cloudDeletes(cid,table).includes(id)) return;
   const entry=db.settings.cloudDeleteRows?.[cid]?.[table]?.[id];
+  if(entry?.confirmed) return; // still hide stale reads until a full pull acknowledges absence
   let result;
   try{
     result=await sb.from(table).delete({count:'exact'}).eq('company_id',cid).eq('id',id);
@@ -207,6 +202,9 @@ async function performCloudDelete(cid,table,id){
        /foreign key|row.level security|permission denied|RLS/i.test(error.message||'')){
       finishCloudDelete(cid,table,id,true);
     }
+  }else if(entry && count>0){
+    entry.confirmed=true;
+    save(true);
   }else if(entry && count===0){
     // RLS can silently affect zero rows. The next scoped pull distinguishes this from an already absent row.
     entry.noMatch=true;
@@ -237,30 +235,58 @@ function deleteCloudRow(table,row){
 
 // Reconcile only the cloud IDs present when this complete, workshop-scoped pull began.
 // New local rows, concurrent inserts, failed pages and incomplete reads cannot be mistaken for deletes.
-async function loadCompanyPages(query,table){
+async function loadCompanyPages(query,table,pass){
   const cid=session?.company?.id;
   const user=session?.user;
-  const reconcile=cid && deletableTables.has(table);
-  if(reconcile && !cloudTableAllowed(table)) return {data:null,error:{message:'Table access denied'}};
+  const reconcile=cid && deletableTables.has(table) && (!pass || pass.full);
+  if(!cid || !cloudTableAllowed(table)) return {data:null,error:{message:'Table access denied'}};
   const restored=reconcile && db.settings?.restoreGuard?.[cid]?.restored;
   const local=reconcile ? new Set((db[table]||[]).filter(x=>x.companyId===cid && x.cloudId)) : null;
   const pending=reconcile ? new Set(cloudDeletes(cid,table)) : null;
   const scoped=cloudCompanyFilter(query).order('id');
+  // Client clocks can differ. Overlap the query, never the saved high-water mark.
+  if(pass?.since) scoped.gte('updated_at',new Date(Date.parse(pass.since)-10*60000).toISOString());
   const data=[], size=1000;
   let count;
   for(let from=0;;from+=size){
     const page=await scoped.range(from,from+size-1);
     if(page.error || !Array.isArray(page.data)) return page;
     if(from===0) count=page.count;
-    if(reconcile && count!==page.count) return {data:null,error:{message:'Workshop changed while paging'}};
+    if(count!==page.count) return {data:null,error:{message:'Workshop changed while paging'}};
     data.push(...page.data);
     if(page.data.length<size) break;
   }
-  if(!reconcile) return {data,error:null};
   const present=new Set(data.map(r=>String(r.id)));
   if(data.some(r=>r.company_id!==cid || r.id==null) || present.size!==data.length ||
-     ((local.size || pending.size || count!=null) && count!==data.length)){
+     ((local?.size || pending?.size || count!=null) && count!==data.length)){
     return {data:null,error:{message:'Incomplete workshop pull'}};
+  }
+  if(pass){
+    // Advance only after the loader has successfully mapped and merged every page.
+    for(const r of data){
+      const t=r.updated_at;
+      if(!t || !Number.isFinite(Date.parse(t))) continue;
+      const diff=Date.parse(t)-Date.parse(pass.newest);
+      if(!pass.newest || diff>0 || (diff===0 && t>pass.newest)) pass.newest=t;
+    }
+    // A failed offline update may have an unchanged server timestamp. Fetch just those
+    // IDs so P1-11 can merge them before retrying instead of waiting six hours.
+    if(pass.since){
+      const ids=(db[table]||[]).filter(x=>x.companyId===cid && x.cloudId && x.syncError &&
+        !x.deleteRejected && !present.has(String(x.cloudId))).map(x=>x.cloudId);
+      for(let i=0;i<ids.length;i+=100){
+        const retry=await window.supabaseClient.from(table).select('*').eq('company_id',cid).in('id',ids.slice(i,i+100));
+        if(retry.error || !Array.isArray(retry.data) || retry.data.some(r=>r.company_id!==cid)) return {data:null,error:retry.error||{message:'Invalid retry read'}};
+        data.push(...retry.data);
+      }
+    }
+  }
+  if(!reconcile){
+    if(session?.company?.id!==cid || session?.user!==user || !cloudTableAllowed(table))
+      return {data:null,error:{message:'Workshop changed while loading'}};
+    // Never infer deletion from a delta, including a fallback read without updated_at.
+    const hidden=new Set(cloudDeletes(cid,table));
+    return {data:data.filter(r=>!hidden.has(String(r.id))),error:null};
   }
   // An expired or revoked membership can look like a successful empty read under RLS.
   const missing=[...local].some(x=>!present.has(String(x.cloudId))) || [...pending].some(id=>!present.has(id));
@@ -276,7 +302,11 @@ async function loadCompanyPages(query,table){
   if(restored!==db.settings?.restoreGuard?.[cid]?.restored) return {data:null,error:{message:'Restore during pull'}};
   for(const id of pending){
     if(!present.has(id)) finishCloudDelete(cid,table,id,false);
-    else if(db.settings.cloudDeleteRows?.[cid]?.[table]?.[id]?.noMatch) finishCloudDelete(cid,table,id,true);
+    else {
+      const queued=db.settings.cloudDeleteRows?.[cid]?.[table]?.[id];
+      if(queued?.noMatch) finishCloudDelete(cid,table,id,true);
+      else if(queued) delete queued.confirmed;
+    }
   }
   const hidden=new Set(cloudDeletes(cid,table));
   const snapshot=new Set(restored?.[table]);
@@ -305,11 +335,11 @@ async function loadCompanyPages(query,table){
   }
   return {data:data.filter(r=>!hidden.has(String(r.id))),error:null};
 }
-async function loadPurchasesFromCloud(){
+async function loadPurchasesFromCloud(pass){
   try{
     const sb = window.supabaseClient;
     if(!sb) return false;
-    const { data, error } = await loadCompanyPages(sb.from('purchases').select('*',{count:'exact'}).order('purchase_date', { ascending: false }),'purchases');
+    const { data, error } = await loadCompanyPages(sb.from('purchases').select('*',{count:'exact'}).order('purchase_date', { ascending: false }),'purchases',pass);
     if(error){ console.warn('loadPurchases', error.message); return false; }
     if(!Array.isArray(data)) return false;
     const localWon = mergeByCompany('purchases', data.map(r => ({
@@ -365,7 +395,7 @@ async function upsertPurchaseCloud(p){
       error = res.error;
       if(res.data?.id){
         p.cloudId = res.data.id;
-        const local = db.purchases.find(x => x.id === p.id);
+        const local = db.purchases.find(x => x.companyId===p.companyId && x.id===p.id);
         if(local) local.cloudId = res.data.id;
         save();
       }
@@ -379,7 +409,7 @@ async function upsertPurchaseCloud(p){
 function customerToRow(c){
   const meta={};
   ['type','salutation','contact','companyName','taxId','kdNr'].forEach(k=>{ if(c[k]!==undefined && c[k]!==null) meta[k]=c[k]; });
-  return {name:c.name||'', phone:c.phone||'', email:c.email||'', address:c.address||'', company_id:c.companyId||session?.company?.id||'de',
+  return {updated_at:syncTimestamp(),name:c.name||'', phone:c.phone||'', email:c.email||'', address:c.address||'', company_id:c.companyId||session?.company?.id||'de',
           company_name:c.companyName||null, tax_id:c.taxId||null, customer_number:c.kdNr||null, metadata:meta};
 }
 function customerFromRow(r){
@@ -394,11 +424,12 @@ function customerFromRow(r){
   if(r.updated_at) c.updatedAt=r.updated_at;
   return c;
 }
-async function loadCustomersFromCloud(){
+async function loadCustomersFromCloud(pass){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await loadCompanyPages(sb.from('customers').select('*',{count:'exact'}),'customers');
-    if(error||!Array.isArray(data)||!data.length) return false;
+    const {data,error}=await loadCompanyPages(sb.from('customers').select('*',{count:'exact'}),'customers',pass);
+    if(error||!Array.isArray(data)) return false;
+    if(!data.length) return !!pass;
     const mapped=data.map(r=>customerFromRow(r)).filter(x=>x.name);
     if(mapped.length){ repushLocalWinners(mergeByCompany('customers', mapped), upsertCustomerCloud); return true; }
   }catch(e){console.warn(e)}
@@ -411,19 +442,20 @@ async function upsertCustomerCloud(c){
     const row=customerToRow(c);
     if(c.cloudId){
       const {error}=await sb.from('customers').update(row).eq('id',c.cloudId);
-      if(error){ console.warn('upsertCustomer',error.message); markSyncError(c,error.message); } else markSyncOk(c,'customers',sent);
+      if(error){ console.warn('upsertCustomer',error.message); markSyncError(c,error.message); } else markSyncOk(c,'customers',sent,row.updated_at);
     } else {
       const {data,error}=await sb.from('customers').insert(row).select('id').single();
-      if(!error && data?.id){ c.cloudId=data.id; markSyncOk(c,'customers',sent); save(); }
+      if(!error && data?.id){ c.cloudId=data.id; markSyncOk(c,'customers',sent,row.updated_at); save(); }
       else if(error){ console.warn('upsertCustomer',error.message); markSyncError(c,error.message); }
     }
   }catch(e){console.warn(e); markSyncError(c,e.message)}
 }
-async function loadInventoryFromCloud(){
+async function loadInventoryFromCloud(pass){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await loadCompanyPages(sb.from('inventory').select('*',{count:'exact'}),'inventory');
-    if(error||!Array.isArray(data)||!data.length) return false;
+    const {data,error}=await loadCompanyPages(sb.from('inventory').select('*',{count:'exact'}),'inventory',pass);
+    if(error||!Array.isArray(data)) return false;
+    if(!data.length) return !!pass;
     const mapped=data.map(r=>({
       id:'inv_cloud_'+r.id, cloudId:r.id, updatedAt:r.updated_at||'', companyId:r.company_id||session?.company?.id||'de',
       sku:r.sku||'', name:r.name||'', qty:Number(r.qty||0), buy:Number(r.buy||0), sell:Number(r.sell||0)
@@ -436,23 +468,24 @@ async function upsertInventoryCloud(item){
   try{
     const sb=window.supabaseClient; if(!sb) return;
     const sent=captureSyncBase('inventory',item);
-    const row={sku:item.sku||'',name:item.name||'',qty:Number(item.qty||0),buy:Number(item.buy||0),sell:Number(item.sell||0),company_id:item.companyId||session?.company?.id||'de'};
+    const row={updated_at:syncTimestamp(),sku:item.sku||'',name:item.name||'',qty:Number(item.qty||0),buy:Number(item.buy||0),sell:Number(item.sell||0),company_id:item.companyId||session?.company?.id||'de'};
     if(item.cloudId){
       const {error}=await sb.from('inventory').update(row).eq('id',item.cloudId);
-      if(error){ console.warn('upsertInventory',error.message); markSyncError(item,error.message); } else markSyncOk(item,'inventory',sent);
+      if(error){ console.warn('upsertInventory',error.message); markSyncError(item,error.message); } else markSyncOk(item,'inventory',sent,row.updated_at);
     } else {
       const {data,error}=await sb.from('inventory').insert(row).select('id').single();
-      if(!error && data?.id){ item.cloudId=data.id; markSyncOk(item,'inventory',sent); save(); }
+      if(!error && data?.id){ item.cloudId=data.id; markSyncOk(item,'inventory',sent,row.updated_at); save(); }
       else if(error){ console.warn('upsertInventory',error.message); markSyncError(item,error.message); }
     }
   }catch(e){console.warn(e); markSyncError(item,e.message)}
 }
 
-async function loadVehiclesFromCloud(){
+async function loadVehiclesFromCloud(pass){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await loadCompanyPages(sb.from('vehicles').select('*',{count:'exact'}),'vehicles');
-    if(error||!Array.isArray(data)||!data.length) return false;
+    const {data,error}=await loadCompanyPages(sb.from('vehicles').select('*',{count:'exact'}),'vehicles',pass);
+    if(error||!Array.isArray(data)) return false;
+    if(!data.length) return !!pass;
     const localWon = mergeByCompany('vehicles', data.map(r=>({
       id:'v_cloud_'+r.id, cloudId:r.id, updatedAt:r.updated_at||'', companyId:r.company_id||'de',
       customerId:localIdForCloudId('customers', r.customer_id), plate:r.plate||'', vin:r.vin||'',
@@ -473,7 +506,7 @@ async function loadVehiclesFromCloud(){
     })));
     // a picture that is only in the cloud (e.g. too large for this device's storage before) is kept
     const cloudPhotos={}; data.forEach(r=>{ if(r.photo) cloudPhotos[r.id]=r.photo; });
-    (db.vehicles||[]).forEach(v=>{ if(!v.photo && v.cloudId!=null && cloudPhotos[v.cloudId]) v.photo=cloudPhotos[v.cloudId]; });
+    (db.vehicles||[]).forEach(v=>{ if(v.companyId===session.company.id && !v.photo && v.cloudId!=null && cloudPhotos[v.cloudId]) v.photo=cloudPhotos[v.cloudId]; });
     repushLocalWinners(localWon, upsertVehicleCloud);
     return true;
   }catch(e){console.warn(e);return false}
@@ -484,7 +517,7 @@ async function upsertVehicleCloud(v){
     const customerCloudId = await resolveCloudId('customers', v.customerId, upsertCustomerCloud);
     const yearNum = v.year!=null && String(v.year).trim()!=='' ? (parseInt(v.year,10)||null) : null;
     const sent=captureSyncBase('vehicles',v);
-    const row={company_id:v.companyId||'de',customer_id:customerCloudId,plate:v.plate||'',vin:v.vin||'',make:v.make||'',model:v.model||'',year:yearNum,engine:v.engine||'',paint:v.paint||'',km:Number(v.km||0),next_service_km:Number(v.nextServiceKm||0),
+    const row={updated_at:syncTimestamp(),company_id:v.companyId||'de',customer_id:customerCloudId,plate:v.plate||'',vin:v.vin||'',make:v.make||'',model:v.model||'',year:yearNum,engine:v.engine||'',paint:v.paint||'',km:Number(v.km||0),next_service_km:Number(v.nextServiceKm||0),
       hsn:v.hsn||'', tsn:v.tsn||'', vsn:v.vsn||'', kba:v.kba||'', first_registration:toIsoDateOrNull(v.firstRegistration),
       engine_displacement_cm3:v.engine_displacement_cm3||'', engine_power_kw:v.engine_power_kw||'',
       rated_rpm:v.ratedRpm||'', fuel_type:v.fuel_type||'', max_weight:v.maxWeight||'',
@@ -501,7 +534,7 @@ async function upsertVehicleCloud(v){
     if(v.photo && v.photo.length<180000) row.photo=v.photo;
     if(v.cloudId){
       const {error}=await sb.from('vehicles').update(row).eq('id',v.cloudId);
-      if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); } else markSyncOk(v,'vehicles',sent);
+      if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); } else markSyncOk(v,'vehicles',sent,row.updated_at);
     } else {
       // Cross-device dedup bugfix (2026-11-12): a vehicle with no LOCAL
       // cloudId does not mean no CLOUD row exists for it -- the exact
@@ -525,20 +558,21 @@ async function upsertVehicleCloud(v){
       if(existingId){
         const {error}=await sb.from('vehicles').update(row).eq('id',existingId);
         if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); }
-        else{ v.cloudId=existingId; markSyncOk(v,'vehicles',sent); save(); }
+        else{ v.cloudId=existingId; markSyncOk(v,'vehicles',sent,row.updated_at); save(); }
       } else {
         const {data,error}=await sb.from('vehicles').insert(row).select('id').single();
-        if(!error&&data?.id){ v.cloudId=data.id; markSyncOk(v,'vehicles',sent); save(); }
+        if(!error&&data?.id){ v.cloudId=data.id; markSyncOk(v,'vehicles',sent,row.updated_at); save(); }
         else if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); }
       }
     }
   }catch(e){console.warn(e); markSyncError(v,e.message)}
 }
-async function loadRepairsFromCloud(){
+async function loadRepairsFromCloud(pass){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await loadCompanyPages(sb.from('repairs').select('*',{count:'exact'}),'repairs');
-    if(error||!Array.isArray(data)||!data.length) return false;
+    const {data,error}=await loadCompanyPages(sb.from('repairs').select('*',{count:'exact'}),'repairs',pass);
+    if(error||!Array.isArray(data)) return false;
+    if(!data.length) return !!pass;
     const localWon = mergeByCompany('repairs', data.map(r=>({
       id:'r_cloud_'+r.id, cloudId:r.id, updatedAt:r.updated_at||'', companyId:r.company_id||'de',
       vehicleId: localIdForCloudId('vehicles', r.vehicle_id) || r.vehicle_id || '',
@@ -569,11 +603,12 @@ async function upsertRepairCloud(r){
     }
   }catch(e){console.warn(e); markSyncError(r,e.message)}
 }
-async function loadAppointmentsFromCloud(){
+async function loadAppointmentsFromCloud(pass){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await loadCompanyPages(sb.from('appointments').select('*',{count:'exact'}),'appointments');
-    if(error||!Array.isArray(data)||!data.length) return false;
+    const {data,error}=await loadCompanyPages(sb.from('appointments').select('*',{count:'exact'}),'appointments',pass);
+    if(error||!Array.isArray(data)) return false;
+    if(!data.length) return !!pass;
     const localWon = mergeByCompany('appointments', data.map(r=>{
       const meta=r.metadata||{};
       const dt=r.start_at?new Date(r.start_at):null;
@@ -595,7 +630,7 @@ async function upsertAppointmentCloud(a){
     const customerCloudId = await resolveCloudId('customers', a.customerId, upsertCustomerCloud);
     const vehicleCloudId = await resolveCloudId('vehicles', a.vehicleId, upsertVehicleCloud);
     const startAt = new Date((a.date||new Date().toISOString().slice(0,10))+'T'+(a.time||'00:00')+':00').toISOString();
-    const vehicleLocal=(db.vehicles||[]).find(x=>x.id===a.vehicleId);
+    const vehicleLocal=(db.vehicles||[]).find(x=>x.companyId===a.companyId && x.id===a.vehicleId);
     const title = a.note || (vehicleLocal?(vehicleLocal.plate||vehicleLocal.make||'Termin'):'Termin');
     const syncedAt = syncTimestamp(a);
     const sent=captureSyncBase('appointments',a);
@@ -610,11 +645,12 @@ async function upsertAppointmentCloud(a){
     }
   }catch(e){console.warn(e); markSyncError(a,e.message)}
 }
-async function loadInvoicesFromCloud(){
+async function loadInvoicesFromCloud(pass){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await loadCompanyPages(sb.from('invoices').select('*'));
-    if(error||!Array.isArray(data)||!data.length) return false;
+    const {data,error}=await loadCompanyPages(sb.from('invoices').select('*',{count:'exact'}),'invoices',pass);
+    if(error||!Array.isArray(data)) return false;
+    if(!data.length) return !!pass;
     const localWon = mergeByCompany('invoices', data.map(r=>{
       const meta=r.metadata||{};
       const paid = r.status==='paid' || (Number(r.total_amount||0)>0 && Number(r.paid_amount||0)>=Number(r.total_amount||0));
@@ -637,7 +673,7 @@ async function upsertInvoiceCloud(inv){
   try{
     const sb=window.supabaseClient; if(!sb) return;
     const vehicleCloudId = await resolveCloudId('vehicles', inv.vehicleId, upsertVehicleCloud);
-    const vehicle = (db.vehicles||[]).find(x=>x.id===inv.vehicleId);
+    const vehicle = (db.vehicles||[]).find(x=>x.companyId===inv.companyId && x.id===inv.vehicleId);
     const customerLocalId = inv.customerId || vehicle?.customerId;
     const customerCloudId = await resolveCloudId('customers', customerLocalId, upsertCustomerCloud);
     const net = Number(inv.net||0), total = Number(inv.total||0);
@@ -742,11 +778,12 @@ async function upsertExpenseCloud(x){
     }
   }catch(e){console.warn(e); markSyncError(x,e.message)}
 }
-async function loadExpensesFromCloud(){
+async function loadExpensesFromCloud(pass){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
-    const {data,error}=await loadCompanyPages(sb.from('expenses').select('*',{count:'exact'}),'expenses');
-    if(error||!Array.isArray(data)||!data.length) return false;
+    const {data,error}=await loadCompanyPages(sb.from('expenses').select('*',{count:'exact'}),'expenses',pass);
+    if(error||!Array.isArray(data)) return false;
+    if(!data.length) return !!pass;
     const localWon = mergeByCompany('expenses', data.map(r=>({
       id:'ex_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
       category:r.category||'', note:r.notes||r.description||'', date:r.expense_date||'',
@@ -880,7 +917,7 @@ function pendingSyncCount(){
   }
   return n;
 }
-let _cloudSyncInFlight=null, _manualCloudSync=false;
+let _cloudSyncInFlight=null, _manualCloudSync=false, _syncCompany=null, _syncUser=null;
 // `manual:true` (the user's own "sync now" / post-relink retry) also
 // retries records stuck on a company/auth error -- the automatic
 // triggers below never pass it, so they can never hammer a persistently
@@ -899,6 +936,10 @@ function mergeWorkshopProfile(local, remote){
   const fromRemote=!lt || rt>lt;
   const profile=fromRemote?Object.assign({},local,remote):Object.assign({},local);
   WP_PROFILE_SEQ.forEach(k=>{ const m=Math.max(Number(local[k]||0),Number(remote[k]||0)); if(m||profile[k]!==undefined) profile[k]=m; });
+  // Order marks are independent per line, even when another device edited the profile.
+  if((local.supplierMarks || remote.supplierMarks) && typeof window!=='undefined' && window.WP?.SupplierOrders){
+    profile.supplierMarks=window.WP.SupplierOrders.mergeMarks(local.supplierMarks,remote.supplierMarks);
+  }
   return {profile, from:fromRemote?'remote':'local'};
 }
 const _wpProf={snap:{}, ready:{}, timer:null};
@@ -914,6 +955,7 @@ async function pushWorkshopProfile(cid){
   }catch(e){ console.warn(e); return false; }
 }
 async function syncWorkshopProfile(){
+  if(_cloudSyncInFlight && (session?.company?.id!==_syncCompany || session?.user!==_syncUser)) return false;
   const sb=window.supabaseClient, co=(typeof session!=='undefined'&&session)?session.company:null;
   if(!sb||!co) return false;
   if(!co.profile) workshop();
@@ -921,6 +963,7 @@ async function syncWorkshopProfile(){
   if(_wpProf.snap[cid]===undefined) _wpProf.snap[cid]=wpProfileSnap(co.profile);
   const {data,error}=await sb.from('workshop_profiles').select('profile').eq('company_id',cid).maybeSingle();
   if(error){ console.warn('workshopProfile pull',error.message); return false; }
+  if(session?.company!==co) return false;
   const before=wpProfileSnap(co.profile);
   const m=mergeWorkshopProfile(co.profile, data&&data.profile&&typeof data.profile==='object'?data.profile:null);
   co.profile=m.profile;
@@ -931,7 +974,10 @@ async function syncWorkshopProfile(){
     // Show the fresh details, but never while somebody is typing or a dialog is open.
     try{ const a=document.activeElement, busy=document.querySelector('.modal-back')||(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)); if(!busy&&typeof render==='function') render(); }catch(e){}
   }
-  if(m.from==='local' && (!data || wpProfileSnap(data.profile)!==after)) await pushWorkshopProfile(cid);
+  const marks=co.profile.supplierMarks||{}, prior=data?.profile?.supplierMarks||{};
+  const marksChanged=Object.keys(marks).length!==Object.keys(prior).length ||
+    Object.keys(marks).some(k=>marks[k]!==prior[k]);
+  if(marksChanged || (m.from==='local' && (!data || wpProfileSnap(data.profile)!==after))) await pushWorkshopProfile(cid);
   return true;
 }
 // Called on every save(): a changed profile is stamped and sent a moment later.
@@ -944,9 +990,22 @@ function noteWorkshopProfileChange(){
     if(!_wpProf.ready[cid] && !co.profile._updatedAt) return;       // a device that never synced must not overwrite the cloud
     const snap=wpProfileSnap(co.profile);
     if(snap===_wpProf.snap[cid]) return;
-    _wpProf.snap[cid]=snap; co.profile._updatedAt=new Date().toISOString();
+    // A mark has its own timestamp. Giving the whole profile a new one here could
+    // replace a newer address or bank detail edited on another device.
+    const previous=JSON.parse(_wpProf.snap[cid]);
+    const marksOnly=co.profile.supplierMarks &&
+      wpProfileSnap({...co.profile,supplierMarks:previous.supplierMarks})===_wpProf.snap[cid];
+    _wpProf.snap[cid]=snap;
+    if(!marksOnly) co.profile._updatedAt=new Date().toISOString();
     if(_wpProf.timer) clearTimeout(_wpProf.timer);
-    _wpProf.timer=setTimeout(()=>{ _wpProf.timer=null; pushWorkshopProfile(cid); }, 700);
+    _wpProf.timer=setTimeout(()=>{
+      _wpProf.timer=null;
+      if(co.profile.supplierMarks){
+        if(session?.company===co) return syncWorkshopProfile().catch(e=>console.warn(e));
+        return; // still stored locally, merge on the next visit to this workshop
+      }
+      pushWorkshopProfile(cid);
+    }, 700);
   }catch(e){}
 }
 // ---- Daily cloud backup of the whole workshop (owner 03.12.2026) ----
@@ -1016,10 +1075,30 @@ async function restoreWorkshopBackup(cid, backupId){
   }catch(e){ console.warn(e); return false; }
 }
 function syncAllCloud(manual){
-  // Never run two full sync passes at once (e.g. the 'online' handler
-  // and a visibility-change refresh firing close together) -- share the
-  // one in-flight promise instead of racing duplicate pushes.
-  if(_cloudSyncInFlight) return _cloudSyncInFlight;
+  const cid=session?.company?.id, user=session?.user;
+  if(!cid) return Promise.resolve(false);
+  const current=()=>session?.company?.id===cid && session?.user===user;
+  if(_cloudSyncInFlight){
+    if(_syncCompany===cid && _syncUser===user && (!manual || _manualCloudSync)) return _cloudSyncInFlight;
+    const follow=()=>current()?syncAllCloud(manual):false;
+    return _cloudSyncInFlight.then(follow,follow);
+  }
+  _syncCompany=cid; _syncUser=user;
+  const byCompany=(db.settings.cloudPulls ||= {});
+  const cursors=(byCompany[cid] ||= {});
+  async function pull(table,load){
+    if(!current() || !cloudTableAllowed(table)) return false;
+    // A successful initial read discovers updated_at without probing unknown columns.
+    // No usable timestamp means read all rows, but only full passes may reconcile.
+    const previous=cursors[table]||{}, now=Date.now();
+    const full=manual || !previous.fullAt || now-previous.fullAt>=6*3600000;
+    // Repairs has no updated_at column, even if an old cached cursor is present.
+    const since=full || table==='repairs'?null:previous.newest;
+    const pass={full,since,newest:since};
+    const ok=await load(pass);
+    if(ok && current()) cursors[table]={fullAt:full?now:previous.fullAt,newest:pass.newest};
+    return ok;
+  }
   /* Customers and vehicles must land first -- repairs, appointments
      and invoices resolve their relations against db.customers /
      db.vehicles while loading, so those two load sequentially before
@@ -1027,19 +1106,20 @@ function syncAllCloud(manual){
   _manualCloudSync=!!manual;
   _cloudSyncInFlight = retryPendingCloud(manual)
     .then(()=>syncWorkshopProfile().catch(()=>false))
-    .then(()=>cloudTableAllowed('customers')?loadCustomersFromCloud():false)
-    .then(()=>cloudTableAllowed('vehicles')?loadVehiclesFromCloud():false)
+    .then(()=>pull('customers',loadCustomersFromCloud))
+    .then(()=>pull('vehicles',loadVehiclesFromCloud))
     .then(()=>Promise.all([
       ['purchases',loadPurchasesFromCloud], ['inventory',loadInventoryFromCloud], ['expenses',loadExpensesFromCloud],
       ['repairs',loadRepairsFromCloud], ['appointments',loadAppointmentsFromCloud], ['invoices',loadInvoicesFromCloud]
-    ].map(([table,load])=>cloudTableAllowed(table)?load():false)))
+    ].map(([table,load])=>pull(table,load))))
     .then(function(ok){
+      if(!current()) return false;
       if(db && db.settings) db.settings.lastCloudSync=new Date().toISOString();
       save();
       backupWorkshopToCloud(false).catch(()=>false);
       return ok;
     })
-    .finally(()=>{ _cloudSyncInFlight=null; _manualCloudSync=false; });
+    .finally(()=>{ _cloudSyncInFlight=null; _manualCloudSync=false; _syncCompany=null; _syncUser=null; });
   return _cloudSyncInFlight;
 }
 // Cross-device sync bugfix (2026-11-12): previously the ONLY things that
