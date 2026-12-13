@@ -385,6 +385,7 @@
         WP.Payments.apply(inv);
       }
     }
+    WP.ShopAccounts?.linkReceipt(item.args.p_idempotency_key,receipt);
     forget(book,item);
     return receipt;
   }
@@ -409,7 +410,11 @@
       }else if(mode==='reconcile') result=await provider.reconcile(op);
       else result=await provider.finish(op);
     }
-    if(result.state==='aborted'){ forget(book,item); throw Error('Reservierung abgebrochen.'); }
+    if(result.state==='aborted'){
+      WP.ShopAccounts?.aborted(item.args.p_idempotency_key,book.companyId);
+      forget(book,item);
+      throw Error('Reservierung abgebrochen.');
+    }
     if(result.state!=='finished') throw Error('TSE-Status prüfen.');
     const receipt=rememberReceipt(book,item,result.receipt);
     if(mode==='abort') toast('Bereits signiert. Bei Bedarf Gegenbuchung anlegen.');
@@ -511,7 +516,7 @@
       await persist();
       return await resolve(book,item,provider,'start');
     }catch(e){
-      if(!item.op && (missing(e) || ['P0001','23505','42501','23514','VAT_REVIEW','REFUND_REVIEW','VERSION_UNSUPPORTED','RESERVATION_REFUSED'].includes(e.code))){
+      if(!item.op && (missing(e) || ['P0001','23505','42501','23514','VAT_REVIEW','REFUND_REVIEW','VERSION_UNSUPPORTED','SHOP_CASH_REFUSED','RESERVATION_REFUSED'].includes(e.code))){
         forget(book,item);
         await persist();
         if(missing(e)) throw Error('Server-RPC fehlt. Bitte Migration 0015 prüfen.');
@@ -577,6 +582,8 @@
         if(item) item.op=op;
         if(!item && !b.entries.some(e=>e.operationId===op.id)) b.pending.push({op,args:pendingArgs(op)});
       }else{
+        if(op.state==='aborted') WP.ShopAccounts?.aborted(op.idempotency_key,b.companyId);
+        if(op.receipt && !item) WP.ShopAccounts?.linkReceipt(op.idempotency_key,op.receipt);
         if(item && op.receipt) rememberReceipt(b,item,op.receipt);
         else if(item) forget(b,item);
         if(op.receipt && !b.entries.some(e=>e.operationId===op.id)) b.entries.push(op.receipt);
@@ -671,6 +678,7 @@
       Object.entries(b.aborted||{}).map(([seq,reason])=>'<p>Abbruch Nr. '+esc(seq)+' · '+esc(reason)+'</p>').join('');
   }
   function bindControls(root,b,el){
+    WP.ShopAccounts?.bindRetries(el,cashPage);
     const select=document.getElementById('cashRegister');
     if(select) select.onchange=()=>{ root.activeRegister=select.value; save(true); cashPage(); };
     const refreshBtn=document.getElementById('cashRefresh');
@@ -738,7 +746,7 @@
       problems.concat(b.conflict?['Zwei Geräte haben unterschiedliche Buchungen unter derselben Nummer ('+(b.conflict.seq||('Abschluss '+b.conflict.closing))+'). Nichts wurde überschrieben; neue Buchungen sind gesperrt, bis dies geklärt ist.']:[]).map(esc).join('<br>')+'</div>' : '';
     const reversed=new Set(b.entries.map(e=>e.reverses));
     var entries=b.entries.slice().reverse().map(function(e){
-      return [String(e.seq), esc(when(e.at)), esc(TYPE_DE[e.type]||e.type)+(e.reverses?' (Storno von Nr. '+e.reverses+')':''), eur(e.amount), esc(e.invoiceNumber||e.note||''), esc(e.user||''), esc((e.tse&&e.tse.txNumber)||'')+' <button data-receipt="'+Number(e.seq)+'">Nachdruck</button>'+
+      return [String(e.seq), esc(when(e.at)), esc(TYPE_DE[e.type]||e.type)+(e.reverses?' (Storno von Nr. '+e.reverses+')':''), eur(e.amount), esc(e.invoiceNumber||e.note||'')+(WP.ShopAccounts?.entryWarning(e)||''), esc(e.user||''), esc((e.tse&&e.tse.txNumber)||'')+' <button data-receipt="'+Number(e.seq)+'">Nachdruck</button>'+
         (e.operationId && st.enabled && cashWriteAllowed() && !e.reverses && !reversed.has(e.seq)?
           '<button data-correct="'+Number(e.seq)+'">Gegenbuchung</button>':'')];
     });

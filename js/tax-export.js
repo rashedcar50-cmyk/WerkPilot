@@ -332,6 +332,9 @@
           const answer=ctx.category?.(label+' · '+money(o.amount)+' EUR',GV.withdrawal);
           if([GV.withdrawal,GV.transfer].includes(answer)) gv=answer;
           else report.problems.push('Auszahlung: ausdrückliche Kategorie fehlt · '+label);
+        }else if(o.kind==='deposit' && o.idempotency_key?.startsWith('teiltool:')){
+          // A separate shop issued the receivable. Its accounting treatment isn't established by this register.
+          open.push('Teiltool24 · Steuerberatung: Forderungsaufloesung und Zuordnung zum selben Steuerpflichtigen prüfen · '+label);
         }else if(o.kind==='deposit'){
           ctx.guard();
           const answer=ctx.category?.(label+' · '+money(o.amount)+' EUR',GV.deposit);

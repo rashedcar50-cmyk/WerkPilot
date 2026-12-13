@@ -25,6 +25,8 @@
     const r=await sb.functions.invoke('fiscal',{body:{...fields,company,action}});
     if(company!==cid()) throw error('DENIED');
     if(r.error){
+      // Supabase returns HTTP 404 when the function has not been deployed yet.
+      if(action==='health' && r.error.context?.status===404) throw error('NOT_CONFIGURED');
       let code;
       try{ code=(await r.error.context.json()).code; }catch{}
       throw error(/^[A-Z_]+$/.test(code||'')?code:'FISCAL_UNAVAILABLE');

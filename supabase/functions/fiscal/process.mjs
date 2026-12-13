@@ -4,6 +4,7 @@ export const cases={
   sale:['RECEIPT','Beleg','Umsatz'],
   settlement:['RECEIPT','Beleg','Forderungsaufloesung'],
   deposit:['RECEIPT','Beleg','Einzahlung'],
+  shop:['RECEIPT','Beleg',''], // Teiltool24: no second VAT, GV_TYP pending tax review.
   withdrawal:['RECEIPT','Beleg','Auszahlung'],
   opening:['RECEIPT','Beleg','Anfangsbestand'],
   training:['TRAINING','AVTraining','Training']
@@ -50,6 +51,7 @@ export function processData(op,invoice){
   const amount=cents(op.amount);
   if(!Number.isSafeInteger(amount)) fail('VAT_REVIEW');
   let kind=op.kind;
+  if(kind==='deposit' && op.idempotency_key?.startsWith('teiltool:')) kind='shop';
   if(kind==='refund' || kind==='sale'){
     if(!invoice?.date) fail('VAT_REVIEW');
     // Later payment, deferred payment or collection in instalments: no new turnover.
