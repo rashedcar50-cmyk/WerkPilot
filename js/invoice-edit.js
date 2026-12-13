@@ -719,6 +719,28 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       clearTimeout(timer); const v=el.value; timer=setTimeout(()=>show(v),600);
     });
   }
+  // A part number typed straight into an invoice row fills that row (name and price) like the quick entry does:
+  // our own article list first, then the Teiltool shop. Only an empty row (no name, no price) is filled.
+  { const desk=document.querySelector('.hy-desk');
+    const setVal=(el,v)=>{ if(!el) return; el.value=v; el.dispatchEvent(new Event('input',{bubbles:true})); };
+    if(desk) desk.addEventListener('change',e=>{
+      const el=e.target; if(!el || !el.classList || !el.classList.contains('c-sku')) return;
+      const tr=el.closest('tr'), sku=el.value.trim();
+      if(!tr || sku.length<3) return;
+      const nameEl=tr.querySelector('.c-name'), priceEl=tr.querySelector('.c-price');
+      const empty=()=>!(nameEl&&nameEl.value.trim()) && !(latNum(priceEl&&priceEl.value||0)>0);
+      if(!empty()) return;
+      const tax=+($('#ft')&&$('#ft').value)||19;
+      const hit=lookupKatyArticle(sku);
+      if(hit){ setVal(nameEl,hit.name||''); setVal(priceEl,String(hit.price||0).replace('.',',')); refreshInvoiceSums(); return; }
+      if(window.WP && WP.Teiltool) WP.Teiltool.article(sku,tax).then(a=>{
+        if(!a || !tr.isConnected || !empty() || el.value.trim()!==sku) return;
+        tr.dataset.buy=String(a.price);
+        setVal(nameEl,a.name||''); setVal(priceEl,String(applyMarkup(a.price,partsMarkup())).replace('.',','));
+        refreshInvoiceSums();
+      }).catch(()=>{});
+    });
+  }
   if($('#fmk')){ $('#fmk').addEventListener('input',()=>setPartsMarkup($('#fmk').value)); }
   wireInvoiceUppercase(document.querySelector('.hy-desk'));
   ['katySku','katyQty','qName'].forEach(id=>{
