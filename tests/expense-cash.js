@@ -102,6 +102,13 @@ module.exports = async (assert, root) => {
     // X35: a part number typed in an invoice row fills the row
     assert(src.includes("classList.contains('c-sku')) return;\n      const tr=el.closest('tr')") && src.includes('WP.Teiltool.article(sku,tax).then(a=>{\n        if(!a || !tr.isConnected'),
       'X35: a part number typed in an invoice row fills name and price (local list, then Teiltool)');
+    // X36: Teiltool from an open invoice returns the parts to the same draft
+    { const app=fs.readFileSync(path.join(root,'js/app.js'),'utf8'), imp=fs.readFileSync(path.join(root,'js/teiltool-import.js'),'utf8');
+      assert(app.includes("'wpinv='+invId") && /function openTeiltool\(vehicleId, invId\)/.test(app) && src.includes('openTeiltool(o.vehicleId||\'\', o.id)') && src.includes('window.__invAfterDraft'),
+        'X36a: the Teiltool button saves the invoice as a draft and opens the shop with the draft id');
+      assert(imp.includes('inv,') === false && imp.includes("p.inv && (db.invoices||[]).find(x=>x.id===p.inv && x.companyId===session.company.id && x.lifecycle==='draft')") && imp.includes('target.lines=(target.lines||[]).concat(lines)'),
+        'X36b: a cart carrying an invoice id is added to that draft only (same company, still a draft)');
+    }
     // X34: the preview button shows the invoice without saving anything
     assert(src.includes("id='mpreview'") && src.includes('window.__invPreview=true') &&
       src.indexOf('if(previewMode){ showInvoiceDraftPreview') > 0 &&

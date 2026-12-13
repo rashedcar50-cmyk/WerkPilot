@@ -5,7 +5,7 @@
 // After login it is opened as an invoice DRAFT in the editor: nothing gets a
 // number, nothing is booked, until the workshop reviews and issues it.
 //
-// Payload: {v:1, id:'<random>', ti:1|0, l:[[sku,name,qty,priceCents],...],
+// Payload: {v:1, id:'<random>', inv:'<open draft id, optional>', ti:1|0, l:[[sku,name,qty,priceCents],...],
 //           veh:{h:'0035', t:'ASL', mk:'OPEL', md:'ASTRA J', n:'label'}}
 (function(){
   const KEY='wp-tt-import';
@@ -48,7 +48,8 @@
       const cid=/^[0-9]{1,9}$/.test(String(p.veh.id==null?'':p.veh.id))?String(p.veh.id):'';
       if(ok || label) veh={hsn:ok?h:'',tsn:ok?t:'',cid,make:clean(p.veh.mk,40),model:clean(p.veh.md,80),label};
     }
-    return {id,taxIncluded:p.ti!==0,lines,veh};
+    const inv=/^[A-Za-z0-9_-]{4,60}$/.test(String(p.inv||''))?String(p.inv):'';
+    return {id,taxIncluded:p.ti!==0,lines,veh,inv};
   }
   // Teiltool shows prices including VAT; the editor works with net prices.
   function toLines(p,rate,costs){
@@ -94,6 +95,18 @@
     if(own) toast((db.settings||{}).uiLang==='ar'?'جارٍ تحميل أسعار التكلفة …':'Einkaufspreise werden geladen …');
     const costs=own?await fetchCosts(p):null;
     const lines=toLines(p,19,costs), atCost=lines.filter(l=>l.atCost).length;
+    // The cart was sent from an open invoice draft: its parts are added to that draft (no new one).
+    const target=p.inv && (db.invoices||[]).find(x=>x.id===p.inv && x.companyId===session.company.id && x.lifecycle==='draft');
+    if(target){
+      target.lines=(target.lines||[]).concat(lines);
+      const tot=computeInvoiceTotals(target.lines, Number(target.discount)||0);
+      Object.assign(target,{parts:tot.teile,labor:tot.leist,net:tot.net,total:tot.total,updatedAt:new Date().toISOString()});
+      save(); try{ upsertInvoiceCloud(target); }catch(e){} audit('invoice.draft.update','Teiltool '+lines.length);
+      invoiceDesigner('invoice', target.customerId||'', target, target.vehicleId||'');
+      toast((db.settings||{}).uiLang==='ar'?('أُضيفت '+lines.length+' قطعة إلى الفاتورة المفتوحة'):(lines.length+' Teil(e) zur offenen Rechnung hinzugefügt'));
+      return;
+    }
+    if(p.inv) toast((db.settings||{}).uiLang==='ar'?'الفاتورة المفتوحة لم تعد مسودة أو حُذفت: فُتحت مسودة جديدة.':'Die offene Rechnung ist nicht mehr als Entwurf vorhanden: ein neuer Entwurf wurde angelegt.');
     // Known vehicle: the invoice is written at once as a draft (number and Leistungsdatum reserved, owner 04.12.2026).
     if(v && typeof createInvoiceDraft==='function'){
       const d=await createInvoiceDraft(v, lines, {source:'teiltool'});

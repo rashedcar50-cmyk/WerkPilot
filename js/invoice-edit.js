@@ -487,6 +487,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       const di=db.invoices.findIndex(x=>x.id===obj.id); if(di>=0) db.invoices[di]=obj; else db.invoices.push(obj);
       upsertInvoiceCloud(obj); audit(wasDraft?'invoice.draft.update':'invoice.draft', obj.number||'Entwurf');
       save(); closeModal(); render(); toast((arUi?'حُفظت المسودة':'Entwurf gespeichert')+(obj.number?' · '+obj.number:''));
+      if(window.__invAfterDraft){ const f=window.__invAfterDraft; window.__invAfterDraft=null; try{ f(obj); }catch(e){ console.error(e); } }
       return;
     }
     if(WP.InvoiceDrafts && WP.InvoiceDrafts.needsLabor(obj, kind)){
@@ -757,7 +758,14 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     $('#wsName').value=''; $('#wsUrl').value=''; renderWebSearch();
   };
   if($('#wsQ')) $('#wsQ').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); const b=document.querySelector('#wsSites [data-ws]'); if(b) b.click(); }});
-  if($('#teiltoolOpen')) $('#teiltoolOpen').onclick=()=>openTeiltool($('#fv')?$('#fv').value:'');
+  // "Teiltool" from an open invoice: the invoice is saved as a draft first (parts typed so far are kept), then the shop opens on
+  // the invoice's vehicle. The cart's "An Werkstattprogramm senden" adds its parts to this same draft. Nothing is bought or booked.
+  if($('#teiltoolOpen')) $('#teiltoolOpen').onclick=()=>{
+    const plain=()=>openTeiltool($('#fv')?$('#fv').value:'');
+    if((existing && existing.lifecycle && existing.lifecycle!=='draft') || !collectInvoiceRows().length || !$('#mdraft')) return plain();
+    window.__invAfterDraft=(o)=>openTeiltool(o.vehicleId||'', o.id);
+    try{ $('#mdraft').click(); } finally{ window.__invAfterDraft=null; }
+  };
   if($('#katyPasteBtn')) $('#katyPasteBtn').onclick=()=>{
     const raw=$('#katyPaste').value||'';
     const rows=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
