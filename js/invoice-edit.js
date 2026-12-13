@@ -597,6 +597,28 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     $('#katySku').value=''; if($('#qName')) $('#qName').value=''; fillLabor(); $('#katySku').focus();
   };
   if($('#katyFetch')) $('#katyFetch').onclick=doFetch;
+  // Typing a part number shows our selling price in the Teiltool shop (net, gross, and the invoice price with the
+  // workshop margin) before anything is added. Debounced; a slow answer for an older entry is ignored.
+  { let timer=null, seq=0;
+    const desk=document.querySelector('.hy-desk');
+    const show=(sku)=>{
+      const hint=$('#katyHint'); if(!hint) return;
+      const mine=++seq, tax=+($('#ft')&&$('#ft').value)||19;
+      if(String(sku||'').trim().length<3 || !(window.WP&&WP.Teiltool)){ if(String(sku||'').trim().length<3) hint.textContent=t('henryHint'); return; }
+      hint.textContent='Teiltool …';
+      WP.Teiltool.article(sku,tax).then(a=>{
+        if(mine!==seq || !document.querySelector('#invRows')) return;
+        if(!a){ hint.textContent=(db.settings.uiLang==='ar'?'غير موجودة في تايلتول: ':'Nicht im Teiltool-Shop gefunden: ')+sku; return; }
+        const own=applyMarkup(a.price,partsMarkup()), gross=x=>Math.round(x*(1+tax/100)*100)/100;
+        hint.textContent='Teiltool · '+a.sku+' · '+a.name+' — '+(db.settings.uiLang==='ar'?'سعر البيع: ':'Verkaufspreis: ')+money(a.price)+' netto · '+money(gross(a.price))+' brutto'+
+          (Math.abs(own-a.price)>0.004?' · '+(db.settings.uiLang==='ar'?'في الفاتورة: ':'Rechnung: ')+money(own)+' netto':'');
+      }).catch(()=>{ if(mine===seq) hint.textContent=''; });
+    };
+    if(desk) desk.addEventListener('input',e=>{
+      const el=e.target; if(!el || !(el.id==='katySku' || (el.classList&&el.classList.contains('c-sku')))) return;
+      clearTimeout(timer); const v=el.value; timer=setTimeout(()=>show(v),600);
+    });
+  }
   if($('#fmk')){ $('#fmk').addEventListener('input',()=>setPartsMarkup($('#fmk').value)); }
   wireInvoiceUppercase(document.querySelector('.hy-desk'));
   ['katySku','katyQty','qName'].forEach(id=>{

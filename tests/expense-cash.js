@@ -72,4 +72,8 @@ module.exports = async (assert, root) => {
     'X30: issuing pays by the chosen method after the number exists; "Zahlung später" issues unpaid');
   assert(edSrc2.includes('WP.Payments.record(target,{amount,date:WP.Payments.today(),method') && edSrc2.includes('Die Rechnung ist ausgestellt, die Zahlung wurde nicht gebucht'),
     'X31: the payment uses the same booking as the payments dialog; a refused payment leaves the issued invoice open with the reason');
+  // X32: the part number field shows the Teiltool selling price while typing (debounced, stale answers ignored).
+  const edSrc3 = fs.readFileSync(path.join(root, 'js/invoice-edit.js'), 'utf8');
+  assert(edSrc3.includes("el.id==='katySku'") && edSrc3.includes("classList.contains('c-sku')") && edSrc3.includes('setTimeout(()=>show(v),600)') &&
+    edSrc3.includes('if(mine!==seq') && edSrc3.includes('Verkaufspreis: '), 'X32: typing a part number shows the Teiltool selling price');
 };
