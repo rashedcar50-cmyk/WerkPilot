@@ -92,10 +92,9 @@
     const hits=vehicle?[vehicle]:findVehicle(p.veh);
     const v=hits.length===1?hits[0]:null;
     const own=ownWorkshop();
-    // Owner 13.12.2026: parts from the cart go into the invoice at the Teiltool SELLING price (net of VAT), no cost price, no margin.
-    // The cart is no sale in the shop: it is only a link, nothing is ordered or booked there.
+    // Owner 13.12.2026: the base is the Teiltool SELLING price (net of VAT), no cost price; the workshop's margin (default 40 %,
+    // editable in the editor) is added on top. The cart is no sale in the shop: it is only a link, nothing is ordered or booked there.
     const lines=toLines(p,19,null);
-    if(own) lines.forEach(l=>{ l.price=l.buy; delete l.buy; l.autoPrice=false; l.atCost=false; });
     // The cart was sent from an open invoice draft: its parts are added to that draft (no new one).
     const target=p.inv && (db.invoices||[]).find(x=>x.id===p.inv && x.companyId===session.company.id && x.lifecycle==='draft');
     if(target){
@@ -117,7 +116,7 @@
     const box=document.createElement('div'); box.className='tt-import-note';
     const vehTxt=p.veh?[p.veh.label||[p.veh.make,p.veh.model].filter(Boolean).join(' '),p.veh.hsn?'HSN/TSN '+p.veh.hsn+' / '+p.veh.tsn:''].filter(Boolean).join(' · '):'';
     const ar=(db.settings||{}).uiLang==='ar';
-    const costNote=own?'<br>'+esc(ar?'الأسعار = سعر بيع القطع في تايلتول (صافي). لا تُسجَّل القطع مبيعة في تايلتول.':'Preise = Verkaufspreis im Teiltool-Shop (netto). Im Shop wird nichts als verkauft gebucht.'):'';
+    const costNote=own?'<br>'+esc(ar?'الأساس = سعر بيع القطع في تايلتول (صافي) + نسبة ربحك (قابلة للتغيير يساراً). لا تُسجَّل القطع مبيعة في تايلتول.':'Basis = Verkaufspreis im Teiltool-Shop (netto) + Ihre Marge (links änderbar). Im Shop wird nichts als verkauft gebucht.'):'';
     box.innerHTML='<b>'+esc(t('ttImported'))+'</b> '+esc(t('ttDraftHint'))+' '+esc(t('mkNote'))+costNote+(vehTxt?'<br>'+esc(t('vehicle'))+': '+esc(vehTxt):'')
       +(p.veh&&!v?(hits.length>1?'<br>'+esc(t('ttVehMany')):'<br>'+esc(t('ttVehNew'))+' <button type="button" class="btn small" id="ttVehAdd">'+esc(t('addVehicle'))+'</button>'):'');
     main.insertBefore(box,main.firstChild);
