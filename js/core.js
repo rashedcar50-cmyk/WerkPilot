@@ -739,9 +739,19 @@ function upsertRow(key, incoming){
   let localWon=false, changed=false;
   if(ledger){
     const combined=window.WP.Payments.combine(local.payments,incoming.payments);
-    localWon=combined.length>(incoming.payments||[]).length;
-    changed=JSON.stringify(local.payments)!==JSON.stringify(combined);
-    merged.payments=combined;
+    if(incoming.paymentLedger){
+      // A stale local array is evidence for review, never a new ledger entry.
+      merged.paymentLedger=true;
+      const extra=combined.filter(p=>!incoming.payments.some(r=>r.id===p.id && (!p.conflict ||
+        window.WP.Payments.combine([p],[r]).length===1)));
+      if(extra.length) merged.paymentReview=window.WP.Payments.combine(local.paymentReview,extra);
+      merged.payments=incoming.payments;
+      changed=!local.paymentLedger || JSON.stringify(local.payments)!==JSON.stringify(merged.payments);
+    }else{
+      localWon=combined.length>(incoming.payments||[]).length;
+      changed=JSON.stringify(local.payments)!==JSON.stringify(combined);
+      merged.payments=combined;
+    }
   }
   for(const field of Object.keys(incoming)){
     if(syncMetadata(field)) continue;

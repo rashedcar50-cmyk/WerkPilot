@@ -238,7 +238,11 @@
             kept.invoices++;
           }
           if(WP.Payments && (Array.isArray(cur.payments) || Array.isArray(c.payments))){
-            c.payments=WP.Payments.combine(WP.Payments.history(c),WP.Payments.history(cur));
+            if(cur.paymentLedger){
+              c.paymentLedger=true;
+              c.payments=WP.Payments.history(cur);
+              c.paymentReview=cur.paymentReview;
+            }else c.payments=WP.Payments.combine(WP.Payments.history(c),WP.Payments.history(cur));
             WP.Payments.apply(c);
           }
         }
@@ -248,7 +252,7 @@
     if(pack && pack.cashBook && Array.isArray(pack.cashBook.entries)){
       store.cashBooks=store.cashBooks||{};
       var cur=store.cashBooks[cid];
-      if(!cur || !(cur.entries||[]).length || (cur.entries||[]).length<pack.cashBook.entries.length) store.cashBooks[cid]=clone(pack.cashBook);   // never goes back to fewer entries
+      if(!cur || (!cur.server && (!(cur.entries||[]).length || (cur.entries||[]).length<pack.cashBook.entries.length))) store.cashBooks[cid]=clone(pack.cashBook);   // never goes back to fewer entries
     }
     var co=(store.companies||[]).find(function(c){ return c.id===cid; });
     if(co && pack && pack.company && pack.company.profile) co.profile=Object.assign({}, pack.company.profile, {_updatedAt:now});
