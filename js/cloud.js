@@ -859,7 +859,7 @@ async function loadExpensesFromCloud(pass){
       id:'ex_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
       category:r.category||'', note:r.notes||r.description||'', date:r.expense_date||'',
       amount:Number(r.total_amount||0), total_amount:Number(r.total_amount||0), net_amount:Number(r.net_amount||0), tax_amount:Number(r.tax_amount||0),
-      payment_method:r.payment_method||'', receipt_number:r.receipt_number||'', supplier_name:(r.metadata&&r.metadata.supplier_name)||'', receipt_url:(r.metadata&&r.metadata.receipt_url)||'', cashOperation:(r.metadata&&r.metadata.cashOperation)||'', ...(r.metadata&&r.metadata.cashPending?{cashPending:r.metadata.cashPending}:{}), ...(r.original_invoice?{original:r.original_invoice}:{}),
+      payment_method:r.payment_method||'', receipt_number:r.receipt_number||'', supplier_name:(r.metadata&&r.metadata.supplier_name)||'', receipt_url:(r.metadata&&r.metadata.receipt_url)||'', cashOperation:(r.metadata&&r.metadata.cashOperation)||'', cashPending:(r.metadata&&r.metadata.cashPending)||null, ...(r.original_invoice?{original:r.original_invoice}:{}),
       taxRate:(r.metadata&&r.metadata.taxRate!=null)?Number(r.metadata.taxRate):undefined, updatedAt:r.updated_at||''
     })));
     repushLocalWinners(localWon, upsertExpenseCloud);

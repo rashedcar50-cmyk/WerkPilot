@@ -79,7 +79,7 @@
     });
     const purchases=raw.purchases.map(r=>({...r,date:r.purchase_date,original:r.original_invoice}));
     const expenses=raw.expenses.map(r=>({...r,date:r.expense_date,original:r.original_invoice,note:r.notes||r.description,
-      supplier_name:r.metadata?.supplier_name,receipt_url:r.metadata?.receipt_url,taxRate:r.metadata?.taxRate}));
+      supplier_name:r.metadata?.supplier_name,receipt_url:r.metadata?.receipt_url,taxRate:r.metadata?.taxRate,cashPending:r.metadata?.cashPending||null,cashOperation:r.metadata?.cashOperation||''}));
     const entries=raw.cash_entries.map(e=>({...e,registerId:e.register_id,invoiceNumber:e.invoice_number}));
     const sales=T.salesRows(allInvoices,p,totals,x=>x.snapshot?.customer?.companyName||x.snapshot?.customer?.name||'');
     const byId=new Map(allInvoices.map(x=>[x.id,x]));

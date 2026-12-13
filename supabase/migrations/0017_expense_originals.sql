@@ -2,8 +2,8 @@
 -- cash expense and its withdrawal in the cash book. Apply after 0016. Replaces the purchases guard of 0014.
 begin;
 
--- Original document: no delete, no replacing or removing it, the edited fields (an object field -> value, see
--- invoice-receive.js withEdits) stay listed, a void needs a reason and a valid, not future date.
+-- Original document: no delete, no replacing or removing it, edits is the current difference to the
+-- parsed original (an object field -> value, see invoice-receive.js withEdits; a reverted correction drops its key), a void needs a reason and a valid, not future date.
 create function public.wp_original_guard(tg text, old_doc jsonb, new_doc jsonb, old_company text, new_company text, old_id bigint, new_id bigint)
 returns void language plpgsql set search_path = pg_catalog as $$
 begin
@@ -21,8 +21,7 @@ begin
      or new_doc is null
      or (new_doc - 'edits' - 'void') is distinct from (old_doc - 'edits' - 'void')
      or (old_doc ? 'void' and new_doc->'void' is distinct from old_doc->'void')
-     or (old_doc ? 'edits' and (jsonb_typeof(new_doc->'edits') is distinct from 'object'
-         or exists(select 1 from jsonb_object_keys(old_doc->'edits') k where not (new_doc->'edits') ? k))) then
+     or (new_doc ? 'edits' and jsonb_typeof(new_doc->'edits') is distinct from 'object') then
     raise exception 'Original, earlier edits or void record cannot be removed or replaced' using errcode='42501';
   end if;
 end $$;
@@ -61,11 +60,16 @@ begin
     -- A booked cash expense keeps its date, amount, payment method and link, and is never deleted.
     if old_link<>'' then
       if tg_op='DELETE' then raise exception 'Cash expense is booked in the cash book' using errcode='42501'; end if;
-      if new.expense_date is distinct from old.expense_date or new.total_amount is distinct from old.total_amount or new.payment_method is distinct from old.payment_method
+      if new.company_id is distinct from old.company_id or new.expense_date is distinct from old.expense_date or new.total_amount is distinct from old.total_amount or new.payment_method is distinct from old.payment_method
          or coalesce(new.metadata->>'cashOperation','') is distinct from old_link then
         raise exception 'Cash expense is booked in the cash book' using errcode='42501';
       end if;
     end if;
+  end if;
+  -- A draft saved before signing is not deleted while its withdrawal is reserved or finished.
+  if tg_op='DELETE' and coalesce(old.metadata #>> '{cashPending,key}','')<>'' and exists(select 1 from public.cash_operations c
+       where c.company_id=old.company_id and c.idempotency_key=old.metadata #>> '{cashPending,key}' and c.state<>'aborted') then
+    raise exception 'The withdrawal of this draft is reserved or booked' using errcode='42501';
   end if;
   if tg_op='DELETE' then return old; end if;
   link := coalesce(new.metadata->>'cashOperation','');
