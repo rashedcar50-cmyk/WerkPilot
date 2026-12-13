@@ -111,6 +111,9 @@ module.exports = async (assert, root) => {
     }
     // X37: payment method of a new invoice or draft defaults to cash
     assert(src.includes("existing.payment!=='open'&&existing.payment)||'cash')===v"), 'X37: a new invoice (or a draft still on open) starts with cash; the owner can change it');
+    // X38: cash is always listed in the payments dialog, greyed out while the TSE is not active
+    { const app=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
+      assert(app.includes("} else methods.push(['cash',t('payCash')+' – '") && app.includes("${off?'disabled':''}"), 'X38: cash is listed in the payments dialog (disabled until the TSE is active)'); }
     // X34: the preview button shows the invoice without saving anything
     assert(src.includes("id='mpreview'") && src.includes('window.__invPreview=true') &&
       src.indexOf('if(previewMode){ showInvoiceDraftPreview') > 0 &&

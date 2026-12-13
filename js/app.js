@@ -972,7 +972,7 @@ function paymentModal(iid){
    const book=window.cashBook();
    const label=book?.info ? ' · '+book.info.name+' / '+book.info.serial : '';
    methods.push(['cash',t('payCash')+label]);
- }
+ } else methods.push(['cash',t('payCash')+' – '+L('noch nicht freigeschaltet (TSE)','غير مفعّل بعد (TSE)'),true]);   // listed, greyed out, until the register and TSE are active
  const method=methods.some(m=>m[0]===inv.payment)?inv.payment:'';
  const history=records.map(p=>[esc(p.date),esc(payLabel(p.method)),money(p.amount),esc(p.note||'')]);
  const review=[...records.filter(p=>p.conflict),...(inv.paymentReview||[])];
@@ -985,7 +985,7 @@ function paymentModal(iid){
    ${balance.paidAmount>0?`<option value="-1">${L('Erstattung','استرداد')}</option>`:''}</select></div>
    <div class="field"><label>${L('Betrag EUR','المبلغ باليورو')}</label><input id="pmAmount" inputmode="decimal" value="${balance.openAmount||balance.paidAmount}"></div>
    <div class="field"><label>${t('date')}</label><input id="pmDate" type="date" max="${P.today()}" value="${P.today()}"></div>
-   <div class="field"><label>${t('payment')}</label><select id="pmMethod"><option value="" disabled ${method?'':'selected'}>—</option>${methods.map(([key,text])=>`<option value="${key}" ${key===method?'selected':''}>${esc(text)}</option>`).join('')}</select></div>
+   <div class="field"><label>${t('payment')}</label><select id="pmMethod"><option value="" disabled ${method?'':'selected'}>—</option>${methods.map(([key,text,off])=>`<option value="${key}" ${off?'disabled':''} ${key===method&&!off?'selected':''}>${esc(text)}</option>`).join('')}</select></div>
    <div class="field full"><label>${L('Notiz','ملاحظة')}</label><input id="pmNote" maxlength="500"></div>
    ${cash?'':`<p class="hint">${L('Barbuchungen erfordern eine aktive TSE.','الدفع النقدي يتطلب TSE مفعّلاً.')}</p>`}
  </div>`,async ()=>{
