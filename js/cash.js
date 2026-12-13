@@ -500,6 +500,9 @@
     if(!book.registerId || book.info?.valid_to) throw Error('Aktive Kasse auswählen.');
     if(!provider.name) throw Error('Name des TSE-Anbieters fehlt.');
     if(d.invoiceId && !d.cloudId && !d.reverses) throw Error('Rechnung zuerst synchronisieren.');
+    // A closed business day takes no new booking (the server refuses it as well). Say so before anything is reserved.
+    if(!d.reverses && (book.closings||[]).some(c=>c && c.businessDate===businessDate() && (!c.registerId || c.registerId===book.registerId)))
+      throw err('DAY_CLOSED','Der Kassentag '+businessDate()+' ist bereits abgeschlossen. Heute kann nichts mehr gebucht werden. Erstattung oder Ausgabe am nächsten Kassentag buchen.');
     book.pending ||= [];
     const key=d.idempotencyKey || W.crypto.randomUUID();
     const previous=book.pending.find(x=>x.args.p_idempotency_key===key);

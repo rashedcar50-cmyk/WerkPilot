@@ -55,4 +55,8 @@ module.exports = async (assert, root) => {
   assert(cloud.includes('cashOperation:x.cashOperation') && cloud.includes('cashOperation:(r.metadata') && cloud.includes('cashPending:(r.metadata&&r.metadata.cashPending)||null'), 'X9: the cash link survives the cloud round trip');
   // X27: expenses.js is a plain script, so a bare `W.` is undefined there (it broke every cash expense save in the test project).
   assert(!/(^|[^\w.$])W\.\w+/m.test(expSrc), 'X27: expenses.js must not use a bare W. (only window.)');
+  // X28: a closed business day is refused with its own message before a reservation is made.
+  const cashSrc = fs.readFileSync(path.join(root, 'js/cash.js'), 'utf8');
+  assert(cashSrc.includes("err('DAY_CLOSED'") && cashSrc.indexOf("err('DAY_CLOSED'") < cashSrc.indexOf('book.pending ||= []'),
+    'X28: booking on a closed business day is refused clearly, before anything is reserved');
 };
