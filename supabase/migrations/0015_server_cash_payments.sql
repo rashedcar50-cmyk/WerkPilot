@@ -20,7 +20,7 @@ create table public.cash_operations (
   amount numeric(12,2) not null check(amount<>0), invoice_id bigint references public.invoices(id),
   invoice_number text not null default '', note text not null default '', reverses integer not null default 0,
   idempotency_key text not null check(btrim(idempotency_key)<>''), state text not null default 'reserved'
-    check(state in ('reserved','finished','aborted')), business_date date not null, dsfinvk_version text not null default '3.0',
+    check(state in ('reserved','finished','aborted')), business_date date not null, dsfinvk_version text not null default '2.4',
   created_by uuid not null default auth.uid(), created_at timestamptz not null,
   resolved_by uuid, resolved_at timestamptz, abort_reason text, receipt jsonb,
   unique(company_id,idempotency_key), unique(company_id,register_id,seq),
