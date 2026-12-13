@@ -23,3 +23,32 @@ jobs:
         with:
           node-version: '22'
       - run: node tests/run.js
+
+  # Official KoSIT validator on e-invoices written by the real generator (js/e-invoice.js), both profiles.
+  # Validator and rule bundle are pinned by version and SHA-256; a new bundle is a deliberate change here.
+  kosit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Validator 1.6.2 und Regeln XRechnung 3.0.2 (2025-07-10)
+        run: |
+          mkdir -p kosit/cfg
+          curl -sSfL -o kosit/validator.jar https://github.com/itplr-kosit/validator/releases/download/v1.6.2/validator-1.6.2-standalone.jar
+          curl -sSfL -o kosit/cfg.zip https://github.com/itplr-kosit/validator-configuration-xrechnung/releases/download/release-2025-07-10/validator-configuration-xrechnung_3.0.2_2025-07-10.zip
+          echo "244978514ad48f67c7573acfffc8f4fd73d81feda6f276710033f9913579857e  kosit/validator.jar" | sha256sum -c -
+          echo "9dd3dc77919eaae5a7265f475179ae5dec889c221585def0b918e716426bc396  kosit/cfg.zip" | sha256sum -c -
+          unzip -q kosit/cfg.zip -d kosit/cfg
+      - run: node tools/einvoice-samples.js kosit/xml
+      - name: Prüfen (jede Datei muss angenommen werden)
+        run: |
+          java -jar kosit/validator.jar -s kosit/cfg/scenarios.xml -r kosit/cfg -o kosit/out kosit/xml/*.xml | tee kosit/result.txt
+          grep -Eq 'Rejected: +0$' kosit/result.txt
+          test "$(grep -c 'ACCEPTABLE' kosit/result.txt)" = "$(ls kosit/xml/*.xml | wc -l)"
