@@ -358,7 +358,7 @@ async function loadPurchasesFromCloud(pass){
       date: r.purchase_date || r.date || '',
       payment_status: r.payment_status || r.status || 'pending',
       notes: r.notes || '',
-      receipt_url: r.receipt_url || ''
+      receipt_url: r.receipt_url || '', ...(r.original_invoice?{original:r.original_invoice}:{})
     })));
     repushLocalWinners(localWon, upsertPurchaseCloud);
     return true;
@@ -388,6 +388,7 @@ async function upsertPurchaseCloud(p){
       updated_at: syncedAt
     };
     let error;
+    if(p.original) row.original_invoice=p.original;
     if(p.cloudId){
       ({ error } = await sb.from('purchases').update(row).eq('id', p.cloudId));
     } else {
@@ -671,19 +672,17 @@ async function loadInvoicesFromCloud(pass){
     return true;
   }catch(e){console.warn(e);return false}
 }
+const invoiceMarks=['payments','paid','paidAmount','openAmount','paymentStatus','payment',
+  'lifecycleStatus','stornoAt','stornoBy','stornoById','stornoRequest','replacedBy','replacedById'];
 async function upsertInvoiceCloud(inv){
   try{
     const sb=window.supabaseClient; if(!sb) return;
-    const vehicleCloudId = await resolveCloudId('vehicles', inv.vehicleId, upsertVehicleCloud);
-    const vehicle = (db.vehicles||[]).find(x=>x.companyId===inv.companyId && x.id===inv.vehicleId);
-    const customerLocalId = inv.customerId || vehicle?.customerId;
-    const customerCloudId = await resolveCloudId('customers', customerLocalId, upsertCustomerCloud);
     const net = Number(inv.net||0), total = Number(inv.total||0);
     window.WP.Payments.apply(inv);
     const syncedAt = syncTimestamp(inv);
     const sent=captureSyncBase('invoices',inv);
     const row={
-      company_id:inv.companyId||'de', customer_id:customerCloudId, vehicle_id:vehicleCloudId,
+      company_id:inv.companyId||'de',
       invoice_number:inv.number||'', status:inv.paymentStatus,
       issue_date:inv.date||new Date().toISOString().slice(0,10),
       subtotal:net, tax_amount:Math.round((total-net)*100)/100, total_amount:total,
@@ -692,8 +691,35 @@ async function upsertInvoiceCloud(inv){
       updated_at: syncedAt
     };
     if(Array.isArray(inv.payments)) row.metadata.payments=inv.payments;
+    // Resolve parent IDs only for full writes. A restore can give them different IDs.
+    let legacy=false;
+    if(inv.cloudId && inv.number && inv.lifecycle!=='draft'){
+      const marks={};
+      for(const key of invoiceMarks){
+        const value=key==='lifecycleStatus'?inv.status:inv[key];
+        if(value!==undefined) marks[key]=value;
+      }
+      const result=await sb.rpc('mark_issued_invoice',{p_company:row.company_id,p_id:inv.cloudId,
+        p_marks:marks,p_status:row.status,p_paid_amount:row.paid_amount});
+      if(result.error){
+        if(window.WP.Numbers?.classify(result.error)!=='UNAVAILABLE') throw result.error;
+        legacy=true;
+      }else if(!result.data?.draft){
+        if(!result.data?.updated_at) throw Error('Invalid invoice mark response');
+        markSyncOk(inv,'invoices',sent,result.data.updated_at);
+        return;
+      }
+    }
+    const vehicleCloudId = await resolveCloudId('vehicles', inv.vehicleId, upsertVehicleCloud);
+    const vehicle = (db.vehicles||[]).find(x=>x.companyId===inv.companyId && x.id===inv.vehicleId);
+    const customerLocalId = inv.customerId || vehicle?.customerId;
+    const customerCloudId = await resolveCloudId('customers', customerLocalId, upsertCustomerCloud);
+    row.customer_id=customerCloudId;
+    row.vehicle_id=vehicleCloudId;
     if(inv.cloudId){
-      const {error}=await sb.from('invoices').update(row).eq('id',inv.cloudId);
+      // Check the draft predicate in the write itself in case another device just issued it.
+      const update=sb.from('invoices').update(row).eq('id',inv.cloudId).eq('company_id',row.company_id);
+      const {error}=await (legacy?update:update.or('invoice_number.is.null,invoice_number.eq."",metadata->>lifecycle.eq.draft')).select('id').single();
       if(error){ console.warn('upsertInvoice',error.message); markSyncError(inv,error.message); } else { inv.updatedAt=syncedAt; markSyncOk(inv,'invoices',sent); }
     } else {
       const {data,error}=await sb.from('invoices').insert(row).select('id').single();
@@ -772,6 +798,7 @@ async function upsertExpenseCloud(x){
     const syncedAt = syncTimestamp(x);
     const sent=captureSyncBase('expenses',x);
     const row={company_id:x.companyId||'de',category:x.category||'',description:x.note||x.description||'',expense_date:x.date||new Date().toISOString().slice(0,10),net_amount:expenseAmounts(x).net,tax_amount:expenseAmounts(x).tax,total_amount:expenseAmounts(x).total,payment_method:x.payment_method||'',receipt_number:x.receipt_number||'',metadata:{supplier_name:x.supplier_name||'',taxRate:x.taxRate===undefined?null:x.taxRate,receipt_url:x.receipt_url||''},notes:x.note||'',updated_at:syncedAt};
+    if(x.original) row.original_invoice=x.original;
     if(x.cloudId){
       const {error}=await sb.from('expenses').update(row).eq('id',x.cloudId);
       if(error){ console.warn('upsertExpense',error.message); markSyncError(x,error.message); } else { x.updatedAt=syncedAt; markSyncOk(x,'expenses',sent); }
@@ -792,7 +819,7 @@ async function loadExpensesFromCloud(pass){
       id:'ex_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
       category:r.category||'', note:r.notes||r.description||'', date:r.expense_date||'',
       amount:Number(r.total_amount||0), total_amount:Number(r.total_amount||0), net_amount:Number(r.net_amount||0), tax_amount:Number(r.tax_amount||0),
-      payment_method:r.payment_method||'', receipt_number:r.receipt_number||'', supplier_name:(r.metadata&&r.metadata.supplier_name)||'', receipt_url:(r.metadata&&r.metadata.receipt_url)||'',
+      payment_method:r.payment_method||'', receipt_number:r.receipt_number||'', supplier_name:(r.metadata&&r.metadata.supplier_name)||'', receipt_url:(r.metadata&&r.metadata.receipt_url)||'', ...(r.original_invoice?{original:r.original_invoice}:{}),
       taxRate:(r.metadata&&r.metadata.taxRate!=null)?Number(r.metadata.taxRate):undefined, updatedAt:r.updated_at||''
     })));
     repushLocalWinners(localWon, upsertExpenseCloud);

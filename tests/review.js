@@ -10,6 +10,158 @@ module.exports=async function(assert, root){
   }
   const fn=(src,name)=>{ const m=src.match(new RegExp('function '+name+'\\([^)]*\\)\\{[\\s\\S]*?\\n\\}')); return m?m[0]:''; };
 
+  // P1-10b: use the same cloud row across a restore, payment and cancellation.
+  {
+    const fake=require('./fakesupabase'), server=fake.withNumbering(fake({invoices:['id']}));
+    const s=core(); s.console={warn(){}}; s.WP=s.window.WP={}; s.setInterval=s.setTimeout=()=>{}; s.clearTimeout=()=>{};
+    for(const n of ['payments','numbering','invoice-lifecycle','cloud']) vm.runInContext(read('js/'+n+'.js'),s);
+    vm.runInContext("session={company:{id:'w'},user:{role:'manager'}}; db={settings:{},customers:[{id:'restored',companyId:'w',cloudId:42}],vehicles:[],invoices:[]}; save=()=>true",s);
+    const sb=s.window.supabaseClient=server.client();
+    const row={company_id:'w',id:7,customer_id:1,invoice_number:'R',total_amount:100,metadata:{lines:[{name:'fixed'}],futureKey:'keep',snapshot:{name:'frozen'}}};
+    server.tables.invoices=[row];
+    const inv={id:'i',companyId:'w',cloudId:7,number:'R',total:100,customerId:'restored',snapshot:{dueDate:'2026-03-01'},numberSource:'server',lines:[],
+      payments:[{id:'p',amount:23,date:'2026-01-01',method:'bank',note:''}],status:'storno',stornoBy:'ST-1',stornoById:'8'};
+    await s.upsertInvoiceCloud(inv);
+    assert(!inv.syncError && row.customer_id===1 && row.metadata.futureKey==='keep' && row.metadata.lines[0]?.name==='fixed' &&
+      !row.metadata.snapshot.dueDate && !server.log.some(x=>x[0]==='update'),'P1-10b: protected invoice fields never dispatched on restore');
+    assert(row.status==='partial' && row.paid_amount===23 && row.metadata.payments?.length===1 && row.metadata.stornoBy==='ST-1' &&
+      row.metadata.lifecycleStatus==='storno','P1-10b: payments and cancellation marks arrive');
+    const sql=partsFor('0011');
+    function partsFor(prefix){
+      const f=fs.readdirSync(path.join(root,'supabase/migrations')).find(f=>f.startsWith(prefix));
+      return f?read('supabase/migrations/'+f):'';
+    }
+    assert(/security definer/i.test(sql) && sql.includes("wp_staff_can(p_company, 'billing')") && /company_id\s*=\s*p_company/.test(sql) &&
+      /jsonb_object_keys/.test(sql) && /revoke all/i.test(sql),'P1-10b: billing-scoped security definer RPC filters mark names');
+    if(sql){
+      const allowed=sql.match(/allowed constant text\[\] := array\[([^\]]+)\]/)?.[1];
+      const guard=partsFor('0010').match(/marks constant text\[\] := array\[([^\]]+)\]/)?.[1];
+      assert(allowed && allowed===guard && /coalesce\(metadata, '\{\}'::jsonb\) \|\| p_marks/.test(sql),'P1-10b: merge allowed keys over stored metadata using the exact guard list');
+      const cross=await sb.rpc('mark_issued_invoice',{p_company:'other',p_id:7,p_marks:{paid:true}});
+      assert(cross.error && row.paid_amount===23,'P1-10b: the invoice must belong to the requested workshop');
+      const bad=await sb.rpc('mark_issued_invoice',{p_company:'w',p_id:7,p_marks:{lines:[]}});
+      assert(bad.error && row.metadata.lines.length===1,'P1-10b: reject protected keys');
+      server.members=false; await s.upsertInvoiceCloud(inv);
+      assert(inv.syncError && !server.log.some(x=>x[0]==='update'),'P1-10b: no full update on denial');
+      server.members=true; server.offline=true; await s.upsertInvoiceCloud(inv);
+      assert(inv.syncError && !server.log.some(x=>x[0]==='update'),'P1-10b: no full update on network failure');
+      server.offline=false;
+      const draft={...inv,cloudId:null,id:'d',number:'D',lifecycle:'draft',lines:[{name:'first'}]};
+      await s.upsertInvoiceCloud(draft);
+      draft.lines=[{name:'edited'}]; await s.upsertInvoiceCloud(draft);
+      const remote=server.tables.invoices.find(x=>x.id===draft.cloudId);
+      assert(remote?.metadata.lines[0].name==='edited','P1-10b: cloud draft remains editable');
+      draft.lifecycle='issued'; draft.lines=[{name:'final'}]; await s.upsertInvoiceCloud(draft);
+      assert(remote.metadata.lines[0].name==='final' && remote.metadata.lifecycle==='issued','P1-10b: issue an existing draft with all fields');
+      draft.lifecycle='draft'; draft.lines=[]; await s.upsertInvoiceCloud(draft);
+      assert(remote.metadata.lines.length===1 && draft.syncError,'P1-10b: stale draft cannot overwrite an issued invoice');
+      server.unavailable=true; await s.upsertInvoiceCloud(inv);
+      assert(!inv.syncError && row.customer_id===42,'P1-10b: missing RPC alone enables the legacy write');
+    }
+  }
+
+  // P1-07: independent failures in the semantic model must identify their rule.
+  {
+    const s={console,document:{},db:{invoices:[]}}; s.window=s; vm.createContext(s);
+    for(const n of ['payments','invoice-print','e-invoice']) vm.runInContext(read('js/'+n+'.js'),s);
+    const E=s.WP.EInvoice, party={name:'A & B',address:'Weg 1, 12345 Berlin',taxId:'DE123456789',owner:'Test',phone:'123456789',email:'a@example.org',iban:'DE89370400440532013000'};
+    const inv={number:'XR1',date:'2026-01-01',lines:[{name:'a',price:100,qty:1,tax:19},{name:'b',price:20,qty:1,tax:0}],discount:6};
+    const opts={profile:'xrechnung',buyerReference:'REF & 123'};
+    const r=E.build(inv,party,party,opts);
+    assert(r.ok && r.xml.includes('urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0') &&
+      r.xml.includes('<ram:BuyerReference>REF &amp; 123') && r.xml.includes('DefinedTradeContact') && r.xml.includes('IBANID') &&
+      r.xml.includes('SpecifiedTradePaymentTerms'),'P1-07: XRechnung context, buyer, contact, bank and terms');
+    assert(typeof E.validate==='function','P1-07: pure local rule validator');
+    if(E.validate){
+      assert(!E.validate(r.model).length,'P1-07: mixed rates with discount validate');
+      const fields=['guideline','number','date','type','currency','seller.name','buyer.name','seller.street','seller.country','buyer.street','buyer.country','lineTotal','taxBasis','grand','due','lines'];
+      function failure(key,value,rule){
+        const m=structuredClone(r.model), keys=key.split('.'), field=keys.pop();
+        keys.reduce((o,k)=>o[k],m)[field]=value;
+        assert(E.validate(m).includes(rule),'P1-07: '+rule+' on '+key);
+      }
+      fields.forEach((f,i)=>failure(f,f==='lines'?[]:null,'BR-'+String(i+1).padStart(2,'0')));
+      for(const [k,id] of [['lineTotal','CO-10'],['taxBasis','CO-13'],['grand','CO-15']]) failure(k,99,'BR-'+id);
+      for(const [i,t] of r.model.taxRows.entries()) failure('taxRows.'+i+'.basis',88,'BR-'+t.cat+'-08');
+      failure('iban','DE00370400440532013000','BR-61');
+      failure('terms','','BR-CO-25');
+      failure('means','','BR-DE-1'); failure('contact',null,'BR-DE-2'); failure('buyerReference',' ','BR-DE-15');
+      const paid=E.build({...inv,payment:'cash',paid:true},party,party,opts);
+      assert(paid.ok && paid.model.means==='10' && paid.model.due===0 && paid.model.terms,'P1-07: no fictitious transfer on cash settlement');
+      const bad=E.build(inv,{...party,owner:'',iban:''},party,{profile:'xrechnung'});
+      assert(!bad.xml && !bad.ok && bad.errors.join().includes('BR-DE-15') && bad.errors.join().includes('BR-DE-2'),'P1-07: incomplete XRechnung blocked');
+      let msg=''; s.toast=t=>msg=t; s.eInvoiceFor=()=>bad;
+      assert(!s.downloadEInvoice('i') && msg.includes('BR-DE-15'),'P1-07: failed download names the rule');
+    }
+  }
+
+  // P1-08: XML and PDF bytes are independent from the scan, including in backups.
+  {
+    const file='js/invoice-receive.js';
+    assert(fs.existsSync(path.join(root,file)),'P1-08: original invoice import is available');
+    if(fs.existsSync(path.join(root,file))){
+      const s={crypto:require('crypto').webcrypto,TextEncoder,TextDecoder,Blob,console,DOMParser:require('./fakexml')};
+      s.window=s; vm.createContext(s);
+      for(const n of ['backup','invoice-receive','cloud']) vm.runInContext(read('js/'+n+'.js'),s);
+      const R=s.WP.InvoiceReceive,B=s.WP.Backup;
+      const ubl='<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:a="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:b="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"><b:ID>U1</b:ID><b:IssueDate>2026-01-02</b:IssueDate><a:AccountingSupplierParty><a:Party><a:PartyLegalEntity><b:RegistrationName>A &amp; B</b:RegistrationName></a:PartyLegalEntity></a:Party></a:AccountingSupplierParty><a:TaxTotal><b:TaxAmount>19</b:TaxAmount></a:TaxTotal><a:LegalMonetaryTotal><b:TaxExclusiveAmount>100</b:TaxExclusiveAmount><b:TaxInclusiveAmount>119</b:TaxInclusiveAmount><b:PayableAmount>99</b:PayableAmount></a:LegalMonetaryTotal></Invoice>';
+      const cii='<r:CrossIndustryInvoice xmlns:r="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100" xmlns:a="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100"><r:ExchangedDocument><a:ID>C1</a:ID><a:IssueDateTime><a:DateTimeString>20260102</a:DateTimeString></a:IssueDateTime></r:ExchangedDocument><r:SupplyChainTradeTransaction><a:ApplicableHeaderTradeAgreement><a:SellerTradeParty><a:Name>A &amp; B</a:Name></a:SellerTradeParty></a:ApplicableHeaderTradeAgreement><a:ApplicableHeaderTradeSettlement><a:SpecifiedTradeSettlementHeaderMonetarySummation><a:TaxBasisTotalAmount>100</a:TaxBasisTotalAmount><a:TaxTotalAmount>19</a:TaxTotalAmount><a:GrandTotalAmount>119</a:GrandTotalAmount></a:SpecifiedTradeSettlementHeaderMonetarySummation></a:ApplicableHeaderTradeSettlement></r:SupplyChainTradeTransaction></r:CrossIndustryInvoice>';
+      for(const [xml,no] of [[ubl,'U1'],[cii,'C1']]){
+        const v=R.parse(xml);
+        assert(v.number===no && v.date==='2026-01-02' && v.supplier==='A & B' && v.net===100 && v.tax===19 && v.total===119,'P1-08: exact header fields '+no);
+      }
+      for(const text of ['<!DOCTYPE Invoice>'+ubl,ubl.replace('119','120'),'<Invoice/>']){
+        let failed=false; try{R.parse(text);}catch(e){failed=true;}
+        assert(failed,'P1-08: incomplete, unsafe or inconsistent XML refused');
+      }
+      const blobs={},sb={storage:{from:b=>({
+        async upload(p,bytes,opt){if(opt.upsert!==false && blobs[b+p]) throw Error('overwrite');blobs[b+p]=new Blob([bytes],{type:opt.contentType});return {};},
+        async download(p){return {data:blobs[b+p]};}
+      })}};
+      const pdf=new Blob(['%PDF-1.7\n',new Uint8Array([0,255,1])],{type:'application/pdf'});
+      s.WP.loadPdfReader=async()=>({getDocument:()=>({promise:Promise.resolve({getAttachments:async()=>({'doc.xml':{filename:'doc.xml',content:new TextEncoder().encode(cii)}}),destroy(){}})})});
+      const store={purchases:[],expenses:[],settings:{}};
+      for(const [blob,kind,no] of [[new Blob([ubl],{type:'application/xml'}),'purchase','U1'],[pdf,'expense','C1']]){
+        const parsed=await R.prepare(blob);
+        const original=await R.upload(sb,'w',kind,parsed);
+        const bytes=new Uint8Array(await blob.arrayBuffer());
+        assert(parsed.values.number===no && original.sha256===await B.sha256(bytes) &&
+          Buffer.from(await blobs['workshop-receipts'+original.ref.slice(8)].arrayBuffer()).equals(Buffer.from(bytes)),'P1-08: unchanged bytes and hash '+kind);
+        store[kind+'s'].push({id:no,companyId:'w',original});
+      }
+      const server=require('./fakesupabase')({purchases:['id'],expenses:['id']});
+      s.supabaseClient=server.client(); s.db=store; s.session={company:{id:'w'},user:{role:'manager'}};
+      s.save=()=>{}; s.setTimeout=()=>{}; s.clearTimeout=()=>{};
+      s.cloudCompanyFilter=q=>q.eq('company_id','w');
+      s.mergeByCompany=(table,rows)=>{store[table]=rows;return [];};
+      const refs=store.purchases.concat(store.expenses).map(x=>x.original);
+      for(const row of store.purchases.concat(store.expenses)) row.receipt_url='scan';
+      await s.upsertPurchaseCloud(store.purchases[0]); await s.upsertExpenseCloud(store.expenses[0]);
+      store.purchases=[]; store.expenses=[];
+      await s.loadPurchasesFromCloud(); await s.loadExpensesFromCloud();
+      const pulled=store.purchases.concat(store.expenses);
+      assert(pulled.length===2 && pulled.every((row,i)=>row.receipt_url==='scan' && row.original?.ref===refs[i].ref &&
+        row.original?.sha256===refs[i].sha256),'P1-08: cloud round trip retains scans and original hashes independently');
+      const migration=read('supabase/migrations/0012_original_invoices.sql');
+      assert(migration.includes('application/xml') && migration.includes('workshop-receipts') &&
+        ['purchases','expenses'].every(table=>migration.includes('alter table public.'+table+' add column original_invoice jsonb')),
+        'P1-08: schema stores references and the receipt bucket accepts XML');
+      assert(['sw.js','index.html'].every(f=>read(f).includes('js/invoice-receive.js')) &&
+        ['purchase','expense'].every(kind=>read('js/app.js').includes("bindOriginal('"+kind+"'")),'P1-08: import is wired into both forms and cached');
+      const built=B.build(store,'w',new Date().toISOString());
+      await B.backupFiles(sb,'w',built); await B.seal(built.pack);
+      const files=built.pack.manifest.files;
+      assert(files.length===2 && built.pack.manifest.complete && files.every(f=>f.sha256),'P1-08: both originals copied into manifest');
+      delete blobs['workshop-receipts'+store.purchases[0].original.ref.slice(8)];
+      const restored=await B.restoreFiles(sb,built.pack);
+      assert(restored.ok && await R.verifiedBlob(sb,'w',store.purchases[0].original),'P1-08: verified XML original survives restore');
+      delete blobs[B.BUCKET_BACKUP+store.expenses[0].original.ref.slice(8)];
+      blobs['workshop-receipts'+store.expenses[0].original.ref.slice(8)]=new Blob(['changed']);
+      await B.backupFiles(sb,'w',built);
+      assert(built.pack.manifest.failed.length===1,'P1-08: verify original hash before copying');
+    }
+  }
+
   // P0-04. The chain deliberately qualifies all application objects and expands DDL loops.
   // Read SQL as text only, including references inside the PL/pgSQL function bodies.
   {

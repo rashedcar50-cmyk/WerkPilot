@@ -16,6 +16,21 @@ module.exports=function makeServer(pks){
       const q={table:n,filters:[], gt:null, ord:null};
       const api={
         update(row){
+          if(n==='invoices'){
+            let draftOnly=false;
+            return {
+              eq(k,v){ q.filters.push(r=>String(r[k])===String(v)); return this; },
+              or(expr){ draftOnly=expr.includes('metadata->>lifecycle.eq.draft'); return this; },
+              select(){return this;},
+              async single(){
+                if(server.offline) throw Error('network');
+                const target=table(n).find(r=>q.filters.every(f=>f(r)));
+                if(!target || (draftOnly && target.invoice_number && target.metadata?.lifecycle!=='draft')) return {error:{message:'not a draft'}};
+                Object.assign(target,structuredClone(row)); server.log.push(['update',n,target.id]);
+                return {data:{id:target.id},error:null};
+              }
+            };
+          }
           return {eq:async(k,v)=>{
             if(server.offline) throw new Error('network');
             const target=table(n).find(r=>r[k]===v);
@@ -90,6 +105,17 @@ module.exports.withNumbering=function(server){
         if(server.offline) return rej(new Error('network'));
         if(server.unavailable) return res({error:{code:'PGRST202',message:'Could not find the function public.'+name}});
         if(!server.members) return res({error:{code:'42501',message:'not a member of this workshop'}});
+        if(name==='mark_issued_invoice'){
+          const allowed='payments paid paidAmount openAmount paymentStatus payment lifecycleStatus stornoAt stornoBy stornoById stornoRequest replacedBy replacedById'.split(' ');
+          if(!a.p_marks || Object.keys(a.p_marks).some(k=>!allowed.includes(k))) return res({error:{code:'22023',message:'Unsupported invoice mark'}});
+          const row=(server.tables.invoices||[]).concat(server.invoices).find(x=>x.id===a.p_id && x.company_id===a.p_company);
+          if(!row) return res({error:{message:'NOT_FOUND'}});
+          if(!row.invoice_number || row.metadata?.lifecycle==='draft') return res({data:{draft:true}});
+          row.metadata={...row.metadata,...structuredClone(a.p_marks)};
+          row.status=a.p_status; row.paid_amount=a.p_paid_amount; row.updated_at=new Date().toISOString();
+          server.log.push(['rpc',name,a.p_id]);
+          return res({data:{updated_at:row.updated_at}});
+        }
         function nextNumber(company,series,year,request,min){
           const rk=request; if(server.requests[rk]) return server.requests[rk].value;
           const ck=[company,series,year].join('|'); const cur=server.counters[ck]||0;

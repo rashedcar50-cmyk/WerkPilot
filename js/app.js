@@ -1129,9 +1129,9 @@ function purchases(){
         esc(x.date || '-'),
         money(total),
         `<span class="status ${statusClass}">${esc(statusLabel)}</span>`,
-        x.receipt_url
+        originalButton(x,'purchases')+(x.receipt_url
           ? `<button class="btn small primary" onclick="viewReceipt('${esc(x.receipt_url)}')">📄 ${t('viewDoc')}</button>`
-          : '<span class="muted">—</span>',
+          : ''),
         `<button class="btn small" onclick="exportPrint('purchases','${x.id}')">🖨️</button>
          <button class="btn small" onclick="exportPDF('purchases','${x.id}')">📄</button>
          <button class="btn small" onclick="exportEmail('purchases','${x.id}')">✉️</button>
@@ -1143,6 +1143,106 @@ function purchases(){
 
   $('#add').onclick = () => purchaseManualModal();
   $('#scanPurchase').onclick = scanPurchaseDocument;
+}
+
+// The scan and the signed-off source are separate files. Never send the XML through OCR.
+function originalField(){
+  return '<div class="field span2"><label>Original · E-Rechnung (XML / PDF mit XML)</label>'+
+    '<input type="file" id="originalFile" accept=".xml,.pdf,application/xml,text/xml,application/pdf">'+
+    '<div class="hint" id="originalInfo"></div></div>';
+}
+function originalButton(row,table){
+  if(!row.original){
+    if(table!=='purchases' || !canEditBooks() || !cloudTableAllowed(table)) return '';
+    return '<button type="button" class="btn small" data-id="'+esc(row.id)+'" onclick="attachPurchaseOriginal(this.dataset.id)">+ Original</button>';
+  }
+  return '<button type="button" class="btn small" title="SHA-256 '+esc(row.original.sha256)+'" data-id="'+esc(row.id)+
+    '" onclick="downloadOriginal(this.dataset.id,\''+table+'\')">Original</button>';
+}
+async function attachPurchaseOriginal(id){
+  const row=rowById('purchases',id), cid=session.company.id;
+  const allowed=()=>row && row.companyId===cid && session?.company?.id===cid && !row.original &&
+    db.purchases.includes(row) && canEditBooks() && cloudTableAllowed('purchases');
+  if(!allowed()) return;
+  modal('Original · '+esc(row.invoice_number||row.supplier),originalField(),async()=>{
+    const field=$('#originalFile');
+    if(!allowed()) throw Error('Einkauf nicht verfügbar');
+    const prepared=await WP.InvoiceReceive.prepare(field.files[0]);
+    const v=prepared.values;
+    if(v.total!==Number(row.total_amount) || (row.invoice_number && v.number!==row.invoice_number))
+      throw Error('Rechnungsnummer oder Brutto weicht vom Einkauf ab.');
+    if(!allowed() || !field.isConnected) return;
+    const original=await WP.InvoiceReceive.upload(window.supabaseClient,cid,'purchase',prepared);
+    if(!allowed()) throw Error('Einkauf wurde geändert');
+    row.original=original; touch(row);
+    save(); upsertPurchaseCloud(row);
+    if(field.isConnected){ closeModal(); render(); }
+  });
+}
+async function downloadOriginal(id,table){
+  const row=rowById(table,id), cid=session.company.id;
+  if(!row?.original || row.companyId!==cid || !cloudTableAllowed(table)) return;
+  try{
+    const original=row.original;
+    const blob=await WP.InvoiceReceive.verifiedBlob(window.supabaseClient,cid,original);
+    if(session?.company?.id!==cid) return;
+    const link=document.createElement('a');
+    link.download='Original-'+original.sha256.slice(0,16)+(original.type==='application/pdf'?'.pdf':'.xml');
+    link.href=URL.createObjectURL(blob); document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+  }catch(e){ toast(e.message); }
+}
+function bindOriginal(kind,existing){
+  const purchase=kind==='purchase', cid=session.company.id;
+  const file=$('#originalFile'), info=$('#originalInfo'), submit=$('#msave');
+  const total=$(purchase?'#p_total':'#xTotal'), rate=$(purchase?'#p_rate':'#xRate');
+  let prepared, failed=false;
+  function show(values){
+    total.value=values.total;
+    total.readOnly=true;
+    rate.disabled=true;
+    rate.closest('.field').hidden=true;
+    if(!purchase) $('#xSplit').textContent=money(values.net)+' / '+money(values.tax);
+    if(info) info.textContent='Netto '+money(values.net)+' · USt '+money(values.tax)+' · Brutto '+money(values.total);
+  }
+  if(existing?.original) show(expenseAmounts(existing));
+  if(file) file.onchange=async ()=>{
+    const selected=file.files[0];
+    prepared=null; failed=false;
+    rate.disabled=false; rate.closest('.field').hidden=false; total.readOnly=false;
+    info.textContent='';
+    if(!selected) return;
+    submit.disabled=true; file.disabled=true;
+    try{
+      prepared=await WP.InvoiceReceive.prepare(selected);
+      if(!file.isConnected || session?.company?.id!==cid) return;
+      const v=prepared.values;
+      $(purchase?'#p_supplier':'#xSupp').value=v.supplier;
+      $(purchase?'#p_inv':'#xNo').value=v.number;
+      $(purchase?'#p_date':'#xDate').value=v.date;
+      show(v);
+    }catch(e){
+      failed=true; file.value=''; info.textContent=e.message; toast(e.message);
+    }
+    finally{ file.disabled=false; submit.disabled=false; }
+  };
+  return async row=>{
+    if(failed || file?.disabled) throw Error('Bitte Original prüfen oder erneut auswählen');
+    if(session?.company?.id!==cid || row.companyId!==cid) throw Error('Werkstatt gewechselt');
+    if(!prepared && !existing?.original) return;
+    const v=prepared?.values||expenseAmounts(existing);
+    if(prepared){
+      file.disabled=true;
+      try{ row.original=await WP.InvoiceReceive.upload(window.supabaseClient,cid,kind,prepared); }
+      finally{ file.disabled=false; }
+      if(session?.company?.id!==cid || !file.isConnected) throw Error('Werkstatt oder Formular gewechselt');
+    }
+    // Preserve the actual split even if several rates were used.
+    row.total_amount=v.total; row.tax_amount=v.tax;
+    if(purchase) row.subtotal=v.net;
+    else { row.net_amount=v.net; row.amount=v.total; }
+    row.taxRate=[0,7,19].find(r=>splitGross(v.total,r).tax===v.tax);
+  };
 }
 
 function purchaseManualModal(){
@@ -1162,6 +1262,7 @@ function purchaseManualModal(){
         </select>
       </div>
       <div class="field span2"><label>${t('notesItems')}</label><textarea id="p_notes" placeholder="${t('notesItems')}"></textarea></div>
+      ${originalField()}
       ${receiptField('pRc')}
     </div>
   `, async ()=>{
@@ -1184,6 +1285,7 @@ function purchaseManualModal(){
       notes: $('#p_notes').value.trim(),
       receipt_url: ''
     };
+    await saveOriginal(purchase);
     const rf=getPurchaseReceipt&&getPurchaseReceipt();
     if(rf){ try{ $('#msave').disabled=true; purchase.receipt_url=await uploadReceipt(rf,'purchase'); }catch(e){ $('#msave').disabled=false; return toast((t('errorGeneric')||'Fehler')+': '+(e.message||'')); } }
     db.purchases.push(purchase);
@@ -1196,6 +1298,7 @@ function purchaseManualModal(){
     toast(t('purchaseAdded'));
   });
   getPurchaseReceipt=bindReceiptField('pRc');
+  const saveOriginal=bindOriginal('purchase');
 }
 
 function rowDeleteButton(table,row){
@@ -1560,7 +1663,7 @@ $('#content').innerHTML=head(t('expensesTitle'),`<button class="btn primary" id=
    <div class="card"><div class="muted">${T('Vorsteuer','ضريبة المشتريات')}</div><div class="metric">${money(sum('tax'))}</div></div>
    <div class="card"><div class="muted">${T('Brutto','الإجمالي')}</div><div class="metric">${money(sum('total'))}</div></div>
  </div>`+
- table([t('date'),T('Empfänger','المستلم'),t('statement'),t('category'),T('Netto','الصافي'),T('USt','الضريبة'),T('Brutto','الإجمالي'),t('action')],rows.map(x=>{ const a=expenseAmounts(x); return [esc(x.date),esc(x.supplier_name||'—'),esc(x.note)+(x.receipt_number?' · '+esc(x.receipt_number):'')+(x.receipt_url?` <button class="btn small" onclick="viewReceipt('${esc(x.receipt_url)}')">📄</button>`:''),esc(x.category),money(a.net),(x.taxRate===undefined&&!a.tax)?'<span class="badge warn">?</span>':money(a.tax),money(a.total),
+ table([t('date'),T('Empfänger','المستلم'),t('statement'),t('category'),T('Netto','الصافي'),T('USt','الضريبة'),T('Brutto','الإجمالي'),t('action')],rows.map(x=>{ const a=expenseAmounts(x); return [esc(x.date),esc(x.supplier_name||'—'),esc(x.note)+(x.receipt_number?' · '+esc(x.receipt_number):'')+originalButton(x,'expenses')+(x.receipt_url?` <button class="btn small" onclick="viewReceipt('${esc(x.receipt_url)}')">📄</button>`:''),esc(x.category),money(a.net),(x.taxRate===undefined&&!a.tax)?'<span class="badge warn">?</span>':money(a.tax),money(a.total),
    canEditBooks()?`<button class="btn small" onclick="editExpense('${x.id}')">${t('edit')}</button> <button class="btn small bad" onclick="deleteExpense('${x.id}')">${t('deleteBtn')}</button>`:'']; }),'expenses');
  $('#add').onclick=()=>expenseModal();
 $('#scanExpense').onclick=scanExpenseDocument;
@@ -1594,6 +1697,7 @@ function expenseModal(existing){
     <div class="field"><label>${T('Zahlungsart','طريقة الدفع')}</label><select id="xPay">${[['bank',T('Überweisung / Lastschrift','تحويل بنكي')],['card',T('Karte','بطاقة')],['cash',T('Bar','نقداً')]].map(o=>`<option value="${o[0]}" ${(x.payment_method||'bank')===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select></div>
     <div class="field"><label>${T('Netto / Vorsteuer','الصافي / الضريبة')}</label><div class="hint" id="xSplit" style="padding-top:10px">—</div></div>
     ${x.receipt_url?`<div class="field span2"><button type="button" class="btn small" onclick="viewReceipt('${esc(x.receipt_url)}')">📄 ${T('Beleg ansehen','عرض الإيصال')}</button></div>`:''}
+    ${x.original?originalButton(x,'expenses'):originalField()}
     ${receiptField('xRc')}
   </div>`,async ()=>{
     const total=parseAmount($('#xTotal').value);
@@ -1603,6 +1707,8 @@ function expenseModal(existing){
     const sp=splitGross(total, Number($('#xRate').value));
     const o=Object.assign({}, x, {id:x.id||id('x'), companyId:x.companyId||session.company.id, date:$('#xDate').value.trim()||todayISO(), note, category:$('#xCat').value,
       supplier_name:$('#xSupp').value.trim(), receipt_number:$('#xNo').value.trim(), taxRate:Number($('#xRate').value), amount:sp.total, total_amount:sp.total, net_amount:sp.net, tax_amount:sp.tax, payment_method:$('#xPay').value});
+    await saveOriginal(o);
+    if(o.original) touch(o);
     const rf=getExpReceipt&&getExpReceipt();
     if(rf){ try{ $('#msave').disabled=true; o.receipt_url=await uploadReceipt(rf,'expense'); }catch(e){ $('#msave').disabled=false; return toast((t('errorGeneric')||'Fehler')+': '+(e.message||'')); } }
     if(existing){ const i=db.expenses.findIndex(e=>e.id===x.id); if(i>=0) db.expenses[i]=o; audit('expense.update',o.note+' '+o.total_amount); }
@@ -1612,6 +1718,7 @@ function expenseModal(existing){
   const getExpReceipt=bindReceiptField('xRc');
   const show=()=>{ const v=parseAmount($('#xTotal').value), sp=splitGross(v, Number($('#xRate').value)); if($('#xSplit')) $('#xSplit').textContent=money(sp.net)+' / '+money(sp.tax); };
   $('#xTotal').oninput=show; $('#xRate').onchange=show; show();
+  const saveOriginal=bindOriginal('expense',existing);
 }
    async function scanExpenseDocument(){
 modal(t('scanExp'),`

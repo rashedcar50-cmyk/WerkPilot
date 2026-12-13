@@ -130,6 +130,14 @@
         await copy(o,o.path,bytes,'text/plain',hash);
       }catch(e){ m.failed.push({path:o.path,kind:'picture'}); }
     }
+    const originals=[...(built.pack.purchases||[]),...(built.pack.expenses||[])].map(r=>r.original).filter(Boolean);
+    const expected=new Map();
+    for(const original of originals){
+      const ref=original.ref;
+      if(!m.files.some(f=>f.ref===ref) || !original.sha256 || (expected.has(ref) && expected.get(ref)!==original.sha256))
+        m.failed.push({path:ref,kind:'original'});
+      expected.set(ref,original.sha256);
+    }
     for(const f of m.files){
       const path=f.ref.slice(8);
       delete f.bytes;
@@ -138,7 +146,9 @@
         const dl=await sb.storage.from(BUCKET_RECEIPTS).download(path);
         if(dl.error || !dl.data) throw new Error('download');
         const bytes=new Uint8Array(await dl.data.arrayBuffer());
-        await copy(f,path,bytes,dl.data.type||'application/octet-stream',await sha256(bytes));
+        const hash=await sha256(bytes);
+        if(expected.has(f.ref) && expected.get(f.ref)!==hash) throw Error('original hash');
+        await copy(f,path,bytes,dl.data.type||'application/octet-stream',hash);
       }catch(e){ m.failed.push({path,kind:'receipt'}); }
     }
     m.filesCopied=m.failed.length===0;
