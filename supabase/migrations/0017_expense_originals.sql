@@ -73,6 +73,14 @@ begin
   end if;
   if tg_op='DELETE' then return old; end if;
   link := coalesce(new.metadata->>'cashOperation','');
+  -- The key of a draft stays until its withdrawal is settled: it may only go when that withdrawal was aborted, never
+  -- existed, or is the one this expense is being linked to.
+  if tg_op='UPDATE' and coalesce(old.metadata #>> '{cashPending,key}','')<>''
+     and (new.metadata #>> '{cashPending,key}' is distinct from old.metadata #>> '{cashPending,key}' or new.company_id is distinct from old.company_id)
+     and exists(select 1 from public.cash_operations c where c.company_id=old.company_id
+       and c.idempotency_key=old.metadata #>> '{cashPending,key}' and c.state<>'aborted' and c.id::text is distinct from link) then
+    raise exception 'The withdrawal of this draft is reserved or booked' using errcode='42501';
+  end if;
   if link<>'' and link is distinct from old_link then
     -- Lower case only: the unique index below compares text, so one withdrawal has exactly one spelling.
     if link !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
