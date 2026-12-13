@@ -17,9 +17,22 @@ $('#scanExpense').onclick=scanExpenseDocument;
 }
 // "1.234,50", "1234,5" and "1234.50" all mean the same amount.
 function parseAmount(v){ v=String(v==null?'':v).trim().replace(/[^\d.,-]/g,''); if(v.includes(',')) v=v.replace(/\./g,'').replace(',','.'); return Math.round((Number(v)||0)*100)/100; }
+// <expense-cash>
+// A cash expense paid out of the till is booked once as a withdrawal in the signed cash book. After that the
+// amount and the payment method are fixed. An old cash expense that is only being relabelled is left alone.
+function expenseCashPlan(old,next,cashOn,today){
+  const same=Math.abs(Number(old.total_amount)-Number(next.total_amount))<0.005;
+  if(old.cashOperation) return next.payment_method==='cash' && same?{}:{error:'booked'};
+  if(next.payment_method!=='cash' || !cashOn) return {};
+  if(old.id && old.payment_method==='cash' && same) return {};
+  return next.date===today?{book:true}:{error:'date'};
+}
+// </expense-cash>
 function editExpense(xid){ const x=db.expenses.find(e=>e.id===xid); if(x) expenseModal(x); }
 function deleteExpense(xid){
   const x=companyRows('expenses').find(e=>e.id===xid); if(!x || !canEditBooks()) return;
+  if(x.original) return toast(db.settings.uiLang==='ar'?'المصروف له مستند أصلي ولا يُحذف. استخدم الإلغاء مع سبب مؤرخ.':'Mit Originalbeleg: kann nicht gelöscht werden. Bitte mit datiertem Grund stornieren.');
+  if(x.cashOperation) return toast(db.settings.uiLang==='ar'?'هذه النفقة مسجلة في الصندوق ولا تُحذف. أنشئ قيد تصحيح في الصندوق.':'In der Kasse gebucht: kann nicht gelöscht werden. Bitte in der Kasse korrigieren.');
   askConfirm(t('deleteBtn')+': '+(x.note||''), money(expenseAmounts(x).total), ()=>{
     if(session?.company?.id!==x.companyId || !canEditBooks()) return;
     deleteExpenseCloud(x);
@@ -54,6 +67,19 @@ function expenseModal(existing){
     const sp=splitGross(total, Number($('#xRate').value));
     const o=Object.assign({}, x, {id:x.id||id('x'), companyId:x.companyId||session.company.id, date:$('#xDate').value.trim()||todayISO(), note, category:$('#xCat').value,
       supplier_name:$('#xSupp').value.trim(), receipt_number:$('#xNo').value.trim(), taxRate:Number($('#xRate').value), amount:sp.total, total_amount:sp.total, net_amount:sp.net, tax_amount:sp.tax, payment_method:$('#xPay').value});
+    const plan=expenseCashPlan(x,o,!!(W.cashStatus&&W.cashStatus().enabled),todayISO());
+    if(plan.error==='booked') return toast(T('Diese Barausgabe ist in der Kasse gebucht. Betrag und Zahlungsart sind gesperrt.','هذه النفقة النقدية مسجلة في الصندوق، ومبلغها وطريقة دفعها مقفلان.'));
+    if(plan.error==='date') return toast(T('Barausgaben aus der Kasse nur mit dem heutigen Datum buchen.','تُسجَّل النفقات النقدية من الصندوق بتاريخ اليوم فقط.'));
+    if(plan.book){
+      const book=W.cashBook&&W.cashBook();
+      if(!roleCan('cashbook') || !book || book.companyId!==o.companyId) return toast(T('Kasse nicht verfügbar. Barausgabe nicht gebucht.','الصندوق غير متاح. لم تُسجَّل النفقة النقدية.'));
+      const btn=$('#msave'); if(btn) btn.disabled=true;
+      try{
+        const entry=await WP.Cash.record(book,{type:'withdrawal',amount:o.total_amount,at:new Date().toISOString(),user:session.user.name,
+          note:'Barausgabe: '+note},WP.CashTse);
+        o.cashOperation=entry.operationId||('seq:'+entry.seq);
+      }catch(e){ if(btn) btn.disabled=false; return toast((e&&e.message)||'Kassenbuchung fehlgeschlagen'); }
+    }
     await saveOriginal(o);
     if(o.original) touch(o);
     const rf=getExpReceipt&&getExpReceipt();

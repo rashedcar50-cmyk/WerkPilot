@@ -49,6 +49,8 @@ Beide Werte zusammen aktualisieren. Bei Rotation aktive Function-Instanzen neu b
 
 Am sichersten sind getrennte Supabase-Projekte für Test und Produktion. In Produktion die Migrationen und Function prüfen, dann das LIVE-Paar der richtigen Organisation eintragen und die Schritte zur TSS- und Kassenanlage mit einer **neuen** TSS und neuen Client-IDs wiederholen. Den Trainingsbutton gibt es ausschließlich in TEST. In LIVE keine erfundenen Testumsätze buchen. Beim ersten echten Vorgang Signatur und Beleg kontrollieren.
 
+**Regel für Testbuchungen (Prüfung 13.12.2026):** Eine TEST-Signatur ist kein Steuernachweis. Die Function verweigert deshalb in TEST jede Buchung, die eine echte Rechnung ausgleicht (`TEST_INVOICE_REFUSED`). Vollständige Testläufe (Verkauf, Rückgabe, Einzahlung, Entnahme, Abschluss) gehören in ein **eigenes Test-Projekt**. Das kostenlose Supabase-Konto erlaubt zwei aktive Projekte.
+
 Falls dasselbe Projekt verwendet wird, zuerst mit den bisherigen TEST-Zugängen alle Testkassen stilllegen und die TEST-TSS deaktivieren. Erst dann das Paar wechseln. Keine Testumsätze in den Produktivbestand übernehmen. Historische Daten werden nicht automatisch gelöscht oder umklassifiziert. Bei einer Abweichung zwischen gespeicherter und gemeldeter Umgebung blockiert die Function. Zuerst die alte Zuordnung mit dem bisherigen Zugang abschließen.
 
 Für jeden neuen Werkstattkunden die interne ID und Mitgliedschaften prüfen, eigene fiskaly-Organisation und eigenes Secret-Paar einrichten und die Abnahme je Werkstatt wiederholen. Die Werkstatt verwaltet PIN und PUK selbst. Keine Zugangsdaten einer anderen Werkstatt weitergeben oder wiederverwenden.

@@ -23,6 +23,10 @@ No workshop, membership, user or sample rows are seeded. Existing membership pro
 | 0011_mark_issued_invoice.sql | Requires 0001 invoices and the 0002 billing helper. The RPC accepts the 0010 mark list and updates existing metadata in place. |
 | 0012_original_invoices.sql | Requires 0001 purchases and expenses plus the 0007 receipts bucket. Adds separate original_invoice JSONB references and allows application/xml alongside existing MIME types. |
 | 0013_consume_repair_stock.sql | Requires 0001 repairs.parts (JSON array in text), inventory.qty, inventory.updated_at and 0002 workshop and stock RLS rights. Install before enabling the updated stock controls. The invoker RPC locks the repair and stock rows. A trigger rejects updates that discard booked part occurrences. |
+| 0014_invoice_originals.sql | Requires 0001, 0002, 0012. Guard on purchases with an original document, table issued_invoice_xml (one frozen XML per invoice number). Applied to production 13.12.2026. |
+| 0015_server_cash_payments.sql | Requires 0001..0014. Cash registers, cash operations, fiscal transactions, payment ledger and the wp_cash_* / wp_post_payment RPCs. One atomic cutover, back up first. Applied to production 13.12.2026. |
+| 0016_fiskaly.sql | Requires 0015. fiscal_config, fiscal_clients, schema wp_edge (keep it out of the exposed schemas). Applied to production 13.12.2026. |
+| 0017_expense_originals.sql | Requires 0012 and 0014. Same original-document guard for expenses. Not applied yet. |
 
 ## Upgrading an existing workshop
 

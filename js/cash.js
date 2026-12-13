@@ -688,6 +688,8 @@
       const abort=btn.dataset.abort!==undefined;
       const reason=abort?W.prompt('Grund des Abbruchs'):'';
       if(abort && !reason?.trim()) return;
+      // A reserved number does not prove that money changed hands. Only the cashier can say so.
+      if(!abort && !W.confirm('Wurde der Betrag tatsächlich bar entgegengenommen bzw. ausgezahlt? Nur dann abgleichen. Sonst abbrechen.')) return;
       try{ await resolve(b,b.pending[btn.dataset.abort??btn.dataset.resolve],WP.CashTse,abort?'abort':'reconcile',reason); }
       catch(e){ toast(e.message); }
       cashPage();
