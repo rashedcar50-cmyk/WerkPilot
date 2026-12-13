@@ -28,23 +28,25 @@
   }
 
   // ---- Rows ----
-  // totalsOf(lines, discount) -> {net, vat, vat19s, vat7s, total}: the invoice calculation of the app.
+  // totalsOf(lines, discount, defaultRate) -> {net, vat, taxRows, total}: the invoice calculation of the app.
   function salesRows(invoices, p, totalsOf, customerName){
     // Drafts and discarded drafts are not issued; an invoice counts in the period of its Leistungsdatum.
     return (invoices||[]).filter(function(x){ return x.lifecycle!=='draft' && x.lifecycle!=='void' && inPeriod(x.serviceDate||x.date, p); }).map(function(x){
-      var net, vat19=0, vat7=0, vat, total, net19=0, net7=0;
+      var net, vat19=0, vat7=0, vat, total, net19=0, net7=0, net0=0;
       if(x.lines && x.lines.length && typeof totalsOf==='function'){
-        var c=totalsOf(x.lines, x.discount); net=c.net; vat19=c.vat19s||0; vat7=c.vat7s||0; vat=c.vat; total=c.total;
-        // Net per VAT rate (the base ELSTER asks for), with the invoice discount spread over the lines.
-        var raw=0, r19=0, r7=0;
-        x.lines.forEach(function(l){ var s=Number(l.qty||1)*Number(l.price||0), tx=(l.tax===undefined||l.tax===null||l.tax==='')?((x.tax===undefined||x.tax===null||x.tax==='')?19:Number(x.tax)):Number(l.tax); raw+=s; if(tx===19) r19+=s; else if(tx===7) r7+=s; });
-        var f=raw!==0?net/raw:1; net19=r19*f; net7=r7*f;
+        var c=totalsOf(x.lines,x.discount,x.tax);
+        net=c.net; vat=c.vat; total=c.total;
+        c.taxRows.forEach(function(t){
+          if(t.rate===19){ net19=t.basis; vat19=t.tax; }
+          if(t.rate===7){ net7=t.basis; vat7=t.tax; }
+          if(t.rate===0) net0=t.basis;
+        });
       } else {
         total=Number(x.total||0); var rate=Number(x.tax==null?19:x.tax);
-        net=r2(total/(1+rate/100)); vat=r2(total-net); if(rate===19){ vat19=vat; net19=net; } else if(rate===7){ vat7=vat; net7=net; }
+        net=r2(total/(1+rate/100)); vat=r2(total-net); if(rate===19){ vat19=vat; net19=net; } else if(rate===7){ vat7=vat; net7=net; } else if(rate===0) net0=net;
       }
       return {id:x.id, date:String(x.date||'').slice(0,10), service:String(x.serviceDate||x.date||'').slice(0,10), number:x.number||'', type:x.type||'', customer:customerName?customerName(x):'',
-        net:r2(net), net19:r2(net19), net7:r2(net7), vat19:r2(vat19), vat7:r2(vat7), vat:r2(vat), total:r2(total), payment:x.payment||'', paid:!!x.paid||['cash','card'].indexOf(x.payment)>=0,
+        net:r2(net), net0:net0, vat0:0, net19:r2(net19), net7:r2(net7), vat19:r2(vat19), vat7:r2(vat7), vat:r2(vat), total:r2(total), payment:x.payment||'', paid:!!x.paid||['cash','card'].indexOf(x.payment)>=0,
         storno:x.status==='storno'||!!x.stornoOf, stornoOf:x.stornoOfNumber||''};
     }).sort(function(a,b){ return (a.date+a.number).localeCompare(b.date+b.number); });
   }

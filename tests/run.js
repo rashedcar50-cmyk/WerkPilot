@@ -659,12 +659,14 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     vm.createContext(rowSandbox);
     vm.runInContext(fs.readFileSync(path.join(root,'js/core.js'),'utf8'), rowSandbox);
     vm.runInContext(`db={invoices:[]}; session={company:{id:'de'}}; this.db=db; this.session=session;`, rowSandbox);
-    const insertResult=rowSandbox.upsertRow('invoices', {id:'i1', number:'N1', companyId:'de', updatedAt:'2026-01-01T00:00:00.000Z', total:10});
+    const insertResult=rowSandbox.upsertRow('invoices', {id:'i1', number:'N1', lifecycle:'draft', companyId:'de', updatedAt:'2026-01-01T00:00:00.000Z', total:10});
     assert(insertResult===null, 'a brand-new record (no existing match) returns null -- nothing to repush, it was just inserted');
-    const cloudWinsResult=rowSandbox.upsertRow('invoices', {id:'i1cloud', number:'N1', companyId:'de', updatedAt:'2026-01-02T00:00:00.000Z', total:20});
+    const cloudWinsResult=rowSandbox.upsertRow('invoices', {id:'i1cloud', number:'N1', lifecycle:'draft', companyId:'de', updatedAt:'2026-01-02T00:00:00.000Z', total:20});
     assert(cloudWinsResult===null, 'when the INCOMING (cloud) record is newer, upsertRow returns null -- the cloud is already correct, nothing to push back');
-    const localWinsResult=rowSandbox.upsertRow('invoices', {id:'i1cloud2', number:'N1', companyId:'de', updatedAt:'2026-01-01T12:00:00.000Z', total:30});
-    assert(localWinsResult && localWinsResult.total===20, 'PROOF OF FIX: when LOCAL is newer than this incoming (stale) cloud copy, upsertRow returns the winning local-dominant record so the caller can push it back');
+    // A real local draft edit since the last pull. Issued invoices cannot be edited by a merge.
+    Object.assign(rowSandbox.db.invoices[0],{total:25,updatedAt:'2026-01-03T00:00:00.000Z'});
+    const localWinsResult=rowSandbox.upsertRow('invoices', {id:'i1cloud2', number:'N1', lifecycle:'draft', companyId:'de', updatedAt:'2026-01-01T12:00:00.000Z', total:30});
+    assert(localWinsResult && localWinsResult.total===25, 'PROOF OF FIX: when LOCAL is newer than this incoming (stale) cloud copy, upsertRow returns the winning local-dominant record so the caller can push it back');
   }
 
   // --- Login-unification (2026-11-13): completeLogin no longer records a
@@ -2147,7 +2149,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.77\.9'/.test(ih) && /supplier-orders\.js\?v=1\.77\.9/.test(ih) && /baymeister-v1\.77\.9/.test(sw) && /supplier-orders\.js\?v=1\.77\.9/.test(sw),'version 1.77.9 in index and service worker');
+  assert(/CUR='1\.77\.10'/.test(ih) && /supplier-orders\.js\?v=1\.77\.10/.test(ih) && /baymeister-v1\.77\.10/.test(sw) && /supplier-orders\.js\?v=1\.77\.10/.test(sw),'version 1.77.10 in index and service worker');
 }
 // ---- Shop control page (1.70.2): owner only, nothing for workshops ----
 {
@@ -2167,7 +2169,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8'), appS=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
   assert(/if\(section==='shopAdmin'\) return false;/.test(look) && /isDev\(\)\?\[[^\n]*\['shopAdmin'/.test(appS),'only the developer role sees and may open the shop page');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/shop-admin\.js\?v=1\.77\.9/.test(ih) && /shop-admin\.js\?v=1\.77\.9/.test(sw) && /baymeister-v1\.77\.9/.test(sw),'shop page loaded and cached with version 1.77.9');
+  assert(/shop-admin\.js\?v=1\.77\.10/.test(ih) && /shop-admin\.js\?v=1\.77\.10/.test(sw) && /baymeister-v1\.77\.10/.test(sw),'shop page loaded and cached with version 1.77.10');
 }
 // ---- Shop documents (1.70.2): invoice with VAT per rate, delivery note without prices or supplier prefixes ----
 {
@@ -2194,7 +2196,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const adm=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
   assert(/action:'invoice'/.test(adm) && /WP\.ShopDocs\.delivery\(o\)/.test(adm) && /action:'return_open'/.test(adm) && /action:'refund'/.test(adm),'shop page offers invoice, delivery note, return and refund');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('shop-docs.js?v=1.77.9')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.77\.9/.test(sw),'documents module loaded before the shop page, version 1.77.9');
+  assert(ih.indexOf('shop-docs.js?v=1.77.10')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.77\.10/.test(sw),'documents module loaded before the shop page, version 1.77.10');
 }
 // ---- partslink24 vehicle data (1.76.0, owner 10.12.2026) ----
 {
@@ -2268,7 +2270,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/new\.created_by := old\.created_by/.test(sq) && /new\.updated_by := auth\.uid\(\)/.test(sq), 'database: every record keeps who created and who last changed it');
   assert(/drop policy if exists "wp_companies_all" on public\.companies/.test(sq), 'database: the open legacy policy on companies is removed');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/js\/staff\.js\?v=1\.77\.9/.test(ih) && /js\/staff\.js\?v=1\.77\.9/.test(sw), 'staff module loaded and cached');
+  assert(/js\/staff\.js\?v=1\.77\.10/.test(ih) && /js\/staff\.js\?v=1\.77\.10/.test(sw), 'staff module loaded and cached');
   const inv=fs.readFileSync(path.join(root,'supabase/auth-templates/invite.html'),'utf8');
   assert(/\{\{ if \.Data\.staffName \}\}/.test(inv) && /\{\{ else \}\}/.test(inv) && /\{\{ end \}\}/.test(inv), 'invitation mail: own text for a staff login');
   const st=fs.readFileSync(path.join(root,'js/staff.js'),'utf8');
@@ -2382,7 +2384,9 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   { const TB=require(path.join(root,'js/tax-book.js')), cl=fs.readFileSync(path.join(root,'js/cloud.js'),'utf8'), lk=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
     const p=TB.period('2026-12'), q=TB.period('2026-Q4'), y=TB.period('2026');
     assert(p.from==='2026-12-01'&&p.to==='2026-12-31'&&q.from==='2026-10-01'&&q.to==='2026-12-31'&&y.to==='2026-12-31'&&TB.period('2026-02').to==='2026-02-28'&&TB.period('x')===null&&TB.inPeriod('2026-12-31T23:00',p)&&!TB.inPeriod('2027-01-01',p),'tax periods: month, quarter, year');
-    const totals=(lines)=>{ const net=lines.reduce((a,l)=>a+l.qty*l.price,0), v19=lines.filter(l=>l.tax===19).reduce((a,l)=>a+l.qty*l.price*0.19,0), v7=lines.filter(l=>l.tax===7).reduce((a,l)=>a+l.qty*l.price*0.07,0); return {net,vat19s:v19,vat7s:v7,vat:v19+v7,total:net+v19+v7}; };
+    const calculations={window:{}};
+    vm.runInNewContext(invp,calculations);
+    const totals=calculations.computeInvoiceTotals;
     const inv=[{id:'i1',date:'2026-12-02',number:'RE-DE-2026-0001',lines:[{qty:1,price:100,tax:19},{qty:2,price:50,tax:7}],payment:'cash'},{id:'i2',date:'2026-12-03',number:'RE-DE-2026-0003',total:119,tax:19},{id:'i0',date:'2026-11-30',number:'RE-DE-2026-0000',total:50}];
     const sales=TB.salesRows(inv,p,totals,()=> 'Kunde'), pur=TB.purchaseRows([{date:'2026-12-05',supplier:'L',invoice_number:'E1',total_amount:119,tax_amount:19,subtotal:100,receipt_url:'u'},{date:'2026-12-06',supplier:'M',total_amount:50,subtotal:50,tax_amount:0}],p), ex=TB.expenseRows([{date:'2026-12-01',note:'Miete',amount:595,total_amount:595,net_amount:500,tax_amount:95,taxRate:19,receipt_number:'B1'},{date:'2026-12-02',note:'Alt',amount:20}],p);
     const cash=TB.cashRows({entries:[{seq:1,type:'sale',amount:226,at:'2026-12-02T10:00:00Z',invoiceNumber:'RE-DE-2026-0001'},{seq:2,type:'withdrawal',amount:-20,at:'2026-12-02T12:00:00Z',note:'Porto'}]},p), s=TB.summary(sales,pur,ex,cash);
@@ -2394,7 +2398,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     { const src=fs.readFileSync(path.join(root,'js/tax-book.js'),'utf8'); assert(/\{taxLegalForm:prof\.taxLegalForm\|\|'', taxVaPeriod:prof\.taxVaPeriod\|\|'', taxMethod:prof\.taxMethod\|\|''\}/.test(src),'the page checks with the tax set-up the workshop chose'); }
     const el=TB.elster(s);
     assert(s.salesNet19===200 && s.salesNet7===100 && el.kz81===200 && el.kz86===100 && el.kz66===114 && el.ust===45 && el.kz83===-69 && el.other===0,'ELSTER values: Kz 81/86 net by rate in full euros, Kz 66 input VAT, Kz 83 as ELSTER calculates');
-    const disc=TB.salesRows([{id:'d',date:'2026-12-04',number:'X1',discount:10,lines:[{qty:1,price:100.99,tax:19}]}],p,(l,dc)=>({net:100.99-dc,vat19s:Math.round((100.99-dc)*19)/100,vat7s:0,vat:Math.round((100.99-dc)*19)/100,total:0}),()=> '');
+    const disc=TB.salesRows([{id:'d',date:'2026-12-04',number:'X1',discount:10,lines:[{qty:1,price:100.99,tax:19}]}],p,totals,()=> '');
     const el2=TB.elster(TB.summary(disc,[],[],[]));
     assert(disc[0].net19===90.99 && el2.kz81===90 && el2.ust===17.1,'a discount lowers the base; ELSTER drops the cents of Kz 81');
     const ch=TB.checks({workshop:{},allInvoices:inv,sales,purchases:pur,expenses:ex,cashEnabled:false}), codes=ch.map(c=>c.code);
@@ -2478,6 +2482,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   // E-Rechnung (EN 16931, CII) -- owner 29.11.2026
   {
     const esb={window:{}, console}; esb.window.window=esb.window; vm.createContext(esb);
+    vm.runInContext(invp,esb);
     vm.runInContext('var window=this.window;'+fs.readFileSync(path.join(root,'js/e-invoice.js'),'utf8'), esb);
     const E=esb.window.WP.EInvoice;
     const seller={name:'Muster Werkstatt GmbH', address:'Hauptweg 12, 21493 Musterstadt', taxId:'DE123456789', iban:'DE00 0000 0000 0000 0000 00', accountHolder:'Muster Werkstatt GmbH'};
@@ -2505,7 +2510,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
     assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
     const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-    assert(/js\/e-invoice\.js\?v=1\.77\.9/.test(ih2) && /js\/e-invoice\.js\?v=1\.77\.9/.test(sw2), 'the e-invoice module is loaded and cached');
+    assert(/js\/e-invoice\.js\?v=1\.77\.10/.test(ih2) && /js\/e-invoice\.js\?v=1\.77\.10/.test(sw2), 'the e-invoice module is loaded and cached');
   }
   // Cash book with TSE connector -- owner 29.11.2026
   {
@@ -2567,7 +2572,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/setInterval\(function\(\)\{ try\{ W\.cashAutoClose\(\)/.test(cashSrc) && /WP\.pages\.cashbook=cashPage/.test(cashSrc) && /\['cashbook', 'Kassenbuch'\]/.test(fs.readFileSync(path.join(root,'js/app.js'),'utf8')), 'the app checks the 23:00 closing every minute and has a cash book page');
     assert(/\.from\('cash_entries'\)\.insert/.test(cashSrc) && !/\.from\('cash_entries'\)\.(update|delete|upsert)/.test(cashSrc) && !/\.from\('cash_closings'\)\.(update|delete|upsert)/.test(cashSrc), 'the cloud copy of the cash book is insert only');
     const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
-    assert(/js\/cash\.js\?v=1\.77\.9/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
+    assert(/js\/cash\.js\?v=1\.77\.10/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
   }
   {
     const appSrcT=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
@@ -2617,7 +2622,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const pr=TB.purchaseRows([k], TB.period('2026-12'));
   assert(pr.length===1 && pr[0].total===-23.8 && pr[0].vat===-3.8 && pr[0].vatKnown, 'a correction reduces purchases and input VAT in the tax book');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('teiltool-belege.js?v=1.77.9')>ih.indexOf('shop-docs.js') && /teiltool-belege\.js\?v=1\.77\.9/.test(sw), 'module loaded after the documents and cached');
+  assert(ih.indexOf('teiltool-belege.js?v=1.77.10')>ih.indexOf('shop-docs.js') && /teiltool-belege\.js\?v=1\.77\.10/.test(sw), 'module loaded after the documents and cached');
 }
 // ---- Invitation / new password links (1.70.2, owner 04.12.2026): straight to "Passwort festlegen" ----
 {
@@ -2643,10 +2648,10 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(code, 'version guard script found');
   const run=(search,hash)=>{ let to=null; const sb={location:{pathname:'/',search,hash,replace:u=>{to=u;}}, localStorage:{getItem:()=>null,setItem:()=>{}}}; vm.createContext(sb); vm.runInContext(code,sb); return to; };
   const u=run('?th=pkce_abcdef0123456789&type=invite','');
-  assert(u==='/?v=1.77.9&th=pkce_abcdef0123456789&type=invite', 'the invitation link keeps its token through the version reload: '+u);
-  assert(run('?v=1.70.0&th=pkce_abcdef0123456789&type=recovery','')==='/?v=1.77.9&th=pkce_abcdef0123456789&type=recovery', 'a new-password link keeps its token and the old version number is replaced');
-  assert(run('?v=1.77.9&th=x&type=invite','')===null, 'no reload loop on the current version');
-  assert(run('','#x')==='/?v=1.77.9#x', 'plain reload unchanged');
+  assert(u==='/?v=1.77.10&th=pkce_abcdef0123456789&type=invite', 'the invitation link keeps its token through the version reload: '+u);
+  assert(run('?v=1.70.0&th=pkce_abcdef0123456789&type=recovery','')==='/?v=1.77.10&th=pkce_abcdef0123456789&type=recovery', 'a new-password link keeps its token and the old version number is replaced');
+  assert(run('?v=1.77.10&th=x&type=invite','')===null, 'no reload loop on the current version');
+  assert(run('','#x')==='/?v=1.77.10#x', 'plain reload unchanged');
 }
 // ---- German page name (1.76.2, owner 10.12.2026) ----
 {
@@ -2703,7 +2708,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/function employees\(\)\{\n if\(window\.WP&&WP\.Team\) return WP\.Team\.page\(\);/.test(ap) && /function auditPage\(\)\{\n if\(window\.WP&&WP\.Activity&&typeof isWorkshopOwner==='function'&&isWorkshopOwner\(\)\) return WP\.Activity\.page\(\);/.test(ap), 'activity: owner sees the cloud log; employees page from the cloud');
   assert(/try\{ if\(WP\.Activity\) await WP\.Activity\.flush\(\); \}catch\(e\)\{\} try\{ await WP\.CloudAuth\.signOutCloud\(\)/.test(ap), 'activity: sign-out is sent before the session ends');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('js/activity.js?v=1.77.9')>ih.indexOf('js/print.js') && ih.indexOf('js/activity.js')>ih.indexOf('js/core.js') && ih.indexOf('js/team.js?v=1.77.9')>0 && /activity\.js\?v=1\.77\.9/.test(sw) && /team\.js\?v=1\.77\.9/.test(sw), 'activity/team loaded after core and print, cached');
+  assert(ih.indexOf('js/activity.js?v=1.77.10')>ih.indexOf('js/print.js') && ih.indexOf('js/activity.js')>ih.indexOf('js/core.js') && ih.indexOf('js/team.js?v=1.77.10')>0 && /activity\.js\?v=1\.77\.10/.test(sw) && /team\.js\?v=1\.77\.10/.test(sw), 'activity/team loaded after core and print, cached');
   const sql=fs.readFileSync(path.join(root,'supabase/activity/migration-activity.sql'),'utf8');
   assert(/revoke update, delete, truncate on public\.wp_activity from authenticated;/.test(sql) && /new\.user_id := auth\.uid\(\);/.test(sql) && /with check \(public\.wp_member_role\(company_id\) is not null and source = 'app'\)/.test(sql), 'activity: nobody changes or deletes entries; the server sets who did it; the app cannot pose as the database');
   assert(/using \(public\.wp_staff_can\(company_id, 'admin'\)\)/.test(sql) && /'accountant' then p_area in \('books','purchase','billing_read','cash_read','profile_read','staff_read'\)/.test(sql), 'activity: only the owner reads the log; the accountant reads employees and hours');
@@ -2717,7 +2722,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/id:'u-'\+m\.userId, name:m\.name\|\|m\.email\|\|'', email:m\.email\|\|'', job:roleName\(m\.role\), user_id:m\.userId, active:true/.test(st) && /onConflict:'company_id,id'/.test(st), 'staff: activating creates one linked employee per login (repeat-safe)');
   assert(/state\.linked\[m\.userId\]\?`<span class="status ok">✓ \$\{L\('stTimeOn'\)\}/.test(st), 'staff: an activated login shows "Arbeitszeit aktiv" instead of the button');
 }
-// ---- Opening the app = "Kommen", sign-out = "Gehen"; "Aktivitäten" next to each name (1.77.9, owner 10.12.2026) ----
+// ---- Opening the app = "Kommen", sign-out = "Gehen"; "Aktivitäten" next to each name (1.77.10, owner 10.12.2026) ----
 {
   const sb={window:{}, console}; vm.createContext(sb);
   vm.runInContext(fs.readFileSync(path.join(root,'js/team.js'),'utf8'), sb);

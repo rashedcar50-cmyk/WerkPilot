@@ -59,38 +59,24 @@
     if(!B.name) errors.push('Kunde: Name fehlt');
     if(!B.street || !B.zip || !B.city) errors.push('Kunde: Anschrift unvollständig (Straße, PLZ, Ort)');
 
-    var lines=(inv.lines||[]).filter(function(l){ return l && (l.name||l.sku||Number(l.price)); }).map(function(l,i){
-      var qty=sign*Number(l.qty===undefined||l.qty===''?1:l.qty), price=Number(l.price||0);
-      var rate=Number(l.tax===undefined||l.tax===''?(inv.tax||19):l.tax);
+    var source=(inv.lines||[]).filter(function(l){ return l && (l.name||l.sku||Number(l.price)); });
+    // CII type 381 uses positive amounts. Change signs only at this serialization boundary.
+    var totals=W.computeInvoiceTotals(source,inv.discount,inv.tax);
+    var lines=source.map(function(l,i){
+      var qty=sign*Number(l.qty==null||l.qty===''?1:l.qty), price=Number(l.price||0);
       if(price<0) errors.push('Position '+(i+1)+': negativer Einzelpreis');
-      return {id:i+1, sku:String(l.sku||l.number||''), name:String(l.name||l.desc||'Position '+(i+1)), qty:qty, price:price, rate:rate,
-              unit:isLabor(l)?'HUR':'C62', net:r2(qty*price)};
+      return {id:i+1, sku:String(l.sku||l.number||''), name:String(l.name||l.desc||'Position '+(i+1)), qty:qty, price:price, rate:totals.lineRows[i].rate,
+              unit:isLabor(l)?'HUR':'C62', net:sign*totals.lineRows[i].net};
     });
     if(!lines.length) errors.push('Keine Positionen');
-
-    // Totals the way EN 16931 wants them: per VAT rate, discount as document level allowance.
-    var rates={}, lineTotal=0;
-    lines.forEach(function(l){ rates[l.rate]=r2((rates[l.rate]||0)+l.net); lineTotal=r2(lineTotal+l.net); });
-    var disc=r2(sign*Number(inv.discount||0));
-    if(disc<0) errors.push('Negativer Rabatt');
-    var keys=Object.keys(rates).map(Number).sort(function(a,b){ return b-a; });
-    var allowances=[], left=disc;
-    if(disc>0 && lineTotal>0){
-      keys.forEach(function(k,i){
-        var part = i===keys.length-1 ? left : r2(disc*rates[k]/lineTotal);
-        left=r2(left-part);
-        if(part>0) allowances.push({rate:k, amount:part});
-      });
-    }
-    var taxRows=keys.map(function(k){
-      var al=(allowances.filter(function(a){ return a.rate===k; })[0]||{amount:0}).amount;
-      var basis=r2(rates[k]-al);
-      return {rate:k, basis:basis, tax:r2(basis*k/100), cat:k>0?'S':'Z'};
+    var lineTotal=sign*totals.lineTotal, allowanceTotal=sign*totals.allowanceTotal;
+    var taxBasis=sign*totals.net, taxTotal=sign*totals.vat, grand=sign*totals.total;
+    if(allowanceTotal<0) errors.push('Negativer Rabatt');
+    var allowances=[];
+    var taxRows=totals.taxRows.map(function(t){
+      if(t.allowance) allowances.push({rate:t.rate,amount:sign*t.allowance});
+      return {rate:t.rate,basis:sign*t.basis,tax:sign*t.tax,cat:t.rate>0?'S':'Z'};
     });
-    var allowanceTotal=r2(allowances.reduce(function(s,a){ return s+a.amount; },0));
-    var taxBasis=r2(lineTotal-allowanceTotal);
-    var taxTotal=r2(taxRows.reduce(function(s,t){ return s+t.tax; },0));
-    var grand=r2(taxBasis+taxTotal);
     var printed = opts.printedTotal===undefined ? undefined : r2(sign*Number(opts.printedTotal));
     if(printed!==undefined && Math.abs(printed-grand)>0.004)
       errors.push('Summe der E-Rechnung ('+amt(grand)+') weicht von der gedruckten Rechnung ('+amt(printed)+') ab');
