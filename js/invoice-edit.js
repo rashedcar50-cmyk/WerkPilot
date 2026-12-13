@@ -441,7 +441,15 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       }
       // Issued from a repair order: link it and book the parts out of stock
       // (once -- consumePartsFromRepair skips parts already booked).
-      if((!existing||wasDraft) && obj.repairId){ const rr=db.repairs.find(x=>x.id===obj.repairId); if(rr){ rr.invoiceId=obj.id; delete rr.noInvoiceReason; try{ consumePartsFromRepair(rr); }catch(e){} } }
+      if((!existing||wasDraft) && obj.repairId){
+        const rr=db.repairs.find(x=>x.companyId===obj.companyId && x.id===obj.repairId);
+        if(rr){
+          rr.invoiceId=obj.id; delete rr.noInvoiceReason;
+          consumePartsFromRepair(rr).then(ok=>{
+            if(!ok) toast('Lagerbuchung nicht bestätigt. Bitte synchronisieren und im Auftrag prüfen.');
+          });
+        }
+      }
       archiveBeleg(obj);
       save(); closeModal(); render();
       if(obj.payment==='cash') toast(arUi?'الفاتورة مفتوحة. سجّل النقد من الدفعات عبر TSE.':'Rechnung offen. Barzahlung unter Zahlungen mit TSE buchen.');

@@ -112,6 +112,7 @@ function repairDesk(rid){
     <button class="btn primary" id="addStock">${t('issue')}</button>
   </div>
   <p>${(r.parts||[]).map(p=>esc(dLabel(p.name))+' × '+(p.qty||1)+' — '+money(p.price)+(p.consumed?' ✓':'')).join('<br>')||'-'}</p>
+  ${r.invoiceId && (r.parts||[]).some(p=>!p.consumed)?'<button id="retryStock" class="btn">Lagerbuchung wiederholen</button>':''}
   <p>${t('labor')}: ${money(repairLaborTotal(r))} · ${t('parts')}: ${money(repairPartsTotal(r))}</p>
   <h3>${t('photosBA')}</h3>
   <div class="form-grid">
@@ -140,16 +141,22 @@ function repairDesk(rid){
    if(v){ v.km=Number(r.km||0); upsertVehicleCloud(v); }
    upsertRepairCloud(r); save(); toast(t('kmSaved')); render();
  };
+ const retry=$('#retryStock');
+ if(retry) retry.onclick=async()=>{
+   if(!await consumePartsFromRepair(r)) return toast('Lagerbuchung nicht bestätigt. Bitte synchronisieren und Bestand prüfen.');
+   render();
+ };
  const add=$('#addStock');
- if(add) add.onclick=()=>{
-   const item=db.inventory.find(x=>x.id===$('#stockPick').value);
+ if(add) add.onclick=async()=>{
+   const item=db.inventory.find(x=>x.companyId===r.companyId && x.id===$('#stockPick').value);
    if(!item) return toast(t('noStockItem'));
    const qty=Number($('#stockQty').value||1);
    if(Number(item.qty||0)<qty) return toast(t('qtyLow'));
-   r.parts=r.parts||[];
-   r.parts.push({sku:item.sku,name:item.name,qty,price:Number(item.sell||item.buy||0),consumed:true});
-   item.qty=Number(item.qty||0)-qty;
-   upsertInventoryCloud(item); upsertRepairCloud(r); save(); audit('repair.part', item.name); render();
+   add.disabled=true;
+   const ok=await consumePartsFromRepair(r,{sku:item.sku,name:item.name,qty,price:Number(item.sell||item.buy||0)},item);
+   add.disabled=false;
+   if(!ok) return toast('Lagerbuchung nicht bestätigt. Bitte synchronisieren und Bestand prüfen.');
+   audit('repair.part', item.name); render();
  };
 }
 window.addRepairPhoto=async function(rid,kind,input){
@@ -218,11 +225,19 @@ function repairModal(existing){
     const [sku,name,qty,price]=l.split('|');
     return {sku:(sku||'').trim(), name:(name||sku||'').trim(), qty:Number(qty||1), price:Number(price||0)};
   });
+  // The text editor omits the stock marker. Match each booked occurrence once,
+  // even when identical lines are reordered or only prices change.
+  for(const old of (r.parts||[]).filter(p=>p.consumed)){
+    const line=parsedParts.find(p=>!p.consumed && p.qty===Number(old.qty) &&
+      (old.sku?p.sku===old.sku:!p.sku && p.name===old.name));
+    if(!line) return toast('Bereits gebuchte Lagerpositionen dürfen nicht entfernt oder geändert werden.');
+    line.consumed=true;
+  }
   const obj={
     id:r.id||id('r'), cloudId:r.cloudId, companyId:session.company.id, vehicleId:$('#rv').value,
     complaint:$('#rc').value, description:$('#rd').value,
     jobs:$('#rjobs').value.split('\n').map(x=>x.trim()).filter(Boolean),
-    parts:parsedParts, tech:$('#rt').value, hours:$('#rh').value,
+    parts:parsedParts, invoiceId:r.invoiceId, tech:$('#rt').value, hours:$('#rh').value,
     status:$('#rs').value, km:$('#rkm').value, fuel:$('#rfuel').value,
     photos:r.photos||[], date:r.date||todayISO(), number:r.number||nextAuftragNumber()
   };

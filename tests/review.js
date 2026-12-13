@@ -10,6 +10,88 @@ module.exports=async function(assert, root){
   }
   const fn=(src,name)=>{ const m=src.match(new RegExp('function '+name+'\\([^)]*\\)\\{[\\s\\S]*?\\n\\}')); return m?m[0]:''; };
 
+  // Residuals after 1.77.15. Only synthetic workshop data and simulated services.
+  {
+    const inv={id:'i',companyId:'a',number:'RE-A',cloudId:1,total:100,lines:[]};
+    const s={db:{invoices:[inv]},workshop:()=>({}),save(){},audit(){},todayISO:()=>'',t:x=>x,id:x=>x,
+      supabaseClient:{},WP:{Numbers:{uuid:()=>1,cancelOnServer:async()=>({code:'UNAVAILABLE'})}}};
+    s.window=s; vm.createContext(s); vm.runInContext(read('js/invoice-lifecycle.js'),s);
+    const result=await s.stornoInvoice('i');
+    assert(result.error==='OFFLINE' && s.db.invoices.length===1 && !inv.status && !s.db.journal,
+      'P1-05: missing cancellation RPC never books a local ST');
+    vm.runInContext(read('js/payments.js')+ ';\n'+read('js/backup.js'),s);
+    const snap={...inv,status:'storno',payments:[{id:'one',amount:20}],updatedAt:'2026-01-01'};
+    const links={replacedBy:'RE-B',replacedById:'b',replaces:'old',replacesNumber:'RE-OLD'};
+    Object.assign(inv,snap,links,{updatedAt:'2026-02-01',payments:[...snap.payments,{id:'two',amount:40},{id:'refund',amount:-10}]});
+    s.db.purchases=[{id:'same',companyId:'b'}];
+    s.WP.Backup.apply(s.db,'a',{invoices:[snap],purchases:[{id:'same',companyId:'a'}]});
+    const restored=s.db.invoices[0];
+    assert(restored.payments.length===3 && restored.paidAmount===50 && restored.openAmount===0 &&
+      Object.keys(links).every(k=>restored[k]===links[k]),'P0-07: cancelled snapshot retains later payments, refunds and both link directions');
+    assert(s.db.purchases.length===2 && s.db.purchases.some(p=>p.companyId==='b'),'P0-02: equal purchase IDs in two workshops survive restore');
+  }
+  {
+    const s={session:{company:{id:'a'}},db:{purchases:[],settings:{}},document:{},save(){},AbortController,setTimeout,clearTimeout,
+      supabaseClient:{auth:{getSession:async()=>({data:{session:{access_token:'test'}}})}}};
+    let order=0;
+    s.fetch=async()=>({ok:true,json:async()=>({orders:[{id:String(++order),invoice:{nr:'N'+order}}]})});
+    s.window=s; vm.createContext(s); vm.runInContext(read('js/teiltool-belege.js'),s);
+    await s.WP.TeiltoolBelege.sync(true); s.session.company={id:'b'}; await s.WP.TeiltoolBelege.sync(true);
+    assert(order===2 && s.db.purchases[1]?.invoice_number==='N2','P1-16: workshop B never books A’s cached orders');
+    let release;
+    s.session.company={id:'c'}; s.fetch=()=>new Promise(resolve=>{ release=resolve; });
+    const slow=s.WP.TeiltoolBelege.sync(true); await new Promise(resolve=>setImmediate(resolve));
+    s.session.company={id:'d'}; release?.({ok:true,json:async()=>({orders:[{id:'3',invoice:{nr:'N3'}}]})});
+    await slow;
+    assert(s.db.purchases.length===2,'P1-16: discard late results after a workshop switch');
+    vm.runInContext(read('js/shop-docs.js'),s);
+    const vat=s.WP.ShopDocs.vatTable;
+    const mixed=vat({lines:[{total:100,vat:19},{total:200,vat:7}],total:290});
+    assert(mixed.rates[0].gross===96.67 && mixed.rates[1].gross===193.33 && mixed.total===290 &&
+      vat({lines:[{total:107,vat:7}],total:100}).rates.length===1,'P1-17: proportional gross discount, final cent on last rate, no invented 19%');
+  }
+  {
+    const item={id:'i',companyId:'a',cloudId:9,qty:5,sku:'F'};
+    const repair={companyId:'a',cloudId:8,parts:[{sku:'F',qty:2}]};
+    let fail=true, calls=0, split=0;
+    const s={db:{inventory:[item],repairs:[repair]},session:{company:{id:'a'}},save:()=>true,
+      upsertInventoryCloud(){split++;},upsertRepairCloud(){split++;},supabaseClient:{rpc:async(name,args)=>{
+        calls++;
+        if(fail || name!=='consume_repair_stock' || args.p_company!=='a') return {error:{message:'refused'}};
+        return {data:{stock:{9:3},parts:[{sku:'F',qty:2,consumed:true}]}};
+      }}};
+    s.window=s; vm.createContext(s);
+    const lk=read('js/lookup.js');
+    vm.runInContext(lk.slice(lk.indexOf('function consumePartsFromRepair('),lk.indexOf('async function uploadWorkshopFile')),s);
+    await s.consumePartsFromRepair(repair);
+    assert(item.qty===5 && !repair.parts[0].consumed && !split,'P2-03: refused transaction changes neither side');
+    fail=false; await Promise.all([s.consumePartsFromRepair(repair),s.consumePartsFromRepair(repair)]);
+    await s.consumePartsFromRepair(repair);
+    assert(!split && calls===2 && item.qty===3 && repair.parts[0].consumed,'P2-03: retry and double tap deduct once using a single RPC');
+    let remote=5, booked=false;
+    item.qty=5; repair.parts=[{sku:'F',qty:2}];
+    s.supabaseClient.rpc=async(name,args)=>{
+      if(args.p_repair!==8 || args.p_changes[0].stock!==9 || args.p_before[0].consumed) throw Error('wrong row');
+      if(!booked){ booked=true; remote-=2; throw Error('lost response'); }
+      return {data:{stock:{9:remote},parts:[{sku:'F',qty:2,consumed:true}]}};
+    };
+    const lost=await s.consumePartsFromRepair(repair);
+    const unchanged=item.qty===5 && !repair.parts[0].consumed;
+    await s.consumePartsFromRepair(repair);
+    assert(lost===false && unchanged && booked && item.qty===remote && remote===3 && repair.parts[0].consumed,
+      'P2-03: replay after a lost response accepts the committed balance without a second deduction');
+    s.supabaseClient=null;
+    const local={companyId:'a',parts:[{sku:'F',qty:1},{sku:'F',qty:9}]};
+    const qty=item.qty;
+    await s.consumePartsFromRepair(local);
+    assert(item.qty===qty && local.parts.every(p=>!p.consumed),'P2-03: insufficient second line leaves the complete standalone booking untouched');
+    const file='supabase/migrations/0013_consume_repair_stock.sql';
+    const sql=fs.existsSync(path.join(root,file))?read(file):'';
+    assert(/security invoker/i.test(sql) && /for update/i.test(sql) && /update public.inventory/i.test(sql) &&
+      /update public.repairs/i.test(sql) && /except all/i.test(sql) && /current_parts<>booked/.test(sql) && /consumePartsFromRepair\(r,/.test(read('js/repairs.js')),
+      'P2-03: both entry points use a locked compare-and-set transaction under RLS');
+  }
+
   // P3-01. Public browser functions captured from main 158a2ab before extracting the three areas.
   {
     const expected=(
@@ -1144,7 +1226,7 @@ module.exports=async function(assert, root){
   /* ---- P2-02 / P2-04 / P2-09: the real login, workshop selector, sync and restore on one device ---- */
   {
     const fake=require('./fakesupabase.js'), tables=['customers','vehicles','repairs','appointments','purchases','inventory','invoices','expenses'];
-    const server=fake.withNumbering(fake({workshop_profiles:['company_id'],customers:['id'],vehicles:['id'],inventory:['id']}));
+    const server=fake.withNumbering(fake({workshop_profiles:['company_id'],invoices:['id'],purchases:['id'],customers:['id'],vehicles:['id'],inventory:['id']}));
     const stamp=n=>'2026-12-0'+n+'T00:00:00.000Z';
     const app=read('js/app.js'), lookup=read('js/lookup.js'), edit=read('js/invoice-edit.js');
     function device(){
@@ -1256,9 +1338,17 @@ module.exports=async function(assert, root){
     server.reads=[]; await s.syncAllCloud();
     assert(queryFor('customers')?.gte?.[1]===since(2),'P2-02: after the scheduled full pass incremental reads resume');
 
-    server.tables.customers.find(r=>r.id===3).updated_at=stamp(3);
-    server.failRead='customers'; await s.syncAllCloud(); server.failRead=null;
+    const failures=[];
+    s.WP.Diagnostics={record:(kind,table)=>failures.push(table)};
+    for(const table of ['workshop_profiles','vehicles','expenses','customers']){
+      if(table==='customers') server.tables.customers.find(r=>r.id===3).updated_at=stamp(3);
+      s.store.settings.lastCloudSync='previous';
+      server.failRead=table; const success=await s.syncAllCloud(); server.failRead=null;
+      assert(success===false && s.store.settings.lastCloudSync==='previous' && s.cloudDiagnostics().status!=='ok' && failures.includes(table),
+        'P2-05: incomplete sync is visible and preserves last success for '+table);
+    }
     server.reads=[]; await s.syncAllCloud();
+    assert(s.store.settings.lastCloudSync!=='previous' && !s.store.settings.failedPulls?.a,'P2-05: a complete retry clears the failure');
     assert(queryFor('customers')?.gte?.[1]===since(2) && queryFor('customers').returned===1,
       'P2-02: failed reads leave the previous cursor intact');
     server.tables.customers.push({id:4,company_id:'a',name:'newer',updated_at:stamp(4)});
@@ -1284,6 +1374,10 @@ module.exports=async function(assert, root){
       Object.assign(d.companyRows('invoices').find(x=>x.cloudId===1),{id,source:'teiltool',date:new Date().toISOString(),lines:[{sku:'TEST',qty:1}]});
     }
     const line=orders.workshopItems()[0].line;
+    const large={id:'large',companyId:'a',source:'teiltool',date:'2020-01-01',lines:Array.from({length:301},()=>({sku:'TEST',qty:1}))};
+    first.store.invoices.push(large); first.flushRows();
+    assert(orders.workshopItems().length===302 && orders.mergeMarks({'123':1})['123']===1,'P2-04: old marks and more than 300 workshop items survive');
+    first.store.invoices.pop(); first.flushRows();
     assert(line===peer.workshopItems()[0].line,'P2-04: workshop lines share a stable ID on different devices');
     if(orders.saveMarks){
       const remote=server.tables.workshop_profiles.find(x=>x.company_id==='a').profile;
@@ -1299,6 +1393,26 @@ module.exports=async function(assert, root){
       assert(orders.marks()['456'] && orders.marks()['789'] && !orders.marks()['123'],
         'P2-04: independent offline marks from both devices converge without reviving cleared lines');
     }
+
+    const repair=first.companyRows('repairs')[0];
+    repair.id='writer-local-id';
+    const linked={id:'new-inv',number:'RE-LINK',companyId:'a',repairId:repair.id,total:1};
+    const purchase={id:'tt',companyId:'a',source:'teiltool',invoice_number:'TT-1',receipt_url:'teiltool:123'};
+    await first.upsertInvoiceCloud(linked); await first.upsertPurchaseCloud(purchase);
+    const other=device(); await other.login('manager');
+    const peerRepair=other.companyRows('repairs')[0];
+    const peerInvoice=other.companyRows('invoices').find(x=>x.number==='RE-LINK');
+    assert(peerInvoice && peerInvoice.repairId===peerRepair.id && peerRepair.invoiceId===peerInvoice.id &&
+      server.tables.invoices.find(x=>x.invoice_number==='RE-LINK')?.metadata.repairCloudId===repair.cloudId,
+      'P1-12: an invoice and repair link in both directions on another device');
+    assert(other.companyRows('purchases').find(x=>x.invoice_number==='TT-1')?.source==='teiltool','P1-16: purchase source survives the cloud round trip');
+
+    other.store.repairs=[]; other.store.invoices=[]; other.flushRows();
+    await other.loadInvoicesFromCloud({full:true});
+    await other.loadRepairsFromCloud({full:true});
+    const lateInvoice=other.store.invoices.find(x=>x.number==='RE-LINK');
+    assert(lateInvoice && other.store.repairs.some(x=>x.invoiceId===lateInvoice.id && x.id===lateInvoice.repairId),
+      'P1-12: repair arriving after its invoice also resolves the stable link');
 
     // Two devices with independent clocks. The fake server never stamps an UPDATE.
     const writes=[
@@ -1427,7 +1541,7 @@ module.exports=async function(assert, root){
     const ok=mk({ok:true, number:'RE-DE-2026-0005'}, {}), o3={};
     assert(await ok.reserve(o3)==='RE-DE-2026-0005' && o3.numberSource==='server', 'P0-05: the server number is used as before');
     const none=mk({ok:false, code:'UNAVAILABLE'}, {}), o4={};
-    assert(/^RE-DE-\d{4}-0005$/.test(await none.reserve(o4)) && o4.numberSource==='local', 'P0-05: a workshop whose database has no counter function keeps the local numbering');
+    assert(await none.reserve(o4)==='' && o4.numberError==='OFFLINE' && none.w.invoiceSeq===4,'P0-05: missing RPC leaves the draft unnumbered');
     const local=mk(null, null), o5={};
     assert(/^RE-DE-\d{4}-0005$/.test(await local.reserve(o5)) && o5.numberSource==='local', 'P0-05: without a cloud connection configured the local numbering stays');
     const iss=ie.slice(ie.indexOf('const issue=async ()=>{'));

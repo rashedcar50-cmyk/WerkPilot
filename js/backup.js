@@ -195,7 +195,9 @@
     var now=nowIso||new Date().toISOString(), removed={}, kept={invoices:0, archive:0};
     var inPack={}, prior=[];                                                     // prior: this device's version of invoices the snapshot also holds
     Object.keys(pack||{}).forEach(function(k){ if(!SKIP[k] && Array.isArray(pack[k])) inPack[k]=pack[k].filter(function(r){ return r && r.companyId===cid; }); });
-    function same(a,b){ return (a.id && a.id===b.id) || (a.cloudId && a.cloudId===b.cloudId); }
+    function same(a,b){
+      return a.companyId===cid && b.companyId===cid && ((a.id && a.id===b.id) || (a.cloudId && a.cloudId===b.cloudId));
+    }
     Object.keys(store).forEach(function(k){
       if(SKIP[k] || !Array.isArray(store[k])) return;
       var snap=inPack[k]||[], keepRows=[], gone=[];
@@ -219,9 +221,17 @@
         if(cur){
           // An issue or a cancellation that happened after the snapshot is never taken back (review 12.12.2026, P0-07).
           if(isIssued(cur) && !isIssued(c)){ store[k].push(cur); kept.invoices++; return; }
-          if(cur.status==='storno' && c.status!=='storno'){
-            ['status','stornoAt','stornoBy','stornoById','stornoRequest','replacedBy','replacedById'].forEach(function(f){ if(cur[f]!==undefined) c[f]=cur[f]; });
+          var newer=(Date.parse(cur.updatedAt)||0)>=(Date.parse(r.updatedAt)||0);
+          ['replacedBy','replacedById','replaces','replacesNumber'].forEach(function(f){
+            if(cur[f] && (newer || !c[f])) c[f]=cur[f];
+          });
+          if(cur.status==='storno' && (c.status!=='storno' || newer)){
+            ['status','stornoAt','stornoBy','stornoById','stornoRequest'].forEach(function(f){ if(cur[f]!==undefined) c[f]=cur[f]; });
             kept.invoices++;
+          }
+          if(WP.Payments && (Array.isArray(cur.payments) || Array.isArray(c.payments))){
+            c.payments=WP.Payments.combine(WP.Payments.history(c),WP.Payments.history(cur));
+            WP.Payments.apply(c);
           }
         }
         if(i>=0) store[k][i]=c; else store[k].push(c);

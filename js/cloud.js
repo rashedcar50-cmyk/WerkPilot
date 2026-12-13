@@ -360,6 +360,8 @@ async function loadPurchasesFromCloud(pass){
       date: r.purchase_date || r.date || '',
       payment_status: r.payment_status || r.status || 'pending',
       notes: r.notes || '',
+      // The persisted receipt reference identifies both Teiltool invoices and corrections.
+      ...(/^teiltool:\d{1,20}(?:#K\d{1,3})?$/.test(r.receipt_url||'')?{source:'teiltool'}:{}),
       receipt_url: r.receipt_url || '', ...(r.original_invoice?{original:r.original_invoice}:{})
     })));
     repushLocalWinners(localWon, upsertPurchaseCloud);
@@ -473,6 +475,8 @@ async function upsertInventoryCloud(item){
     const sent=captureSyncBase('inventory',item);
     const row={updated_at:syncTimestamp(),sku:item.sku||'',name:item.name||'',qty:Number(item.qty||0),buy:Number(item.buy||0),sell:Number(item.sell||0),company_id:item.companyId||session?.company?.id||'de'};
     if(item.cloudId){
+      // A stale price edit must not put back stock booked by another device.
+      if(sent && syncBase('inventory',item)?.qty===sent.qty) delete row.qty;
       const {error}=await sb.from('inventory').update(row).eq('id',item.cloudId);
       if(error){ markSyncError(item,error.message,'inventory'); } else markSyncOk(item,'inventory',sent,row.updated_at);
     } else {
@@ -570,6 +574,19 @@ async function upsertVehicleCloud(v){
     }
   }catch(e){markSyncError(v,e.message,'vehicles')}
 }
+// Either table can arrive first. Only the server ID crosses device boundaries.
+function linkRepairInvoices(){
+  const cid=session?.company?.id;
+  const repairs=new Map((db.repairs||[]).filter(r=>r.companyId===cid && r.cloudId).map(r=>[String(r.cloudId),r]));
+  for(const inv of db.invoices||[]){
+    if(inv.companyId!==cid || !inv.repairCloudId) continue;
+    const repair=repairs.get(String(inv.repairCloudId));
+    if(!repair) continue;
+    inv.repairId=repair.id;
+    if(inv.number && inv.lifecycle!=='draft' && inv.status!=='storno' && !inv.stornoOf && inv.type!=='Stornorechnung') repair.invoiceId=inv.id;
+    else if(repair.invoiceId===inv.id) delete repair.invoiceId;
+  }
+}
 async function loadRepairsFromCloud(pass){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
@@ -586,6 +603,7 @@ async function loadRepairsFromCloud(pass){
       photos: r.photos? (typeof r.photos==='string'? JSON.parse(r.photos||'[]'):r.photos):[],
       createdBy:r.created_by||'', updatedBy:r.updated_by||''
     })));
+    linkRepairInvoices();
     repushLocalWinners(localWon, upsertRepairCloud);
     return true;
   }catch(e){window.WP?.Diagnostics?.record('sync','repairs',e);return false}
@@ -597,6 +615,7 @@ async function upsertRepairCloud(r){
     const sent=captureSyncBase('repairs',r);
     const row={company_id:r.companyId||'de',vehicle_id:vehicleCloudId!=null?String(vehicleCloudId):'',description:r.description||'',complaint:r.complaint||'',tech:r.tech||'',hours:Number(r.hours||0),status:r.status||'',km:Number(r.km||0)||null,fuel:r.fuel||'',jobs:JSON.stringify(r.jobs||[]),parts:JSON.stringify(r.parts||[]),photos:JSON.stringify((r.photos||[]).map(x=>({kind:x.kind,url:x.url}))),repair_date:r.date||new Date().toISOString().slice(0,10)};
     if(r.cloudId){
+      if(sent && syncBase('repairs',r)?.parts===sent.parts) delete row.parts;
       const {error}=await sb.from('repairs').update(row).eq('id',r.cloudId);
       if(error){ markSyncError(r,error.message,'repairs'); } else markSyncOk(r,'repairs',sent);
     } else {
@@ -661,7 +680,8 @@ async function loadInvoicesFromCloud(pass){
         id:'i_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
         vehicleId:localIdForCloudId('vehicles', r.vehicle_id),
         customerId:localIdForCloudId('customers', r.customer_id),
-        repairId:meta.repairLocalId||'', number:r.invoice_number||'', type:meta.type||'Rechnung',
+        ...(meta.repairCloudId?{repairCloudId:meta.repairCloudId}:{}),
+        repairId:meta.repairCloudId?localIdForCloudId('repairs',meta.repairCloudId):meta.repairLocalId||'', number:r.invoice_number||'', type:meta.type||'Rechnung',
         parts:meta.parts||0, labor:meta.labor||0, discount:meta.discount||0, tax:(meta.taxPercent===undefined||meta.taxPercent===null||meta.taxPercent==='')?19:Number(meta.taxPercent),
         net:r.subtotal||0, total:r.total_amount||0, payment:meta.payment||'', paid, paidAmount:Number(r.paid_amount||0),
         date:r.issue_date||'', updatedAt:r.updated_at||r.issue_date||'', lines: meta.lines||[],
@@ -670,6 +690,7 @@ async function loadInvoicesFromCloud(pass){
       if(Array.isArray(meta.payments)) invoice.payments=meta.payments;
       return window.WP.Payments.apply(invoice);
     }));
+    linkRepairInvoices();
     repushLocalWinners(localWon, upsertInvoiceCloud);
     return true;
   }catch(e){window.WP?.Diagnostics?.record('sync','invoices',e);return false}
@@ -711,6 +732,11 @@ async function upsertInvoiceCloud(inv){
         markSyncOk(inv,'invoices',sent,result.data.updated_at);
         return;
       }
+    }
+    if(inv.repairId){
+      const repairId=await resolveCloudId('repairs',inv.repairId,upsertRepairCloud);
+      if(!repairId && !inv.repairCloudId) throw Error('Repair has not synced');
+      row.metadata.repairCloudId=inv.repairCloudId=repairId||inv.repairCloudId;
     }
     const vehicleCloudId = await resolveCloudId('vehicles', inv.vehicleId, upsertVehicleCloud);
     const vehicle = (db.vehicles||[]).find(x=>x.companyId===inv.companyId && x.id===inv.vehicleId);
@@ -923,6 +949,7 @@ function cloudDiagnostics(){
   // cloud sign-in already succeeded (see app.js's completeLogin()), so
   // db.settings.cloudAuthError is only ever '' or 'session-expired'.
   else if(authError==='session-expired') status='session-expired';
+  else if(db.settings?.failedPulls?.[companyId]?.length) status='data-error';
   else if(lastErrCategory==='company') status='no-company-access';
   // A network or data error only matters while something is still waiting to be sent (pending 0 = all in the cloud).
   else if(lastErrCategory==='network' && pending>0) status='network';
@@ -1121,6 +1148,17 @@ function syncAllCloud(manual){
   _syncCompany=cid; _syncUser=user;
   const byCompany=(db.settings.cloudPulls ||= {});
   const cursors=(byCompany[cid] ||= {});
+  const failed=[];
+  async function checked(table,load){
+    if(!current()) return false;
+    let ok, error;
+    try{ ok=await load(); }catch(e){ error=e; }
+    if(!ok && current()){
+      failed.push(table);
+      window.WP?.Diagnostics?.record('sync',table,error,cid);
+    }
+    return !!ok;
+  }
   async function pull(table,load){
     if(!current() || !cloudTableAllowed(table)) return false;
     // A successful initial read discovers updated_at without probing unknown columns.
@@ -1130,7 +1168,7 @@ function syncAllCloud(manual){
     // Repairs has no updated_at column, even if an old cached cursor is present.
     const since=full || table==='repairs'?null:previous.newest;
     const pass={full,since,newest:since};
-    const ok=await load(pass);
+    const ok=await checked(table,()=>load(pass));
     if(ok && current()) cursors[table]={fullAt:full?now:previous.fullAt,newest:pass.newest};
     return ok;
   }
@@ -1140,19 +1178,22 @@ function syncAllCloud(manual){
      everything else (which has no inter-dependencies among itself). */
   _manualCloudSync=!!manual;
   _cloudSyncInFlight = retryPendingCloud(manual)
-    .then(()=>syncWorkshopProfile().catch(e=>{ window.WP?.Diagnostics?.record('sync','workshop_profiles',e); return false; }))
+    .then(()=>checked('workshop_profiles',syncWorkshopProfile))
     .then(()=>pull('customers',loadCustomersFromCloud))
     .then(()=>pull('vehicles',loadVehiclesFromCloud))
     .then(()=>Promise.all([
       ['purchases',loadPurchasesFromCloud], ['inventory',loadInventoryFromCloud], ['expenses',loadExpensesFromCloud],
       ['repairs',loadRepairsFromCloud], ['appointments',loadAppointmentsFromCloud], ['invoices',loadInvoicesFromCloud]
     ].map(([table,load])=>pull(table,load))))
-    .then(function(ok){
+    .then(function(){
       if(!current()) return false;
-      if(db && db.settings) db.settings.lastCloudSync=new Date().toISOString();
+      const errors=(db.settings.failedPulls ||= {});
+      if(failed.length){ errors[cid]=failed; save(); return false; }
+      delete errors[cid];
+      db.settings.lastCloudSync=new Date().toISOString();
       save();
       backupWorkshopToCloud(false).catch(()=>false);
-      return ok;
+      return true;
     })
     .finally(()=>{ _cloudSyncInFlight=null; _manualCloudSync=false; _syncCompany=null; _syncUser=null; });
   return _cloudSyncInFlight;
