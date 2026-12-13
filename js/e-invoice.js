@@ -244,7 +244,7 @@
   };
   W.downloadEInvoice=function(iid,options){
     var r=W.eInvoiceFor(iid,options);
-    if(!r.ok){ if(typeof toast==='function') toast('E-Rechnung nicht möglich:\n'+r.errors.join('\n')); return false; }
+    if(!r.ok){ WP.Diagnostics?.record('invoice','invoices',r.rules); if(typeof toast==='function') toast('E-Rechnung nicht möglich:\n'+r.errors.join('\n')); return false; }
     var blob=new Blob([r.xml],{type:'application/xml'}), a=document.createElement('a');
     a.href=URL.createObjectURL(blob); a.download=r.fileName; document.body.appendChild(a); a.click();
     setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1000);

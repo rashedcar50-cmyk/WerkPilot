@@ -271,6 +271,7 @@ function flushRows(){ _rowsMemo=null; _rowsCid=null; }
 let localStore=null, revision=0, changes=null, pendingWrites=0, storageFailed=false;
 function storageError(message){
   storageFailed=true;
+  window.WP?.Diagnostics?.record('storage');
   const text=message||'Speichern fehlgeschlagen. Daten sind nur im Arbeitsspeicher. Bitte diese Seite nicht schließen.';
   try{ window.alert(text); }catch(e){ if(typeof toast==='function') toast(text); }
   return false;

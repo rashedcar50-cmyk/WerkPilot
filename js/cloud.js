@@ -18,7 +18,7 @@ async function resolveCloudId(table, localId, upsertFn){
   const row = (db[table]||[]).find(x=>x.companyId===session?.company?.id && x.id===localId);
   if(!row) return null;
   if(!row.cloudId && typeof upsertFn==='function'){
-    try{ await upsertFn(row); }catch(e){ console.warn('resolveCloudId', table, e); }
+    try{ await upsertFn(row); }catch(e){ window.WP?.Diagnostics?.record('sync',table,e); }
   }
   return row.cloudId!=null ? row.cloudId : null;
 }
@@ -105,7 +105,8 @@ function markSyncOk(x,table,sent,syncedAt){
 function syncTimestamp(x){
   return x?.updatedAt || new Date().toISOString();
 }
-function markSyncError(x, message){
+function markSyncError(x, message, table){
+  if(table) window.WP?.Diagnostics?.record('sync',table,message,x?.companyId);
   if(x){ x.syncError=message||'sync failed'; x.syncPending=false; save(); scheduleSyncRerender(); }
   if(db && db.settings){ db.settings.lastSyncError={message, at:new Date().toISOString()}; }
   // Mobile root-cause fix (2026-11-12): "new row violates row-level
@@ -146,7 +147,7 @@ function markSyncError(x, message){
 function repushLocalWinners(records, upsertFn){
   (records||[]).forEach(rec=>{
     if(rec.deleteRejected || (!_manualCloudSync && ['company','auth'].includes(classifySyncError(rec.syncError)))) return;
-    try{ upsertFn(rec); }catch(e){ console.warn('repushLocalWinners', e); }
+    try{ upsertFn(rec); }catch(e){ window.WP?.Diagnostics?.record('sync',cloudSyncTables().find(pair=>pair[1]===upsertFn)?.[0],e,rec.companyId); }
   });
 }
 // Only operational rows can be deleted. Invoices, archives and cash never enter this path.
@@ -163,6 +164,7 @@ function finishCloudDelete(cid,table,id,refused){
   const row=copies?.[id]?.row;
   if(copies) delete copies[id];
   if(!refused) return;
+  window.WP?.Diagnostics?.record('delete',table,null,cid);
   const message='Löschen in der Cloud abgelehnt. Datensatz wiederhergestellt.';
   if(row){
     const current=db[table].find(x=>x.companyId===cid && String(x.cloudId)===id);
@@ -201,7 +203,7 @@ async function performCloudDelete(cid,table,id){
     if(['23503','42501'].includes(error.code) || [403,409].includes(status||error.status) ||
        /foreign key|row.level security|permission denied|RLS/i.test(error.message||'')){
       finishCloudDelete(cid,table,id,true);
-    }
+    }else window.WP?.Diagnostics?.record('sync',table,error,cid);
   }else if(entry && count>0){
     entry.confirmed=true;
     save(true);
@@ -340,7 +342,7 @@ async function loadPurchasesFromCloud(pass){
     const sb = window.supabaseClient;
     if(!sb) return false;
     const { data, error } = await loadCompanyPages(sb.from('purchases').select('*',{count:'exact'}).order('purchase_date', { ascending: false }),'purchases',pass);
-    if(error){ console.warn('loadPurchases', error.message); return false; }
+    if(error){ window.WP?.Diagnostics?.record('sync','purchases',error); return false; }
     if(!Array.isArray(data)) return false;
     const localWon = mergeByCompany('purchases', data.map(r => ({
       updatedAt:r.updated_at||r.purchase_date||'',
@@ -362,7 +364,7 @@ async function loadPurchasesFromCloud(pass){
     })));
     repushLocalWinners(localWon, upsertPurchaseCloud);
     return true;
-  }catch(e){ console.warn(e); return false; }
+  }catch(e){ window.WP?.Diagnostics?.record('sync','purchases',e); return false; }
 }
 
 async function upsertPurchaseCloud(p){
@@ -401,9 +403,9 @@ async function upsertPurchaseCloud(p){
         save();
       }
     }
-    if(error){ console.warn('upsertPurchase', error.message); markSyncError(p, error.message); }
+    if(error){ markSyncError(p,error.message,'purchases'); }
     else { p.updatedAt=syncedAt; markSyncOk(p,'purchases',sent); }
-  }catch(e){ console.warn(e); markSyncError(p, e.message); }
+  }catch(e){ markSyncError(p,e.message,'purchases'); }
 }
 
 // One customer <-> one cloud row, with every field of the customer card (review 12.12.2026, P1-12).
@@ -429,11 +431,11 @@ async function loadCustomersFromCloud(pass){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
     const {data,error}=await loadCompanyPages(sb.from('customers').select('*',{count:'exact'}),'customers',pass);
-    if(error||!Array.isArray(data)) return false;
+    if(error||!Array.isArray(data)){ window.WP?.Diagnostics?.record('sync','customers',error); return false; }
     if(!data.length) return !!pass;
     const mapped=data.map(r=>customerFromRow(r)).filter(x=>x.name);
     if(mapped.length){ repushLocalWinners(mergeByCompany('customers', mapped), upsertCustomerCloud); return true; }
-  }catch(e){console.warn(e)}
+  }catch(e){window.WP?.Diagnostics?.record('sync','customers',e)}
   return false;
 }
 async function upsertCustomerCloud(c){
@@ -443,26 +445,26 @@ async function upsertCustomerCloud(c){
     const row=customerToRow(c);
     if(c.cloudId){
       const {error}=await sb.from('customers').update(row).eq('id',c.cloudId);
-      if(error){ console.warn('upsertCustomer',error.message); markSyncError(c,error.message); } else markSyncOk(c,'customers',sent,row.updated_at);
+      if(error){ markSyncError(c,error.message,'customers'); } else markSyncOk(c,'customers',sent,row.updated_at);
     } else {
       const {data,error}=await sb.from('customers').insert(row).select('id').single();
       if(!error && data?.id){ c.cloudId=data.id; markSyncOk(c,'customers',sent,row.updated_at); save(); }
-      else if(error){ console.warn('upsertCustomer',error.message); markSyncError(c,error.message); }
+      else if(error){ markSyncError(c,error.message,'customers'); }
     }
-  }catch(e){console.warn(e); markSyncError(c,e.message)}
+  }catch(e){markSyncError(c,e.message,'customers')}
 }
 async function loadInventoryFromCloud(pass){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
     const {data,error}=await loadCompanyPages(sb.from('inventory').select('*',{count:'exact'}),'inventory',pass);
-    if(error||!Array.isArray(data)) return false;
+    if(error||!Array.isArray(data)){ window.WP?.Diagnostics?.record('sync','inventory',error); return false; }
     if(!data.length) return !!pass;
     const mapped=data.map(r=>({
       id:'inv_cloud_'+r.id, cloudId:r.id, updatedAt:r.updated_at||'', companyId:r.company_id||session?.company?.id||'de',
       sku:r.sku||'', name:r.name||'', qty:Number(r.qty||0), buy:Number(r.buy||0), sell:Number(r.sell||0)
     })).filter(x=>x.name||x.sku);
     if(mapped.length){ repushLocalWinners(mergeByCompany('inventory', mapped), upsertInventoryCloud); return true; }
-  }catch(e){console.warn(e)}
+  }catch(e){window.WP?.Diagnostics?.record('sync','inventory',e)}
   return false;
 }
 async function upsertInventoryCloud(item){
@@ -472,20 +474,20 @@ async function upsertInventoryCloud(item){
     const row={updated_at:syncTimestamp(),sku:item.sku||'',name:item.name||'',qty:Number(item.qty||0),buy:Number(item.buy||0),sell:Number(item.sell||0),company_id:item.companyId||session?.company?.id||'de'};
     if(item.cloudId){
       const {error}=await sb.from('inventory').update(row).eq('id',item.cloudId);
-      if(error){ console.warn('upsertInventory',error.message); markSyncError(item,error.message); } else markSyncOk(item,'inventory',sent,row.updated_at);
+      if(error){ markSyncError(item,error.message,'inventory'); } else markSyncOk(item,'inventory',sent,row.updated_at);
     } else {
       const {data,error}=await sb.from('inventory').insert(row).select('id').single();
       if(!error && data?.id){ item.cloudId=data.id; markSyncOk(item,'inventory',sent,row.updated_at); save(); }
-      else if(error){ console.warn('upsertInventory',error.message); markSyncError(item,error.message); }
+      else if(error){ markSyncError(item,error.message,'inventory'); }
     }
-  }catch(e){console.warn(e); markSyncError(item,e.message)}
+  }catch(e){markSyncError(item,e.message,'inventory')}
 }
 
 async function loadVehiclesFromCloud(pass){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
     const {data,error}=await loadCompanyPages(sb.from('vehicles').select('*',{count:'exact'}),'vehicles',pass);
-    if(error||!Array.isArray(data)) return false;
+    if(error||!Array.isArray(data)){ window.WP?.Diagnostics?.record('sync','vehicles',error); return false; }
     if(!data.length) return !!pass;
     const localWon = mergeByCompany('vehicles', data.map(r=>({
       id:'v_cloud_'+r.id, cloudId:r.id, updatedAt:r.updated_at||'', companyId:r.company_id||'de',
@@ -510,7 +512,7 @@ async function loadVehiclesFromCloud(pass){
     (db.vehicles||[]).forEach(v=>{ if(v.companyId===session.company.id && !v.photo && v.cloudId!=null && cloudPhotos[v.cloudId]) v.photo=cloudPhotos[v.cloudId]; });
     repushLocalWinners(localWon, upsertVehicleCloud);
     return true;
-  }catch(e){console.warn(e);return false}
+  }catch(e){window.WP?.Diagnostics?.record('sync','vehicles',e);return false}
 }
 async function upsertVehicleCloud(v){
   try{
@@ -535,7 +537,7 @@ async function upsertVehicleCloud(v){
     if(v.photo && v.photo.length<180000) row.photo=v.photo;
     if(v.cloudId){
       const {error}=await sb.from('vehicles').update(row).eq('id',v.cloudId);
-      if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); } else markSyncOk(v,'vehicles',sent,row.updated_at);
+      if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } markSyncError(v,error.message,'vehicles'); } else markSyncOk(v,'vehicles',sent,row.updated_at);
     } else {
       // Cross-device dedup bugfix (2026-11-12): a vehicle with no LOCAL
       // cloudId does not mean no CLOUD row exists for it -- the exact
@@ -554,25 +556,25 @@ async function upsertVehicleCloud(v){
         try{
           const {data:existing}=await cloudCompanyFilter(sb.from('vehicles').select('id').eq('vin', v.vin)).limit(1).maybeSingle();
           if(existing && existing.id) existingId=existing.id;
-        }catch(e){ console.warn('upsertVehicle vin-lookup', e); }
+        }catch(e){ window.WP?.Diagnostics?.record('sync','vehicles',e); }
       }
       if(existingId){
         const {error}=await sb.from('vehicles').update(row).eq('id',existingId);
-        if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); }
+        if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } markSyncError(v,error.message,'vehicles'); }
         else{ v.cloudId=existingId; markSyncOk(v,'vehicles',sent,row.updated_at); save(); }
       } else {
         const {data,error}=await sb.from('vehicles').insert(row).select('id').single();
         if(!error&&data?.id){ v.cloudId=data.id; markSyncOk(v,'vehicles',sent,row.updated_at); save(); }
-        else if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); }
+        else if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } markSyncError(v,error.message,'vehicles'); }
       }
     }
-  }catch(e){console.warn(e); markSyncError(v,e.message)}
+  }catch(e){markSyncError(v,e.message,'vehicles')}
 }
 async function loadRepairsFromCloud(pass){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
     const {data,error}=await loadCompanyPages(sb.from('repairs').select('*',{count:'exact'}),'repairs',pass);
-    if(error||!Array.isArray(data)) return false;
+    if(error||!Array.isArray(data)){ window.WP?.Diagnostics?.record('sync','repairs',error); return false; }
     if(!data.length) return !!pass;
     const localWon = mergeByCompany('repairs', data.map(r=>({
       id:'r_cloud_'+r.id, cloudId:r.id, updatedAt:r.updated_at||'', companyId:r.company_id||'de',
@@ -586,7 +588,7 @@ async function loadRepairsFromCloud(pass){
     })));
     repushLocalWinners(localWon, upsertRepairCloud);
     return true;
-  }catch(e){console.warn(e);return false}
+  }catch(e){window.WP?.Diagnostics?.record('sync','repairs',e);return false}
 }
 async function upsertRepairCloud(r){
   try{
@@ -596,19 +598,19 @@ async function upsertRepairCloud(r){
     const row={company_id:r.companyId||'de',vehicle_id:vehicleCloudId!=null?String(vehicleCloudId):'',description:r.description||'',complaint:r.complaint||'',tech:r.tech||'',hours:Number(r.hours||0),status:r.status||'',km:Number(r.km||0)||null,fuel:r.fuel||'',jobs:JSON.stringify(r.jobs||[]),parts:JSON.stringify(r.parts||[]),photos:JSON.stringify((r.photos||[]).map(x=>({kind:x.kind,url:x.url}))),repair_date:r.date||new Date().toISOString().slice(0,10)};
     if(r.cloudId){
       const {error}=await sb.from('repairs').update(row).eq('id',r.cloudId);
-      if(error){ console.warn('upsertRepair',error.message); markSyncError(r,error.message); } else markSyncOk(r,'repairs',sent);
+      if(error){ markSyncError(r,error.message,'repairs'); } else markSyncOk(r,'repairs',sent);
     } else {
       const {data,error}=await sb.from('repairs').insert(row).select('id').single();
       if(!error&&data?.id){ r.cloudId=data.id; markSyncOk(r,'repairs',sent); save(); }
-      else if(error){ console.warn('upsertRepair',error.message); markSyncError(r,error.message); }
+      else if(error){ markSyncError(r,error.message,'repairs'); }
     }
-  }catch(e){console.warn(e); markSyncError(r,e.message)}
+  }catch(e){markSyncError(r,e.message,'repairs')}
 }
 async function loadAppointmentsFromCloud(pass){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
     const {data,error}=await loadCompanyPages(sb.from('appointments').select('*',{count:'exact'}),'appointments',pass);
-    if(error||!Array.isArray(data)) return false;
+    if(error||!Array.isArray(data)){ window.WP?.Diagnostics?.record('sync','appointments',error); return false; }
     if(!data.length) return !!pass;
     const localWon = mergeByCompany('appointments', data.map(r=>{
       const meta=r.metadata||{};
@@ -623,7 +625,7 @@ async function loadAppointmentsFromCloud(pass){
     }));
     repushLocalWinners(localWon, upsertAppointmentCloud);
     return true;
-  }catch(e){console.warn(e);return false}
+  }catch(e){window.WP?.Diagnostics?.record('sync','appointments',e);return false}
 }
 async function upsertAppointmentCloud(a){
   try{
@@ -638,19 +640,19 @@ async function upsertAppointmentCloud(a){
     const row={company_id:a.companyId||'de',customer_id:customerCloudId,vehicle_id:vehicleCloudId,title,status:a.status||'confirmed',start_at:startAt,notes:a.note||'',metadata:{tech:a.tech||'',time:a.time||''},updated_at:syncedAt};
     if(a.cloudId){
       const {error}=await sb.from('appointments').update(row).eq('id',a.cloudId);
-      if(error){ console.warn('upsertAppointment',error.message); markSyncError(a,error.message); } else { a.updatedAt=syncedAt; markSyncOk(a,'appointments',sent); }
+      if(error){ markSyncError(a,error.message,'appointments'); } else { a.updatedAt=syncedAt; markSyncOk(a,'appointments',sent); }
     } else {
       const {data,error}=await sb.from('appointments').insert(row).select('id').single();
       if(!error&&data?.id){ a.cloudId=data.id; a.updatedAt=syncedAt; markSyncOk(a,'appointments',sent); save(); }
-      else if(error){ console.warn('upsertAppointment',error.message); markSyncError(a,error.message); }
+      else if(error){ markSyncError(a,error.message,'appointments'); }
     }
-  }catch(e){console.warn(e); markSyncError(a,e.message)}
+  }catch(e){markSyncError(a,e.message,'appointments')}
 }
 async function loadInvoicesFromCloud(pass){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
     const {data,error}=await loadCompanyPages(sb.from('invoices').select('*',{count:'exact'}),'invoices',pass);
-    if(error||!Array.isArray(data)) return false;
+    if(error||!Array.isArray(data)){ window.WP?.Diagnostics?.record('sync','invoices',error); return false; }
     if(!data.length) return !!pass;
     const localWon = mergeByCompany('invoices', data.map(r=>{
       const meta=r.metadata||{};
@@ -670,7 +672,7 @@ async function loadInvoicesFromCloud(pass){
     }));
     repushLocalWinners(localWon, upsertInvoiceCloud);
     return true;
-  }catch(e){console.warn(e);return false}
+  }catch(e){window.WP?.Diagnostics?.record('sync','invoices',e);return false}
 }
 const invoiceMarks=['payments','paid','paidAmount','openAmount','paymentStatus','payment',
   'lifecycleStatus','stornoAt','stornoBy','stornoById','stornoRequest','replacedBy','replacedById'];
@@ -720,13 +722,13 @@ async function upsertInvoiceCloud(inv){
       // Check the draft predicate in the write itself in case another device just issued it.
       const update=sb.from('invoices').update(row).eq('id',inv.cloudId).eq('company_id',row.company_id);
       const {error}=await (legacy?update:update.or('invoice_number.is.null,invoice_number.eq."",metadata->>lifecycle.eq.draft')).select('id').single();
-      if(error){ console.warn('upsertInvoice',error.message); markSyncError(inv,error.message); } else { inv.updatedAt=syncedAt; markSyncOk(inv,'invoices',sent); }
+      if(error){ markSyncError(inv,error.message,'invoices'); } else { inv.updatedAt=syncedAt; markSyncOk(inv,'invoices',sent); }
     } else {
       const {data,error}=await sb.from('invoices').insert(row).select('id').single();
       if(!error&&data?.id){ inv.cloudId=data.id; inv.updatedAt=syncedAt; markSyncOk(inv,'invoices',sent); save(); }
-      else if(error){ console.warn('upsertInvoice',error.message); markSyncError(inv,error.message); }
+      else if(error){ markSyncError(inv,error.message,'invoices'); }
     }
-  }catch(e){console.warn(e); markSyncError(inv,e.message)}
+  }catch(e){markSyncError(inv,e.message,'invoices')}
 }
 // ---- Receipts (photos/PDF of purchase invoices and expenses), owner 03.12.2026 ----
 // Private bucket `workshop-receipts`, one folder per workshop: <company id>/<kind>/<file>. Only members of
@@ -762,13 +764,14 @@ async function uploadReceipt(file, kind){
   if(f.size>10*1024*1024) throw new Error(t('receiptBig')||'Datei größer als 10 MB');
   const path=receiptPath(session.company.id, kind, f.name);
   const {error}=await sb.storage.from(RECEIPT_BUCKET).upload(path, f, {contentType:f.type||'image/jpeg', upsert:false});
-  if(error) throw error;
+  if(error){ window.WP?.Diagnostics?.record('sync','workshop-receipts',error); throw error; }
   return 'storage:'+path;
 }
 async function receiptLink(ref){
   if(!ref) return '';
   if(!isStorageReceipt(ref)) return /^https:\/\//.test(ref)?ref:'';
   const {data,error}=await window.supabaseClient.storage.from(RECEIPT_BUCKET).createSignedUrl(ref.slice(8), 600);
+  if(error) window.WP?.Diagnostics?.record('sync','workshop-receipts',error);
   return error?'':data.signedUrl;
 }
 async function receiptFile(ref){
@@ -801,19 +804,19 @@ async function upsertExpenseCloud(x){
     if(x.original) row.original_invoice=x.original;
     if(x.cloudId){
       const {error}=await sb.from('expenses').update(row).eq('id',x.cloudId);
-      if(error){ console.warn('upsertExpense',error.message); markSyncError(x,error.message); } else { x.updatedAt=syncedAt; markSyncOk(x,'expenses',sent); }
+      if(error){ markSyncError(x,error.message,'expenses'); } else { x.updatedAt=syncedAt; markSyncOk(x,'expenses',sent); }
     } else {
       const {data,error}=await sb.from('expenses').insert(row).select('id').single();
       if(!error&&data?.id){ x.cloudId=data.id; x.updatedAt=syncedAt; markSyncOk(x,'expenses',sent); save(); }
-      else if(error){ console.warn('upsertExpense',error.message); markSyncError(x,error.message); }
+      else if(error){ markSyncError(x,error.message,'expenses'); }
     }
-  }catch(e){console.warn(e); markSyncError(x,e.message)}
+  }catch(e){markSyncError(x,e.message,'expenses')}
 }
 async function loadExpensesFromCloud(pass){
   try{
     const sb=window.supabaseClient; if(!sb) return false;
     const {data,error}=await loadCompanyPages(sb.from('expenses').select('*',{count:'exact'}),'expenses',pass);
-    if(error||!Array.isArray(data)) return false;
+    if(error||!Array.isArray(data)){ window.WP?.Diagnostics?.record('sync','expenses',error); return false; }
     if(!data.length) return !!pass;
     const localWon = mergeByCompany('expenses', data.map(r=>({
       id:'ex_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
@@ -824,7 +827,7 @@ async function loadExpensesFromCloud(pass){
     })));
     repushLocalWinners(localWon, upsertExpenseCloud);
     return true;
-  }catch(e){console.warn(e);return false}
+  }catch(e){window.WP?.Diagnostics?.record('sync','expenses',e);return false}
 }
 /* Network-recovery fix (2026-11-09): a record saved while the cloud
    was unreachable gets its upsert call's rejection recorded via
@@ -882,7 +885,7 @@ async function retryPendingCloud(manual){
     const pending = (db[table]||[]).filter(x => x.companyId===companyId && !x.deleteRejected &&
       !deleted.has(String(x.cloudId)) && (!x.cloudId || (x.syncError && !(typeof syncBase==='function' && syncBase(table,x)))));
     const toRetry = manual ? pending : pending.filter(x => !['company','auth'].includes(classifySyncError(x.syncError)));
-    await Promise.all(toRetry.map(rec => fn(rec).catch(e => console.warn('retryPendingCloud', table, e))));
+    await Promise.all(toRetry.map(rec => fn(rec).catch(e => window.WP?.Diagnostics?.record('sync',table,e))));
   }
 }
 // Mobile sync-diagnosis bugfix (2026-11-12): a bare "pending" badge on
@@ -981,9 +984,9 @@ async function pushWorkshopProfile(cid){
     const sb=window.supabaseClient, co=(db.companies||[]).find(c=>c.id===cid); if(!sb||!co||!co.profile) return false;
     if(!co.profile._updatedAt) co.profile._updatedAt=new Date().toISOString();
     const {error}=await sb.from('workshop_profiles').upsert({company_id:cid, profile:co.profile, updated_at:new Date().toISOString()},{onConflict:'company_id'});
-    if(error){ console.warn('workshopProfile push',error.message); return false; }
+    if(error){ window.WP?.Diagnostics?.record('sync','workshop_profiles',error); return false; }
     return true;
-  }catch(e){ console.warn(e); return false; }
+  }catch(e){ window.WP?.Diagnostics?.record('sync','workshop_profiles',e); return false; }
 }
 async function syncWorkshopProfile(){
   if(_cloudSyncInFlight && (session?.company?.id!==_syncCompany || session?.user!==_syncUser)) return false;
@@ -993,7 +996,7 @@ async function syncWorkshopProfile(){
   const cid=co.id;
   if(_wpProf.snap[cid]===undefined) _wpProf.snap[cid]=wpProfileSnap(co.profile);
   const {data,error}=await sb.from('workshop_profiles').select('profile').eq('company_id',cid).maybeSingle();
-  if(error){ console.warn('workshopProfile pull',error.message); return false; }
+  if(error){ window.WP?.Diagnostics?.record('sync','workshop_profiles',error); return false; }
   if(session?.company!==co) return false;
   const before=wpProfileSnap(co.profile);
   const m=mergeWorkshopProfile(co.profile, data&&data.profile&&typeof data.profile==='object'?data.profile:null);
@@ -1032,7 +1035,7 @@ function noteWorkshopProfileChange(){
     _wpProf.timer=setTimeout(()=>{
       _wpProf.timer=null;
       if(co.profile.supplierMarks){
-        if(session?.company===co) return syncWorkshopProfile().catch(e=>console.warn(e));
+        if(session?.company===co) return syncWorkshopProfile().catch(e=>window.WP?.Diagnostics?.record('sync','workshop_profiles',e));
         return; // still stored locally, merge on the next visit to this workshop
       }
       pushWorkshopProfile(cid);
@@ -1065,31 +1068,32 @@ async function backupWorkshopToCloud(manual){
     if(!manual && db.settings.cloudBackupDay[cid]===day) return true;
     const built=WP.Backup.build(db, cid), pack=built.pack, counts=backupCounts(pack);
     const cur=await sb.from('workshop_backups').select('counts').eq('company_id',cid).eq('day',day).maybeSingle();
-    if(cur.error){ console.warn('backup',cur.error.message); return false; }
+    if(cur.error){ window.WP?.Diagnostics?.record('sync','workshop_backups',cur.error); return false; }
     if(!backupAllowed(cur.data&&cur.data.counts, counts, manual)){ db.settings.cloudBackupDay[cid]=day; return true; }
     try{ await WP.Backup.backupFiles(sb, cid, built); }catch(e){ pack.manifest.filesCopied=false; }       // pictures and receipts into the backup bucket
     await WP.Backup.seal(pack);
     const {error}=await sb.from('workshop_backups').upsert({company_id:cid, day, taken_at:new Date().toISOString(), counts, data:pack},{onConflict:'company_id,day'});
-    if(error){ console.warn('backup',error.message); return false; }
+    if(error){ window.WP?.Diagnostics?.record('sync','workshop_backups',error); return false; }
     db.settings.cloudBackupComplete=db.settings.cloudBackupComplete||{}; db.settings.cloudBackupComplete[cid]={day, complete:!!pack.manifest.complete, omitted:pack.manifest.omitted.length};
     db.settings.cloudBackupDay[cid]=day; save();
     return true;
-  }catch(e){ console.warn(e); return false; }
+  }catch(e){ window.WP?.Diagnostics?.record('sync','workshop_backups',e); return false; }
 }
 async function listWorkshopBackups(cid){
   try{
     const {data,error}=await window.supabaseClient.from('workshop_backups').select('id,day,taken_at,counts').eq('company_id',cid).order('day',{ascending:false}).limit(40);
+    if(error) window.WP?.Diagnostics?.record('sync','workshop_backups',error,cid);
     return error?null:(data||[]);
-  }catch(e){ return null; }
+  }catch(e){ window.WP?.Diagnostics?.record('sync','workshop_backups',e,cid); return null; }
 }
 async function restoreWorkshopBackup(cid, backupId){
   try{
     const {data,error}=await window.supabaseClient.from('workshop_backups').select('company_id,day,data').eq('id',backupId).eq('company_id',cid).maybeSingle();
-    if(error||!data||!data.data||typeof data.data!=='object') return false;
+    if(error||!data||!data.data||typeof data.data!=='object'){ window.WP?.Diagnostics?.record('sync','workshop_backups',error,cid); return false; }
     const check=await WP.Backup.verify(data.data);                          // a snapshot that does not match its manifest is refused
-    if(!check.ok){ console.warn('restore refused', check.problems); return false; }
+    if(!check.ok){ window.WP?.Diagnostics?.record('backup','workshop_backups',null,cid); return false; }
     const files=await WP.Backup.restoreFiles(window.supabaseClient, data.data);
-    if(!files.ok) console.warn('restore: some files could not be put back', files.problems);
+    if(!files.ok) window.WP?.Diagnostics?.record('backup','workshop_backups',null,cid);
     if(typeof downloadWorkshopFile==='function') downloadWorkshopFile(cid,'vor-wiederherstellung');
     // Let any already-issued deletes settle before deciding which snapshot IDs still exist.
     const active=[...activeCloudDeletes.values()].filter(x=>x.cid===cid);
@@ -1099,11 +1103,11 @@ async function restoreWorkshopBackup(cid, backupId){
     if(typeof audit==='function') audit('workshop.restore', String(data.day));
     save(true);
     // A pull started before apply cannot consume the new restore guard.
-    const refresh=()=>{ if(session?.company?.id===cid) syncAllCloud(true).catch(e=>console.warn(e)); };
+    const refresh=()=>{ if(session?.company?.id===cid) syncAllCloud(true).catch(e=>window.WP?.Diagnostics?.record('sync','workshop_backups',e)); };
     if(_cloudSyncInFlight) _cloudSyncInFlight.then(refresh,refresh);
     else refresh();
     return files.ok ? true : {partial:true, problems:files.problems};      // data is back, some documents/pictures are not
-  }catch(e){ console.warn(e); return false; }
+  }catch(e){ window.WP?.Diagnostics?.record('sync','workshop_backups',e); return false; }
 }
 function syncAllCloud(manual){
   const cid=session?.company?.id, user=session?.user;
@@ -1136,7 +1140,7 @@ function syncAllCloud(manual){
      everything else (which has no inter-dependencies among itself). */
   _manualCloudSync=!!manual;
   _cloudSyncInFlight = retryPendingCloud(manual)
-    .then(()=>syncWorkshopProfile().catch(()=>false))
+    .then(()=>syncWorkshopProfile().catch(e=>{ window.WP?.Diagnostics?.record('sync','workshop_profiles',e); return false; }))
     .then(()=>pull('customers',loadCustomersFromCloud))
     .then(()=>pull('vehicles',loadVehiclesFromCloud))
     .then(()=>Promise.all([

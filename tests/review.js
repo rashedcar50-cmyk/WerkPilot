@@ -10,6 +10,151 @@ module.exports=async function(assert, root){
   }
   const fn=(src,name)=>{ const m=src.match(new RegExp('function '+name+'\\([^)]*\\)\\{[\\s\\S]*?\\n\\}')); return m?m[0]:''; };
 
+  // P3-01. Public browser functions captured from main 158a2ab before extracting the three areas.
+  {
+    const expected=(
+      'D26 L addInvoiceRow addRepairPhoto addSearchSite addVehiclePhoto afterCustomerVehicle appLogo applyCloudMemberships '+
+      'applyMarkup applyPurchaseToInventory applySharedFileTo applyUiLang applyWorkshopPack appointmentToRepair '+
+      'appointments archiveBeleg askConfirm askKmAndStartJob assignKdNr attachPurchaseOriginal audit auditPage '+
+      'backupAllowed backupCounts backupCountsTotal backupWorkshopToCloud bindKbaEnter bindOriginal bindPl24Import '+
+      'bindReceiptField bindShellEvents bindVinEnter boot buildDocHTML buildWorkshopRechnung canEdit canEditBooks capWords '+
+      'captureSyncBase carThumb cashAutoClose cashBook cashPullCloud cashPushCloud cashStatus classifySyncError cleanVin '+
+      'clone closeMobileMenus closeModal cloudBackupsModal cloudCompanyFilter cloudDeletes cloudDiagModal cloudDiagnostics '+
+      'cloudForceRelogin cloudOwnerRole cloudSyncBannerHtml cloudSyncNowBtn cloudSyncTables cloudTableAllowed '+
+      'collectInvoiceRows companyLabel companyRows completeLogin compressImageForOCR compressVehiclePhoto '+
+      'computeInvoiceTotals confirmRowDelete consumePartsFromRepair consumeSharedWhatsApp convertRepairToInvoice '+
+      'createInvoiceAuto createInvoiceDraft customerBlock customerFromRow customerModal customerName customerOf '+
+      'customerOfVehicle customerToRow customers dLabel dashboard dateTidy dateTyping deDate deMoney dePrintName '+
+      'defaultWorkshopProfile deleteCloudRow deleteExpense deleteExpenseCloud deleteInvoice deletePurchase discardDraft '+
+      'docLang downloadEInvoice downloadInvoiceFile downloadOriginal downloadWorkshopFile draftsModal eInvoiceFor '+
+      'editCustomer editExpense editInvoice editVehicle employees ensureCompanyProfiles ensureKd esc estimates '+
+      'expenseAmounts expenseModal expenses exportEmail exportInvoicePDF exportPDF exportPrint exportWhatsApp fetchText '+
+      'fillInvoicePartySelects fillVinFields financeModal finishCloudDelete flushRows fmtWhen footBlock forgotPasswordModal '+
+      'freezeInvoiceParties fuelLabel getPrintFrame globalSearch goBack goPage grokOut grokPosLoad grokPosSave '+
+      'guardUnsavedInvoice head helpPage id importHenryArticles ingestScheinFile initializeStorage integrations '+
+      'invOriginalSku invUpper inventory invoiceDesigner invoiceForCustomer invoiceMergeMark invoiceModel invoicePrefix '+
+      'invoiceState invoices invoicesForCustomer isAccountant isDev isLaborLine isOpenStatus isStorageReceipt '+
+      'isWorkshopOwner isoDateToGerman issuedInvoices joinAddress journal laborText langOptions latNum lineSum lineVat '+
+      'listShareBar listWorkshopBackups load loadAppointmentsFromCloud loadCompanyPages loadCustomersFromCloud '+
+      'loadExpensesFromCloud loadInventoryFromCloud loadInvoicesFromCloud loadPurchasesFromCloud loadRaw '+
+      'loadRepairsFromCloud loadVehiclesFromCloud localIdForCloudId login logoFit lookupEasyWerkstatt lookupKatyArticle '+
+      'lookupKbaFree lookupKbaLocal lookupVin lookupVinEdge lookupVinNhtsa lookupVinVincario lowStock maintenanceDue '+
+      'mapKbaFuel markActivePage markSyncError markSyncOk mergeByCompany mergeDbInto mergeSchein mergeWorkshopProfile '+
+      'metaTbl migrateLegalName modal money mountDevDock nav navIcon newWorkshopModal nextAuftragNumber nextInvoiceNumber '+
+      'nextKdNr nextStornoNumber normStatus noteWorkshopProfileChange numberInvoiceRows openCamera openCameraForPurchase '+
+      'openDraft openKatySearch openPartsLink openPartsShop openProCamera openRepair openRepairDesk openRepairs '+
+      'openScheinWizard openStorage openTeiltool openWebSearch openWhatsAppApp originalButton originalField page '+
+      'parseAmount parseFahrzeugdaten parseHsnTsnHtml parseInvoiceLine parseVehicleOCR partsMarkup passwordResetScreen '+
+      'patchWorkshop payCode payLabel paymentModal pendingDrafts pendingSyncCount performCloudDelete persistNow pickVinVal '+
+      'pickWhatsApp pl24PanelHtml plT placeGrokFab plainTextDoc posTable preprocessSchein previewInvoice printDocMarkup '+
+      'printLineName publishDatabase purchaseManualModal purchases pushWorkshopProfile pwEyeEnhance queueCloudDelete '+
+      'readOpenAI receiptField receiptFile receiptLink receiptPath refreshInvoiceSums refreshInvoiceVat relatedDocsBar '+
+      'rememberKatyArticle rememberSyncBase removeSearchSite render renderWebSearch repairDesk repairEditModal '+
+      'repairLaborTotal repairModal repairPartsTotal repairStatusClass repairs reports repushLocalWinners '+
+      'reserveInvoiceNumber resolveCloudId resolveCloudProfile restoreOpenAI restoreWorkshopBackup retryPendingCloud '+
+      'roleCan roleForCompany rowById rowDeleteButton runGrokCommand salutationOptions salutationText save sbReady '+
+      'scanExpenseDocument scanPurchaseDocument scanScheinStartRepair scheduleSyncRerender scheinFileToCustomerVehicle '+
+      'scrubUiLang searchSiteUrl searchSites sendCloudDelete setPartsMarkup setRepairStatus settings settleMemberships '+
+      'sha1hex shareBar shopUrl showMergedIfIdle showSearchResults showSyncDetail shrinkLogo shrinkPhoto shrinkReceipt '+
+      'simpleModal slimForStorage splitGross stLabel stepQty storageError storageTransaction stornoError stornoInvoice '+
+      'stripTstBranding stripTstToken studio syncAllCloud syncBadge syncBase syncBaseKey syncFingerprint syncFingerprints '+
+      'syncMetadata syncTimestamp syncUntracked syncWorkshopProfile t table taxRate teiltoolOpenUrl teiltoolUrl '+
+      'toIsoDateOrNull toast todayISO toggleDevPanel totBlock touch uiLocale unpaidInvoices uploadReceipt '+
+      'uploadWorkshopFile upsertAppointmentCloud upsertCustomerCloud upsertExpenseCloud upsertInventoryCloud '+
+      'upsertInvoiceCloud upsertPurchaseCloud upsertRepairCloud upsertRow upsertVehicleCloud vagModelFromVin vehicleModal '+
+      'vehicleName vehicleOf vehicles viewReceipt viewReceiptPDF vinMakeFromWmi vinModelYear visibleCompanies waBtn '+
+      'waFileInput whatsappReady wireInvoiceUppercase workshop workshopInfo workshopLegalGaps workshopPack wpProfileSnap '+
+      'writeOpenAI'
+    ).trim().split(/\s+/);
+    // Keep the storage open pending so the scripts register globals without logging in.
+    const listeners={}, memory=new Map(), warnings=[];
+    const sandbox={
+      console:{warn:(...args)=>warnings.push(args),error:(...args)=>warnings.push(args),log(){}},
+      indexedDB:{open:()=>({})},localStorage:{getItem:k=>memory.get(k)||null,setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)},
+      addEventListener:(name,fn)=>(listeners[name]??=[]).push(fn),setInterval(){},setTimeout(){},clearTimeout(){},
+      location:{hostname:'localhost',search:'',hash:'',protocol:'https:',href:'https://localhost/'},navigator:{},
+      document:{addEventListener(){},getElementById(){},querySelector(){},querySelectorAll(){return [];},documentElement:{},body:{}},
+      URL,URLSearchParams,TextEncoder,TextDecoder,Blob
+    };
+    sandbox.window=sandbox.self=sandbox;
+    vm.createContext(sandbox);
+    const scripts=[...read('index.html').matchAll(/<script src="([^"]+)" defer>/g)].map(m=>m[1]);
+    for(const src of scripts){
+      const file=src.split('?')[0];
+      if(file==='supabase-config.js') continue; // per-deployment credentials
+      sandbox.document.currentScript={src:'https://localhost/'+src};
+      vm.runInContext(read(file),sandbox,{filename:file});
+    }
+    const missing=expected.filter(name=>typeof sandbox[name]!=='function');
+    assert(expected.length===397 && !missing.length,'P3-01: all 397 original globals survive ordered loading '+missing.join(', '));
+    const appFiles=['purchases','expenses','workshop-settings'];
+    const cache=read('sw.js');
+    assert(appFiles.every(name=>{
+      const i=scripts.findIndex(src=>src.startsWith('js/'+name+'.js?'));
+      return i>=0 && i<scripts.findIndex(src=>src.startsWith('js/app.js?')) && cache.includes('./'+scripts[i]);
+    }),'P3-01: extracted scripts loaded before app and precached');
+    const D=sandbox.WP.Diagnostics;
+    const pos=scripts.findIndex(f=>f.startsWith('js/diagnostics.js?'));
+    assert(D && pos>=0 && pos<scripts.findIndex(f=>f.startsWith('js/core.js?')) && cache.includes('./'+scripts[pos]),
+      'P3-03: diagnostics loaded before storage and precached');
+    if(D){
+      const login=(id,role)=>vm.runInContext('session='+JSON.stringify({company:{id},user:{role}}),sandbox);
+      login('ws_a','manager');
+      const secrets=['private@example.org','DE89370400440532013000','eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.fakeSignature',
+        'aB7/'.repeat(350),'Customer Name','<Invoice>confidential</Invoice>','Bearer test-key'];
+      const hostile=secrets.join(' ');
+      const version=read('index.html').match(/CUR='([\d.]+)'/)[1];
+      for(let i=0;i<205;i++) D.record('sync',i<5?'vehicles':'customers',new Error('network '+hostile));
+      const saved=memory.get('wp.diagnostics.v1');
+      const rows=D.report().split('\n');
+      assert(rows.length===200 && JSON.parse(saved).length===200 && rows.every(r=>r.includes('customers') && r.includes('network') &&
+        r.includes('ws_a') && r.includes(version) && /^\d{4}-\d\d-\d\dT/.test(r)),'P3-03: last 200 only, ISO time, workshop, release, classified table');
+      for(const type of ['error','unhandledrejection']) for(const listener of listeners[type]) listener({error:hostile,reason:hostile,message:hostile});
+      D.record(hostile,hostile,hostile);
+      D.record('sync',hostile,hostile);
+      sandbox.alert=sandbox.render=sandbox.toast=()=>{};
+      sandbox.eInvoiceFor=()=>({ok:false,errors:[hostile],rules:['BR-01',hostile,'BR-01 '+hostile]});
+      sandbox.downloadEInvoice('i');
+      sandbox.storageError(hostile);
+      sandbox.db.settings.cloudDeletes={ws_a:{repairs:['1']}};
+      sandbox.finishCloudDelete('ws_a','repairs','1',true);
+      await sandbox.WP.Numbers.allocate({rpc:async()=>({error:{code:'42501',message:hostile}})},{company:'ws_a'});
+      sandbox.supabaseClient={from:()=>({select(){return this;},eq(){return this;},order(){return this;},
+        range:async()=>({error:{message:'row-level security '+hostile}})})};
+      await sandbox.loadCustomersFromCloud();
+      sandbox.supabaseClient.from=()=>({select(){return this;},eq(){return this;},gt(){return this;},order(){return this;},range:async()=>({error:{message:'network '+hostile}})});
+      const cash=sandbox.WP.Cash;
+      await cash.pullCloud(sandbox.supabaseClient,cash.newBook('ws_a'));
+      const report=D.report();
+      assert(['Uncaught error','Unhandled rejection','Storage failure','Delete refused','Number reservation','DENIED','BR-01','customers company','cash_entries network'].every(v=>report.includes(v)),
+        'P3-03: exceptions, storage, delete, numbering, rule and classified sync failures');
+      let copied='';
+      sandbox.navigator.clipboard={writeText:async text=>{copied=text;}};
+      await D.copy();
+      assert(copied===report && copied.length>0 && warnings.length && !secrets.some(x=>(copied+memory.get('wp.diagnostics.v1')+JSON.stringify(warnings)).includes(x)),
+        'P3-03: clipboard, console and persisted entries omit hostile values');
+      login('ws_b','developer');
+      assert(!D.report().includes('ws_a'),'P3-03: another workshop cannot read these entries');
+      for(const role of ['mechanic','accountant','office','warehouse']){
+        login('ws_a',role); copied='';
+        await D.copy();
+        assert(!D.report() && !copied && !D.open(),'P3-03: no read or copy for '+role);
+      }
+      login('ws_a','developer');
+      assert(D.report()===report,'P3-03: developer can read the workshop report');
+      const stored=JSON.parse(memory.get('wp.diagnostics.v1'));
+      stored[0].message=hostile;
+      memory.set('wp.diagnostics.v1',JSON.stringify(stored));
+      const reload={console:sandbox.console,session:vm.runInContext('session',sandbox),document:{currentScript:{src:scripts[pos]}},
+        localStorage:{...sandbox.localStorage,setItem(){throw Error('quota');}},addEventListener(){}};
+      reload.window=reload;
+      vm.runInNewContext(read('js/diagnostics.js'),reload);
+      assert(reload.WP.Diagnostics.report()===report,'P3-03: reload rebuilds safe messages from codes');
+      reload.WP.Diagnostics.record('storage');
+      assert(reload.WP.Diagnostics.report().endsWith('Storage failure'),'P3-03: quota failure leaves diagnostics in memory');
+    }
+  }
+
   // P1-10b: use the same cloud row across a restore, payment and cancellation.
   {
     const fake=require('./fakesupabase'), server=fake.withNumbering(fake({invoices:['id']}));
@@ -147,7 +292,7 @@ module.exports=async function(assert, root){
         ['purchases','expenses'].every(table=>migration.includes('alter table public.'+table+' add column original_invoice jsonb')),
         'P1-08: schema stores references and the receipt bucket accepts XML');
       assert(['sw.js','index.html'].every(f=>read(f).includes('js/invoice-receive.js')) &&
-        ['purchase','expense'].every(kind=>read('js/app.js').includes("bindOriginal('"+kind+"'")),'P1-08: import is wired into both forms and cached');
+        ['purchase','expense'].every(kind=>read('js/'+kind+'s.js').includes("bindOriginal('"+kind+"'")),'P1-08: import is wired into both forms and cached');
       const built=B.build(store,'w',new Date().toISOString());
       await B.backupFiles(sb,'w',built); await B.seal(built.pack);
       const files=built.pack.manifest.files;
@@ -632,7 +777,7 @@ module.exports=async function(assert, root){
 
   /* ---- P1-15: a restore whose files could not be put back does not report plain success ---- */
   {
-    const cl=read('js/cloud.js'), ap=read('js/app.js');
+    const cl=read('js/cloud.js'), ap=read('js/workshop-settings.js');
     const body=fn(cl,'restoreWorkshopBackup');
     assert(/return files\.ok \? true : \{partial:true, problems:files\.problems\};/.test(body), 'P1-15: restoreWorkshopBackup returns the missing files instead of plain "true"');
     assert(/ok&&ok\.partial/.test(ap), 'P1-15: the screen says that documents or pictures are missing');
@@ -705,7 +850,7 @@ module.exports=async function(assert, root){
     const d=new RealDate(2026,11,31,0,30,0);
     const utc=d.toISOString().slice(0,10);
     assert(today==='2026-12-31', 'P2-06: half past midnight on 31.12. is 31.12. (was '+utc+' by UTC when the zone is east of Greenwich)');
-    const ap=read('js/app.js');
+    const ap=read('js/purchases.js');
     assert(!/\$\('#p_date'\)\.value \|\| new Date\(\)\.toISOString\(\)\.slice\(0,10\)/.test(ap), 'P2-06: purchase dates use the local day');
   }
 
