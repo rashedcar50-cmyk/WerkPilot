@@ -208,8 +208,9 @@ export function service({env,fetcher=fetch,now=Date.now}){
     if(action==='begin' && String(b.args?.p_idempotency_key).startsWith('teiltool:') &&
       (environment!=='LIVE' || company!=='de' || b.args.p_kind!=='deposit' || b.args.p_invoice!=null ||
         !b.args.p_note?.startsWith('Forderungseingang Teiltool · '))) fail('SHOP_CASH_REFUSED');
-    // A TEST signature is not tax evidence. A TEST booking must never settle a real invoice.
-    if(action==='begin' && environment==='TEST' && b.args?.p_invoice!=null) fail('TEST_INVOICE_REFUSED');
+    // A TEST signature is not tax evidence. A TEST booking must never settle a real invoice. Only a separate test
+    // project sets FISCAL_ALLOW_TEST_INVOICES=1 so that its synthetic invoices can be settled.
+    if(action==='begin' && environment==='TEST' && b.args?.p_invoice!=null && env('FISCAL_ALLOW_TEST_INVOICES')!=='1') fail('TEST_INVOICE_REFUSED');
     if(action!=='begin' && !uuid.test(b.id)) fail('UNKNOWN_OPERATION');
     const {op,client,invoice}=action==='begin'?await book('begin',{args:b.args}):
       await book(action==='abort'?'cancel_intent':'read',

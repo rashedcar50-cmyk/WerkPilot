@@ -20,11 +20,13 @@ function parseAmount(v){ v=String(v==null?'':v).trim().replace(/[^\d.,-]/g,''); 
 // <expense-cash>
 // A cash expense paid out of the till is booked once as a withdrawal in the signed cash book. After that the
 // amount and the payment method are fixed. An old cash expense that is only being relabelled is left alone.
-function expenseCashPlan(old,next,cashOn,today){
+// cashState: 'off' (no cash book in use), 'on' (cash book ready), 'down' (cash book is set up but not available now).
+function expenseCashPlan(old,next,cashState,today){
   const same=Math.abs(Number(old.total_amount)-Number(next.total_amount))<0.005;
   if(old.cashOperation) return next.payment_method==='cash' && same?{}:{error:'booked'};
-  if(next.payment_method!=='cash' || !cashOn) return {};
+  if(next.payment_method!=='cash' || cashState==='off') return {};
   if(old.id && old.payment_method==='cash' && same) return {};
+  if(cashState==='down') return {error:'down'};
   return next.date===today?{book:true}:{error:'date'};
 }
 // </expense-cash>
@@ -44,6 +46,7 @@ window.editExpense=editExpense; window.deleteExpense=deleteExpense;
 // gross amount with VAT rate (net and VAT are calculated) and how it was paid.
 function expenseModal(existing){
   const x=existing||{}, ar=db.settings.uiLang==='ar', T=(de,a)=>ar?a:de;
+  const newId=existing?existing.id:id('x');   // the same id on every save attempt: a retry never books a second withdrawal
   const rate=x.taxRate===undefined?19:Number(x.taxRate), tot=existing?expenseAmounts(x).total:'';
   const cats=EXPENSE_CATS.includes(x.category||'')||!x.category?EXPENSE_CATS:[x.category].concat(EXPENSE_CATS);
   modal(existing?t('edit'):t('newExpense'),`<div class="form-grid">
@@ -65,10 +68,12 @@ function expenseModal(existing){
     if(!note) return toast(t('needName'));
     if(!(total>0)) return toast(t('needQtyPrice'));
     const sp=splitGross(total, Number($('#xRate').value));
-    const o=Object.assign({}, x, {id:x.id||id('x'), companyId:x.companyId||session.company.id, date:$('#xDate').value.trim()||todayISO(), note, category:$('#xCat').value,
+    const o=Object.assign({}, x, {id:x.id||newId, companyId:x.companyId||session.company.id, date:$('#xDate').value.trim()||todayISO(), note, category:$('#xCat').value,
       supplier_name:$('#xSupp').value.trim(), receipt_number:$('#xNo').value.trim(), taxRate:Number($('#xRate').value), amount:sp.total, total_amount:sp.total, net_amount:sp.net, tax_amount:sp.tax, payment_method:$('#xPay').value});
-    const plan=expenseCashPlan(x,o,!!(W.cashStatus&&W.cashStatus().enabled),todayISO());
+    const cashState=W.cashStatus&&W.cashStatus().enabled?'on':(db.settings&&db.settings.cashMode==='tse'?'down':'off');
+    const plan=expenseCashPlan(x,o,cashState,todayISO());
     if(plan.error==='booked') return toast(T('Diese Barausgabe ist in der Kasse gebucht. Betrag und Zahlungsart sind gesperrt.','هذه النفقة النقدية مسجلة في الصندوق، ومبلغها وطريقة دفعها مقفلان.'));
+    if(plan.error==='down') return toast(T('Die Kasse ist eingerichtet, aber gerade nicht verfügbar. Barausgabe jetzt nicht speichern: erst die Kasse verbinden.','الصندوق مُعدّ لكنه غير متاح الآن. لا تُحفظ النفقة النقدية قبل ربط الصندوق.'));
     if(plan.error==='date') return toast(T('Barausgaben aus der Kasse nur mit dem heutigen Datum buchen.','تُسجَّل النفقات النقدية من الصندوق بتاريخ اليوم فقط.'));
     if(plan.book){
       const book=W.cashBook&&W.cashBook();
@@ -76,7 +81,7 @@ function expenseModal(existing){
       const btn=$('#msave'); if(btn) btn.disabled=true;
       try{
         const entry=await WP.Cash.record(book,{type:'withdrawal',amount:o.total_amount,at:new Date().toISOString(),user:session.user.name,
-          note:'Barausgabe: '+note},WP.CashTse);
+          note:'Barausgabe: '+note,idempotencyKey:'expense:'+o.id},WP.CashTse);
         o.cashOperation=entry.operationId||('seq:'+entry.seq);
       }catch(e){ if(btn) btn.disabled=false; return toast((e&&e.message)||'Kassenbuchung fehlgeschlagen'); }
     }
@@ -164,7 +169,7 @@ supplier_name:ai.supplier_name||'',
 net_amount:scanNum(ai.net_amount)||(amount-scanNum(ai.tax_amount)),
 tax_amount:scanNum(ai.tax_amount),
 total_amount:amount,
-payment_method:ai.payment_method||'',
+payment_method:ai.payment_method==='cash'?'':(ai.payment_method||''),   // cash is chosen by hand so it reaches the cash book
 receipt_number:ai.receipt_number||'',
 notes:ai.notes||''
 };

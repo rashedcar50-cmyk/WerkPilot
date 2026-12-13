@@ -1,30 +1,76 @@
--- Requires 0012 and 0014. Same protection for an expense that carries an original document
--- (a received invoice): no delete, no replacing or removing the original, a void needs a dated reason.
+-- Requires 0012, 0014 and 0015. One guard for received invoices (purchases and expenses) and for the link between a
+-- cash expense and its withdrawal in the cash book. Apply after 0016. Replaces the purchases guard of 0014.
 begin;
 
-create function public.wp_guard_expense_original() returns trigger
+-- Original document: no delete, no replacing or removing it, edits only grow, a void needs a reason and a valid date.
+create function public.wp_original_guard(tg text, old_doc jsonb, new_doc jsonb, old_company text, new_company text, old_id bigint, new_id bigint)
+returns void language plpgsql set search_path = pg_catalog as $$
+begin
+  if old_doc is null then return; end if;
+  if tg='DELETE' then raise exception 'Record has an original invoice' using errcode='42501'; end if;
+  if new_company is distinct from old_company or new_id is distinct from old_id
+     or new_doc is null
+     or (new_doc - 'edits' - 'void') is distinct from (old_doc - 'edits' - 'void')
+     or (old_doc ? 'void' and new_doc->'void' is distinct from old_doc->'void')
+     or (old_doc ? 'edits' and (jsonb_typeof(new_doc->'edits') is distinct from 'array'
+         or not coalesce(new_doc->'edits','[]'::jsonb) @> (old_doc->'edits'))) then
+    raise exception 'Original, earlier edits or void record cannot be removed or replaced' using errcode='42501';
+  end if;
+  if new_doc ? 'void' then
+    if coalesce(btrim(new_doc #>> '{void,reason}'),'')='' or coalesce(btrim(new_doc #>> '{void,at}'),'')='' then
+      raise exception 'A dated void reason is required';
+    end if;
+    begin perform (new_doc #>> '{void,at}')::timestamptz;
+    exception when others then raise exception 'A dated void reason is required'; end;
+  end if;
+end $$;
+
+create or replace function public.wp_guard_purchase_original() returns trigger
 language plpgsql set search_path = pg_catalog as $$
 begin
-  if old.original_invoice is not null then
-    if tg_op='DELETE' then
-      raise exception 'Expense has an original invoice' using errcode='42501';
-    end if;
-    if new.company_id is distinct from old.company_id or new.id is distinct from old.id
-       or (new.original_invoice - 'edits' - 'void') is distinct from (old.original_invoice - 'edits' - 'void')
-       or (old.original_invoice ? 'void' and new.original_invoice->'void' is distinct from old.original_invoice->'void') then
-      raise exception 'Expense original or void record cannot be removed or replaced' using errcode='42501';
-    end if;
-  end if;
+  perform public.wp_original_guard(tg_op, old.original_invoice,
+    case when tg_op='DELETE' then null else new.original_invoice end, old.company_id,
+    case when tg_op='DELETE' then null else new.company_id end, old.id,
+    case when tg_op='DELETE' then null else new.id end);
   if tg_op='DELETE' then return old; end if;
-  if new.original_invoice ? 'void' and
-     (coalesce(btrim(new.original_invoice #>> '{void,reason}'),'')='' or
-      coalesce(btrim(new.original_invoice #>> '{void,at}'),'')='') then
-    raise exception 'A dated void reason is required';
-  end if;
   return new;
 end $$;
 
-create trigger wp_guard_expense_original before update or delete on public.expenses
-  for each row execute function public.wp_guard_expense_original();
+create function public.wp_guard_expense() returns trigger
+language plpgsql security definer set search_path = pg_catalog as $$
+declare
+  link text; old_link text := case when tg_op='INSERT' then '' else coalesce(old.metadata->>'cashOperation','') end;
+  op public.cash_operations%rowtype;
+begin
+  if tg_op<>'INSERT' then
+    perform public.wp_original_guard(tg_op, old.original_invoice,
+      case when tg_op='DELETE' then null else new.original_invoice end, old.company_id,
+      case when tg_op='DELETE' then null else new.company_id end, old.id,
+      case when tg_op='DELETE' then null else new.id end);
+    -- A booked cash expense keeps its amount, payment method and link, and is never deleted.
+    if old_link<>'' then
+      if tg_op='DELETE' then raise exception 'Cash expense is booked in the cash book' using errcode='42501'; end if;
+      if new.total_amount is distinct from old.total_amount or new.payment_method is distinct from old.payment_method
+         or coalesce(new.metadata->>'cashOperation','') is distinct from old_link then
+        raise exception 'Cash expense is booked in the cash book' using errcode='42501';
+      end if;
+    end if;
+  end if;
+  if tg_op='DELETE' then return old; end if;
+  link := coalesce(new.metadata->>'cashOperation','');
+  if link<>'' and link is distinct from old_link and link ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    select * into op from public.cash_operations where id=link::uuid;
+    if not found or op.company_id is distinct from new.company_id or op.state<>'finished' or op.kind<>'withdrawal'
+       or op.amount is distinct from -coalesce(new.total_amount,0) or new.payment_method is distinct from 'cash'
+       or exists(select 1 from public.expenses e where e.metadata->>'cashOperation'=link and e.id is distinct from new.id) then
+      raise exception 'Cash link does not match a finished withdrawal of this amount' using errcode='23514';
+    end if;
+  end if;
+  return new;
+end $$;
+revoke all on function public.wp_guard_expense(), public.wp_original_guard(text,jsonb,jsonb,text,text,bigint,bigint) from public,anon,authenticated;
+
+create trigger wp_guard_expense before insert or update or delete on public.expenses
+  for each row execute function public.wp_guard_expense();
 
 commit;
