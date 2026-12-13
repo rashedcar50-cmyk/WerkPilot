@@ -46,6 +46,9 @@ module.exports = async (assert, root) => {
   assert(expSrc.includes('if(x.cashPending) return deletePendingExpense(x);') && expSrc.includes("if(state==='reserved') return") && expSrc.includes("if(state==='finished') return") && expSrc.includes("if(state==='unknown') return"),
     'X22: an open draft is deleted only when the server reports no or an aborted withdrawal');
   assert(fs.readFileSync(path.join(root, 'js/tax-book.js'), 'utf8').includes('return !x.cashPending && !x.original?.review'), 'X23: an open draft is not counted in the tax book');
+  assert(expSrc.includes("known.state==='finished' && known.id") && expSrc.includes("known.state==='none' || known.state==='aborted'") && !expSrc.includes('const unclear='),
+    'X24: after a failed booking only the server state decides: finished links, none/aborted drops the draft, anything else keeps it');
+  assert(fs.readFileSync(path.join(root, 'js/tax-export.js'), 'utf8').includes('cashPending:r.metadata?.cashPending||null'), 'X25: the server tax export sees open drafts');
   const cloud = fs.readFileSync(path.join(root, 'js/cloud.js'), 'utf8');
-  assert(cloud.includes('cashOperation:x.cashOperation') && cloud.includes('cashOperation:(r.metadata'), 'X9: the cash link survives the cloud round trip');
+  assert(cloud.includes('cashOperation:x.cashOperation') && cloud.includes('cashOperation:(r.metadata') && cloud.includes('cashPending:(r.metadata&&r.metadata.cashPending)||null'), 'X9: the cash link survives the cloud round trip');
 };

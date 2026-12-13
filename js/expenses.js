@@ -40,16 +40,20 @@ function expenseCashState(status,settings,book){
   return unused && !used?'off':'down';
 }
 // </expense-cash>
+// What the server knows about the withdrawal of a draft: none, reserved, finished, aborted, or unknown (not reachable).
+async function expenseCashServerState(company,key){
+  try{
+    const r=await window.supabaseClient.from('cash_operations').select('id,state,business_date').eq('company_id',company).eq('idempotency_key',key);
+    if(r.error || !Array.isArray(r.data)) return {state:'unknown'};
+    return r.data.length?{state:r.data[0].state,id:r.data[0].id,businessDate:r.data[0].business_date}:{state:'none'};
+  }catch(e){ return {state:'unknown'}; }
+}
 // A draft whose withdrawal is not settled is deleted only when the server says that nothing was booked:
 // the operation does not exist or was aborted. Reserved or finished: reconcile or save again first.
 async function deletePendingExpense(x){
   const ar=db.settings.uiLang==='ar', T=(de,a)=>ar?a:de, sb=window.supabaseClient;
   const key=(x.cashPending&&x.cashPending.key)||('expense:'+x.id);
-  let state='unknown';
-  try{
-    const r=await sb.from('cash_operations').select('state').eq('company_id',x.companyId).eq('idempotency_key',key);
-    if(!r.error && Array.isArray(r.data)) state=r.data.length?r.data[0].state:'none';
-  }catch(e){}
+  const state=(await expenseCashServerState(x.companyId,key)).state;
   if(state==='unknown') return toast(T('Server nicht erreichbar. Offene Barausgabe erst löschen, wenn die Kassenbuchung geklärt ist.','الخادم غير متاح. لا تُحذف النفقة المعلّقة قبل حسم قيد الصندوق.'));
   if(state==='reserved') return toast(T('Die Kassenbuchung ist noch offen. Zuerst im Kassenbuch abgleichen.','قيد الصندوق ما زال مفتوحاً. طابقه أولاً في دفتر الصندوق.'));
   if(state==='finished') return toast(T('Die Entnahme ist in der Kasse gebucht. Ausgabe erneut speichern, nicht löschen.','السحب مسجل في الصندوق. أعد حفظ النفقة ولا تحذفها.'));
@@ -128,17 +132,21 @@ function expenseModal(existing){
         delete o.cashPending;
       }catch(e){
         if(btn) btn.disabled=false;
+        // Only the server decides what happened. A missing local reservation proves nothing: the withdrawal may
+        // have been signed and only the saving afterwards failed.
         const key=o.cashPending.key||('expense:'+o.id);
-        const unclear=(book.pending||[]).some(i=>i.args&&i.args.p_idempotency_key===key);
-        if(!unclear){
-          // Refused before anything was reserved: nothing is open, so no draft stays behind.
+        const known=await expenseCashServerState(o.companyId,key);
+        if(known.state==='finished' && known.id){
+          o.cashOperation=known.id; o.date=known.businessDate||o.date; delete o.cashPending;
+        }else if(known.state==='none' || known.state==='aborted'){
           const i=db.expenses.findIndex(e=>e.id===o.id);
           if(i>=0){ if(stored) db.expenses[i]=stored; else db.expenses.splice(i,1); }
           save(); render();
-          return toast(T('Kassenbuchung abgelehnt: ','رُفض تسجيل الصندوق: ')+((e&&e.message)||''));
+          return toast(T('Kassenbuchung nicht gebucht: ','لم يُسجَّل قيد الصندوق: ')+((e&&e.message)||''));
+        }else{
+          if(typeof upsertExpenseCloud==='function') upsertExpenseCloud(o); render();
+          return toast(T('Kassenbuchung nicht abgeschlossen: ','لم يكتمل تسجيل الصندوق: ')+((e&&e.message)||'')+T(' Die Ausgabe ist als offen gespeichert. Erneut speichern, nicht neu anlegen.',' النفقة محفوظة كمعلّقة. أعد حفظها ولا تنشئ نفقة جديدة.'));
         }
-        if(typeof upsertExpenseCloud==='function') upsertExpenseCloud(o); render();
-        return toast(T('Kassenbuchung nicht abgeschlossen: ','لم يكتمل تسجيل الصندوق: ')+((e&&e.message)||'')+T(' Die Ausgabe ist als offen gespeichert. Erneut speichern, nicht neu anlegen.',' النفقة محفوظة كمعلّقة. أعد حفظها ولا تنشئ نفقة جديدة.'));
       }
     }
     await saveOriginal(o);
