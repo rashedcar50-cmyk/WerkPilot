@@ -99,5 +99,11 @@ module.exports = async (assert, root) => {
     assert(pv.plate === 'HH AB 1' && pv.make === '', 'X33f: a typed plate becomes a vehicle with the plate only');
     assert(src.includes('materializeParties()') && src.indexOf('const issue=async ()=>{\n      materializeParties();') > 0 && src.includes('if(draftMode){\n      materializeParties();') &&
       src.includes('newCustName') && src.includes('window.__invPendingVehicle'), 'X33g: new customer and vehicle are created only when the invoice is saved or issued');
+    // X34: the preview button shows the invoice without saving anything
+    assert(src.includes("id='mpreview'") && src.includes('window.__invPreview=true') &&
+      src.indexOf('if(previewMode){ showInvoiceDraftPreview') > 0 &&
+      src.indexOf('if(previewMode){ showInvoiceDraftPreview') < src.indexOf('if(draftMode){\n      materializeParties();') &&
+      /db\.invoices=db\.invoices\.filter\(x=>x!==tmp\)/.test(src) && !/showInvoiceDraftPreview[\s\S]{0,1500}save\(\)/.test(src.slice(src.indexOf('function showInvoiceDraftPreview'), src.indexOf('window.showInvoiceDraftPreview'))),
+      'X34: preview button renders a temporary copy, removes it again and never saves');
   }
 };

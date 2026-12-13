@@ -451,9 +451,10 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     let custIdFinal=custId||veh.customerId||'';
     // Drafts (js/invoice-drafts.js): "save as draft" keeps number and Leistungsdatum; issuing needs working time.
     const draftMode=!!window.__invDraftMode; window.__invDraftMode=false;
+    const previewMode=!!window.__invPreview; window.__invPreview=false;                // "Vorschau": show only, nothing is saved
     const payLater=!!window.__invPayLater; window.__invPayLater=false;                 // "Zahlung später": issued, nothing paid
     const payMethod=payLater?'open':payCode($('#pay')&&$('#pay').value);
-    if(!draftMode && !payLater && payMethod==='open' && !(existing&&existing.lifecycle!=='draft'))
+    if(!previewMode && !draftMode && !payLater && payMethod==='open' && !(existing&&existing.lifecycle!=='draft'))
       return toast(db.settings.uiLang==='ar'?'اختر طريقة الدفع، أو اضغط «الدفع الآجل».':'Bitte Zahlungsart wählen oder „Zahlung später“ drücken.');
     const wasDraft=!!(existing && existing.lifecycle==='draft');
     const obj={id:existing?existing.id:id('i'),cloudId:existing&&existing.cloudId,companyId:session.company.id,vehicleId:$('#fv').value,km:veh.km||existing&&existing.km||'',customerId:custIdFinal,parts,labor,discount,tax,net,total,date:existing?existing.date:new Date().toISOString(),
@@ -477,6 +478,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
         obj.vehicleId=madeVeh.id;
       }
     };
+    if(previewMode){ showInvoiceDraftPreview(obj, newCustName, pendingVeh, existing); return; }
     if(draftMode){
       materializeParties();
       // No number for a draft (owner 06.12.2026): it gets the next free number when it is issued.
@@ -568,6 +570,13 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     lb.textContent=db.settings.uiLang==='ar'?'الدفع الآجل':'Zahlung später';
     lb.onclick=()=>{ window.__invPayLater=true; try{ $('#msave').click(); } finally{ window.__invPayLater=false; } };
     $('#msave').insertAdjacentElement('afterend', lb);
+  }
+  // "Vorschau": the whole invoice as it will print, without saving or issuing anything.
+  if($('#msave')){
+    const pb=document.createElement('button'); pb.type='button'; pb.className='btn'; pb.id='mpreview';
+    pb.textContent=db.settings.uiLang==='ar'?'معاينة':'Vorschau';
+    pb.onclick=()=>{ window.__invPreview=true; try{ $('#msave').click(); } finally{ window.__invPreview=false; } };
+    $('#msave').insertAdjacentElement('beforebegin', pb);
   }
   guardUnsavedInvoice(!existing);
   if(existing && existing.lines && existing.lines.length){
@@ -786,6 +795,38 @@ function guardUnsavedInvoice(isNew){
   };
   ['#mcancel','#xmod'].forEach(sel=>{ const b=$(sel); if(b) b.onclick=ask; });
 }
+// Preview of an unsaved invoice: a temporary copy is rendered and removed again at once (nothing is stored,
+// no number, no customer or vehicle is created, no customer number assigned).
+function showInvoiceDraftPreview(obj, newCustName, pendingVeh, existing){
+  const ar=db.settings.uiLang==='ar';
+  const tmp=Object.assign({}, obj, {id:'preview-'+obj.id, lifecycle:'draft', number:'', paid:false,
+    serviceDate:obj.serviceDate||todayISO(), date:new Date().toISOString()});
+  if(existing && existing.number && existing.lifecycle!=='draft') tmp.number=existing.number;
+  let tc=null, tv=null, page='';
+  try{
+    if(newCustName){ tc=WP.InvoiceParties.newCustomer(newCustName,session.company.id,'preview-c'); db.customers.push(tc); tmp.customerId=tc.id; }
+    if(pendingVeh){ tv=WP.InvoiceParties.newVehicle(pendingVeh,session.company.id,'preview-v',tmp.customerId); db.vehicles.push(tv); tmp.vehicleId=tv.id; }
+    db.invoices.push(tmp);
+    page=printDocMarkup('invoices', tmp.id);
+  }catch(e){ console.error(e); toast(String(e&&e.message||e)); }
+  finally{
+    db.invoices=db.invoices.filter(x=>x!==tmp);
+    if(tc) db.customers=db.customers.filter(x=>x!==tc);
+    if(tv) db.vehicles=db.vehicles.filter(x=>x!==tv);
+  }
+  if(!page) return;
+  document.querySelectorAll('.inv-preview-overlay').forEach(n=>n.remove());
+  const box=document.createElement('div'); box.className='ask-overlay inv-preview-overlay';
+  box.innerHTML=`<div class="ask-box" role="dialog" style="width:min(900px,98vw);height:94vh;display:flex;flex-direction:column;padding:10px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin:0 0 8px"><h3 style="margin:0">${ar?'معاينة (غير محفوظة)':'Vorschau (nicht gespeichert)'}</h3>
+    <button type="button" class="btn primary" id="ivpClose">${ar?'رجوع للفاتورة':'Zurück zur Rechnung'}</button></div>
+    <iframe title="Vorschau" style="flex:1;width:100%;border:0;background:#fff"></iframe></div>`;
+  document.body.appendChild(box);
+  box.querySelector('iframe').srcdoc=page;
+  box.querySelector('#ivpClose').onclick=()=>box.remove();
+  box.addEventListener('click',e=>{ if(e.target===box) box.remove(); });
+}
+window.showInvoiceDraftPreview=showInvoiceDraftPreview;
 function previewInvoice(iid){
   try{
     modal(t('showDesign')||t('preview')||'Preview',
