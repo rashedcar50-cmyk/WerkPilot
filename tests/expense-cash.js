@@ -27,6 +27,20 @@ module.exports = async (assert, root) => {
   assert(expSrc.includes("idempotencyKey:'expense:'+o.id") && expSrc.includes('x.id||newId'), 'X12: the withdrawal carries a stable key per expense, so a retry cannot book twice');
   assert(expSrc.includes("ai.payment_method==='cash'?''"), 'X13: a scanned receipt never stores a guessed cash payment');
   assert(fs.readFileSync(path.join(root, 'js/tax-book.js'), 'utf8').includes("return (expenses||[]).filter(function(x){ return !x.original?.review && !x.original?.void"), 'X14: a voided expense is not counted in the tax book');
+  const state = new Function(part + '; return expenseCashState;')();
+  assert(state({ enabled: true }, {}, null) === 'on' && state({ enabled: false, reason: 'NOT_CONFIGURED' }, {}, { entries: [] }) === 'off' && state(null, {}, null) === 'off',
+    'X15: ready is on; nothing configured and no book is off');
+  assert(state({ enabled: false, reason: 'TSS_NOT_INITIALIZED' }, {}, null) === 'down' && state({ enabled: false, reason: 'PROVIDER_UNREACHABLE' }, {}, null) === 'down' &&
+    state({ enabled: false, reason: 'NOT_CONFIGURED' }, {}, { registerId: 'K1', entries: [] }) === 'down' && state({ enabled: false, reason: 'cash_off' }, { cashMode: 'tse' }, null) === 'down',
+    'X16: a provider fault, an existing register or a switched-on cash mode never reads as "no cash register"');
+  assert(plan(cash({ cashPending: { note: 'n' } }), cash({ date: '2026-12-01' }), 'on', today).book === true &&
+    plan(cash({ cashPending: { note: 'n' } }), cash({ total_amount: 21 }), 'on', today).error === 'pending' &&
+    plan(cash({ cashPending: { note: 'n' } }), cash(), 'down', today).error === 'down',
+    'X17: a draft saved before signing completes the same booking on any day and cannot change amount or method');
+  assert(plan(cash({ cashOperation: 'op1' }), cash({ date: '2026-12-01' }), 'on', today).error === 'booked', 'X18: the date of a booked cash expense is fixed');
+  assert(expSrc.indexOf('put(); save();') > 0 && expSrc.indexOf('put(); save();') < expSrc.indexOf('await WP.Cash.record(') && expSrc.includes('note:o.cashPending.note') && expSrc.includes('requireServer:true'),
+    'X19: the expense is stored before signing, with a fixed booking text, and only a server receipt links it');
+  assert(expSrc.includes("existing&&!x.payment_method?[['',") && expSrc.includes("if(!$('#xPay').value) return"), 'X20: a scanned receipt without payment method must be chosen by hand, not defaulted to bank');
   const cloud = fs.readFileSync(path.join(root, 'js/cloud.js'), 'utf8');
   assert(cloud.includes('cashOperation:x.cashOperation') && cloud.includes('cashOperation:(r.metadata'), 'X9: the cash link survives the cloud round trip');
 };
