@@ -181,6 +181,10 @@ module.exports=async function(assert,root){
   assert(await rejected(()=>a.call('begin',{args:{...start().args,p_note:'Forderungseingang Teiltool · x',p_idempotency_key:'teiltool:'+uuid()}}),'SHOP_CASH_REFUSED'),'E5: no TEST shop reservation');
   assert(await rejected(()=>a.call('begin',{args:{...start().args,p_kind:'sale',p_invoice:7}}),'TEST_INVOICE_REFUSED'),
     'G1: a TEST signature never settles a real invoice');
+  secrets.set('FISCAL_REQUIRE_LIVE','1');
+  const liveOnly=await rejected(()=>a.call('begin',start()),'LIVE_REQUIRED') && await rejected(()=>a.call('health',{}),'LIVE_REQUIRED');
+  secrets.delete('FISCAL_REQUIRE_LIVE');
+  assert(liveOnly,'G2: with FISCAL_REQUIRE_LIVE=1 a TEST key pair is refused for every action');
   const shop=processData({kind:'deposit',idempotency_key:'teiltool:'+uuid(),amount:12});
   assert(shop.gv==='' && shop.processData==='Beleg^0.00_0.00_0.00_0.00_12.00^12.00:Bar','E4: shop settlement without new VAT');
   const first=start();

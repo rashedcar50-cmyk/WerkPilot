@@ -24,9 +24,9 @@ module.exports = async (assert, root) => {
     'X10: a configured but unavailable cash book blocks a new cash expense and still allows relabelling an old one');
   assert(plan({}, cash({ id: undefined }), 'on', today).book === true && plan({}, { payment_method: 'bank', total_amount: 5, date: today }, 'down', today).error === undefined,
     'X11: a bank expense is never blocked by an unavailable cash book');
-  assert(expSrc.includes("idempotencyKey:'expense:'+o.id") && expSrc.includes('x.id||newId'), 'X12: the withdrawal carries a stable key per expense, so a retry cannot book twice');
+  assert(expSrc.includes("key:'expense:'+o.id") && expSrc.includes('idempotencyKey:o.cashPending.key') && expSrc.includes('x.id||newId'), 'X12: the withdrawal carries a stable key per expense, so a retry cannot book twice');
   assert(expSrc.includes("ai.payment_method==='cash'?''"), 'X13: a scanned receipt never stores a guessed cash payment');
-  assert(fs.readFileSync(path.join(root, 'js/tax-book.js'), 'utf8').includes("return (expenses||[]).filter(function(x){ return !x.original?.review && !x.original?.void"), 'X14: a voided expense is not counted in the tax book');
+  assert(fs.readFileSync(path.join(root, 'js/tax-book.js'), 'utf8').includes("!x.original?.review && !x.original?.void && inPeriod(x.date, p); }).map(function(x){\n      var total=Number(x.total_amount||x.amount||0)"), 'X14: a voided expense is not counted in the tax book');
   const state = new Function(part + '; return expenseCashState;')();
   assert(state({ enabled: true }, {}, null) === 'on' && state({ enabled: false, reason: 'NOT_CONFIGURED' }, {}, { entries: [] }) === 'off' && state(null, {}, null) === 'off',
     'X15: ready is on; nothing configured and no book is off');
@@ -41,6 +41,11 @@ module.exports = async (assert, root) => {
   assert(expSrc.indexOf('put(); save();') > 0 && expSrc.indexOf('put(); save();') < expSrc.indexOf('await WP.Cash.record(') && expSrc.includes('note:o.cashPending.note') && expSrc.includes('requireServer:true'),
     'X19: the expense is stored before signing, with a fixed booking text, and only a server receipt links it');
   assert(expSrc.includes("existing&&!x.payment_method?[['',") && expSrc.includes("if(!$('#xPay').value) return"), 'X20: a scanned receipt without payment method must be chosen by hand, not defaulted to bank');
+  assert(state({ enabled: false, reason: 'NOT_CONFIGURED', known: false }, {}, null) === 'down' && state({ enabled: false, reason: 'NOT_CONFIGURED', known: true }, {}, null) === 'off',
+    'X21: a status the server has not answered yet is never read as "no cash register"');
+  assert(expSrc.includes('if(x.cashPending) return deletePendingExpense(x);') && expSrc.includes("if(state==='reserved') return") && expSrc.includes("if(state==='finished') return") && expSrc.includes("if(state==='unknown') return"),
+    'X22: an open draft is deleted only when the server reports no or an aborted withdrawal');
+  assert(fs.readFileSync(path.join(root, 'js/tax-book.js'), 'utf8').includes('return !x.cashPending && !x.original?.review'), 'X23: an open draft is not counted in the tax book');
   const cloud = fs.readFileSync(path.join(root, 'js/cloud.js'), 'utf8');
   assert(cloud.includes('cashOperation:x.cashOperation') && cloud.includes('cashOperation:(r.metadata'), 'X9: the cash link survives the cloud round trip');
 };

@@ -46,7 +46,7 @@
     const label=h?.environment==='TEST'?'TEST – NICHT FÜR ECHTE UMSÄTZE':h?.environment==='LIVE'?'LIVE':'';
     const reason=h?.code || (!h?.configured?'NOT_CONFIGURED':h.state!=='INITIALIZED'||h.stored!=='INITIALIZED'?
       'TSS_NOT_INITIALIZED':!h.clients.some(c=>c.state==='REGISTERED')?'CLIENT_UNKNOWN':'');
-    return {enabled:!reason,reason,environment:h?.environment,
+    return {enabled:!reason,reason,known:!!h,environment:h?.environment,
       label:[label,reason?messages[reason]||reason:'fiskaly SIGN DE · bereit'].filter(Boolean).join(' · ')};
   }
   function mark(){

@@ -34,15 +34,36 @@ function expenseCashPlan(old,next,cashState,today){
 // 'off' only when nothing says a cash register is in use: not ready, not switched on, no provider set up, no book.
 function expenseCashState(status,settings,book){
   if(status && status.enabled) return 'on';
+  if(status && status.known===false) return 'down';   // the server has not answered yet: unknown is never "no cash register"
   const unused=!status || !status.reason || status.reason==='cash_off' || status.reason==='NOT_CONFIGURED';
   const used=(settings && settings.cashMode==='tse') || !!(book && (book.registerId || book.server || (book.entries||[]).length));
   return unused && !used?'off':'down';
 }
 // </expense-cash>
+// A draft whose withdrawal is not settled is deleted only when the server says that nothing was booked:
+// the operation does not exist or was aborted. Reserved or finished: reconcile or save again first.
+async function deletePendingExpense(x){
+  const ar=db.settings.uiLang==='ar', T=(de,a)=>ar?a:de, sb=window.supabaseClient;
+  const key=(x.cashPending&&x.cashPending.key)||('expense:'+x.id);
+  let state='unknown';
+  try{
+    const r=await sb.from('cash_operations').select('state').eq('company_id',x.companyId).eq('idempotency_key',key);
+    if(!r.error && Array.isArray(r.data)) state=r.data.length?r.data[0].state:'none';
+  }catch(e){}
+  if(state==='unknown') return toast(T('Server nicht erreichbar. Offene Barausgabe erst löschen, wenn die Kassenbuchung geklärt ist.','الخادم غير متاح. لا تُحذف النفقة المعلّقة قبل حسم قيد الصندوق.'));
+  if(state==='reserved') return toast(T('Die Kassenbuchung ist noch offen. Zuerst im Kassenbuch abgleichen.','قيد الصندوق ما زال مفتوحاً. طابقه أولاً في دفتر الصندوق.'));
+  if(state==='finished') return toast(T('Die Entnahme ist in der Kasse gebucht. Ausgabe erneut speichern, nicht löschen.','السحب مسجل في الصندوق. أعد حفظ النفقة ولا تحذفها.'));
+  askConfirm(t('deleteBtn')+': '+(x.note||''), money(expenseAmounts(x).total), ()=>{
+    if(session?.company?.id!==x.companyId || !canEditBooks()) return;
+    deleteExpenseCloud(x);
+    audit('expense.delete',(x.date||'')+' '+(x.note||'')+' '+expenseAmounts(x).total+' (Kassenbuchung '+state+')'); save(); render(); toast(t('deleted'));
+  });
+}
 function editExpense(xid){ const x=db.expenses.find(e=>e.id===xid); if(x) expenseModal(x); }
 function deleteExpense(xid){
   const x=companyRows('expenses').find(e=>e.id===xid); if(!x || !canEditBooks()) return;
   if(x.original) return toast(db.settings.uiLang==='ar'?'المصروف له مستند أصلي ولا يُحذف. استخدم الإلغاء مع سبب مؤرخ.':'Mit Originalbeleg: kann nicht gelöscht werden. Bitte mit datiertem Grund stornieren.');
+  if(x.cashPending) return deletePendingExpense(x);
   if(x.cashOperation) return toast(db.settings.uiLang==='ar'?'هذه النفقة مسجلة في الصندوق ولا تُحذف. أنشئ قيد تصحيح في الصندوق.':'In der Kasse gebucht: kann nicht gelöscht werden. Bitte in der Kasse korrigieren.');
   askConfirm(t('deleteBtn')+': '+(x.note||''), money(expenseAmounts(x).total), ()=>{
     if(session?.company?.id!==x.companyId || !canEditBooks()) return;
@@ -83,6 +104,7 @@ function expenseModal(existing){
     const stored=db.expenses.find(e=>e.id===o.id);          // also a draft saved by an earlier attempt
     const before=stored||x, isNew=!stored;
     const put=()=>{ const i=db.expenses.findIndex(e=>e.id===o.id); if(i>=0) db.expenses[i]=o; else db.expenses.push(o); };
+    if($('#xPay').value==='cash' && W.cashStatus && W.cashStatus().known===false && WP.Fiscal && WP.Fiscal.observe){ try{ await WP.Fiscal.observe(true); }catch(e){} }
     const cashState=expenseCashState(W.cashStatus&&W.cashStatus(),db.settings,W.cashBook&&W.cashBook());
     const plan=expenseCashPlan(before,o,cashState,todayISO());
     if(plan.error==='booked') return toast(T('Diese Barausgabe ist in der Kasse gebucht. Betrag, Zahlungsart und Datum sind gesperrt.','هذه النفقة النقدية مسجلة في الصندوق، ومبلغها وطريقة دفعها وتاريخها مقفلة.'));
@@ -95,17 +117,27 @@ function expenseModal(existing){
       const btn=$('#msave'); if(btn) btn.disabled=true;
       // The expense is stored on the device before anything is signed. If the app closes in between, the draft
       // keeps its id and booking text, and saving it again completes the same withdrawal instead of a second one.
-      o.cashPending=before.cashPending||{note:'Barausgabe: '+note};
+      o.cashPending=before.cashPending||{note:'Barausgabe: '+note,key:'expense:'+o.id};   // the key travels with the draft: a restored copy has another id
       put(); save();
       try{
         const entry=await WP.Cash.record(book,{type:'withdrawal',amount:o.total_amount,at:new Date().toISOString(),user:session.user.name,
-          note:o.cashPending.note,idempotencyKey:'expense:'+o.id,requireServer:true},WP.CashTse);
+          note:o.cashPending.note,idempotencyKey:o.cashPending.key||('expense:'+o.id),requireServer:true},WP.CashTse);
         if(!entry.operationId) throw Error('Kassenbuchung ohne Server-Beleg');
         o.cashOperation=entry.operationId;
         o.date=entry.businessDate||o.date;
         delete o.cashPending;
       }catch(e){
-        if(btn) btn.disabled=false; if(typeof upsertExpenseCloud==='function') upsertExpenseCloud(o); render();
+        if(btn) btn.disabled=false;
+        const key=o.cashPending.key||('expense:'+o.id);
+        const unclear=(book.pending||[]).some(i=>i.args&&i.args.p_idempotency_key===key);
+        if(!unclear){
+          // Refused before anything was reserved: nothing is open, so no draft stays behind.
+          const i=db.expenses.findIndex(e=>e.id===o.id);
+          if(i>=0){ if(stored) db.expenses[i]=stored; else db.expenses.splice(i,1); }
+          save(); render();
+          return toast(T('Kassenbuchung abgelehnt: ','رُفض تسجيل الصندوق: ')+((e&&e.message)||''));
+        }
+        if(typeof upsertExpenseCloud==='function') upsertExpenseCloud(o); render();
         return toast(T('Kassenbuchung nicht abgeschlossen: ','لم يكتمل تسجيل الصندوق: ')+((e&&e.message)||'')+T(' Die Ausgabe ist als offen gespeichert. Erneut speichern, nicht neu anlegen.',' النفقة محفوظة كمعلّقة. أعد حفظها ولا تنشئ نفقة جديدة.'));
       }
     }

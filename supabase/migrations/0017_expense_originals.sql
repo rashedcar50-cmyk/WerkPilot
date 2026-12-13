@@ -30,13 +30,19 @@ end $$;
 create or replace function public.wp_guard_purchase_original() returns trigger
 language plpgsql security definer set search_path = pg_catalog as $$
 begin
-  perform public.wp_original_guard(tg_op, old.original_invoice,
-    case when tg_op='DELETE' then null else new.original_invoice end, old.company_id,
-    case when tg_op='DELETE' then null else new.company_id end, old.id,
+  perform public.wp_original_guard(tg_op,
+    case when tg_op='INSERT' then null else old.original_invoice end,
+    case when tg_op='DELETE' then null else new.original_invoice end,
+    case when tg_op='INSERT' then null else old.company_id end,
+    case when tg_op='DELETE' then null else new.company_id end,
+    case when tg_op='INSERT' then null else old.id end,
     case when tg_op='DELETE' then null else new.id end);
   if tg_op='DELETE' then return old; end if;
   return new;
 end $$;
+drop trigger wp_guard_purchase_original on public.purchases;
+create trigger wp_guard_purchase_original before insert or update or delete on public.purchases
+  for each row execute function public.wp_guard_purchase_original();
 
 create function public.wp_guard_expense() returns trigger
 language plpgsql security definer set search_path = pg_catalog as $$
@@ -64,7 +70,8 @@ begin
   if tg_op='DELETE' then return old; end if;
   link := coalesce(new.metadata->>'cashOperation','');
   if link<>'' and link is distinct from old_link then
-    if link !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    -- Lower case only: the unique index below compares text, so one withdrawal has exactly one spelling.
+    if link !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
       raise exception 'Cash link is not a valid operation id' using errcode='23514';
     end if;
     select * into op from public.cash_operations where id=link::uuid;

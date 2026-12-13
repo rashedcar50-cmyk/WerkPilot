@@ -61,6 +61,8 @@ export function service({env,fetcher=fetch,now=Date.now}){
       fail('NOT_CONFIGURED');
     }
     const {environment,call}=await connect(company,keys,admin);
+    // The production project sets FISCAL_REQUIRE_LIVE=1: a TEST key pair can then neither book nor set up anything.
+    if(environment==='TEST' && env('FISCAL_REQUIRE_LIVE')==='1') fail('LIVE_REQUIRED');
     let cfg=await db.config();
     if(action==='create'){
       if(b.environment!==environment || !b.confirm) fail('CONFIRM_REQUIRED');
