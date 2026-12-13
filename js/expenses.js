@@ -43,9 +43,9 @@ function expenseCashState(status,settings,book){
 // What the server knows about the withdrawal of a draft: none, reserved, finished, aborted, or unknown (not reachable).
 async function expenseCashServerState(company,key){
   try{
-    const r=await window.supabaseClient.from('cash_operations').select('id,state,business_date').eq('company_id',company).eq('idempotency_key',key);
+    const r=await window.supabaseClient.from('cash_operations').select('id,state,business_date,kind,amount').eq('company_id',company).eq('idempotency_key',key);
     if(r.error || !Array.isArray(r.data)) return {state:'unknown'};
-    return r.data.length?{state:r.data[0].state,id:r.data[0].id,businessDate:r.data[0].business_date}:{state:'none'};
+    return r.data.length?{state:r.data[0].state,id:r.data[0].id,businessDate:r.data[0].business_date,kind:r.data[0].kind,amount:Number(r.data[0].amount)}:{state:'none'};
   }catch(e){ return {state:'unknown'}; }
 }
 // A draft whose withdrawal is not settled is deleted only when the server says that nothing was booked:
@@ -121,7 +121,7 @@ function expenseModal(existing){
       const btn=$('#msave'); if(btn) btn.disabled=true;
       // The expense is stored on the device before anything is signed. If the app closes in between, the draft
       // keeps its id and booking text, and saving it again completes the same withdrawal instead of a second one.
-      o.cashPending=before.cashPending||{note:'Barausgabe: '+note,key:'expense:'+o.id};   // the key travels with the draft: a restored copy has another id
+      o.cashPending=before.cashPending||{note:'Barausgabe: '+note,key:'expense:'+o.id+':'+Date.now()};   // the key travels with the draft: a restored copy has another id
       put(); save();
       try{
         const entry=await WP.Cash.record(book,{type:'withdrawal',amount:o.total_amount,at:new Date().toISOString(),user:session.user.name,
@@ -136,11 +136,18 @@ function expenseModal(existing){
         // have been signed and only the saving afterwards failed.
         const key=o.cashPending.key||('expense:'+o.id);
         const known=await expenseCashServerState(o.companyId,key);
+        if(known.state==='finished' && known.id && !(known.kind==='withdrawal' && Math.abs(known.amount+Number(o.total_amount))<0.005)){
+          render();
+          return toast(T('Die gebuchte Entnahme passt nicht zu dieser Ausgabe (Betrag oder Art). Im Kassenbuch prüfen.','السحب المسجل لا يطابق هذه النفقة (المبلغ أو النوع). راجع دفتر الصندوق.'));
+        }
         if(known.state==='finished' && known.id){
           o.cashOperation=known.id; o.date=known.businessDate||o.date; delete o.cashPending;
         }else if(known.state==='none' || known.state==='aborted'){
           const i=db.expenses.findIndex(e=>e.id===o.id);
-          if(i>=0){ if(stored) db.expenses[i]=stored; else db.expenses.splice(i,1); }
+          // An aborted withdrawal is over: the earlier draft loses its marker, so the next attempt gets a new key.
+          const back=stored&&known.state==='aborted'?Object.assign({},stored,{cashPending:null}):stored;
+          if(i>=0){ if(back) db.expenses[i]=back; else db.expenses.splice(i,1); }
+          if(back && back!==stored && typeof upsertExpenseCloud==='function') upsertExpenseCloud(back);
           save(); render();
           return toast(T('Kassenbuchung nicht gebucht: ','لم يُسجَّل قيد الصندوق: ')+((e&&e.message)||''));
         }else{

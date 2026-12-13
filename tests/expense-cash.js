@@ -49,6 +49,8 @@ module.exports = async (assert, root) => {
   assert(expSrc.includes("known.state==='finished' && known.id") && expSrc.includes("known.state==='none' || known.state==='aborted'") && !expSrc.includes('const unclear='),
     'X24: after a failed booking only the server state decides: finished links, none/aborted drops the draft, anything else keeps it');
   assert(fs.readFileSync(path.join(root, 'js/tax-export.js'), 'utf8').includes('cashPending:r.metadata?.cashPending||null'), 'X25: the server tax export sees open drafts');
+  assert(expSrc.includes("known.kind==='withdrawal' && Math.abs(known.amount+Number(o.total_amount))<0.005") && expSrc.includes("Object.assign({},stored,{cashPending:null})") && expSrc.includes("key:'expense:'+o.id+':'+Date.now()"),
+    'X26: a finished withdrawal is linked only with the same amount and kind; an aborted one frees the draft for a new key');
   const cloud = fs.readFileSync(path.join(root, 'js/cloud.js'), 'utf8');
   assert(cloud.includes('cashOperation:x.cashOperation') && cloud.includes('cashOperation:(r.metadata') && cloud.includes('cashPending:(r.metadata&&r.metadata.cashPending)||null'), 'X9: the cash link survives the cloud round trip');
 };
