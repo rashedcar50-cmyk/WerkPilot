@@ -837,7 +837,7 @@ async function upsertExpenseCloud(x){
     const sb=window.supabaseClient; if(!sb) return;
     const syncedAt = syncTimestamp(x);
     const sent=captureSyncBase('expenses',x);
-    const row={company_id:x.companyId||'de',category:x.category||'',description:x.note||x.description||'',expense_date:x.date||new Date().toISOString().slice(0,10),net_amount:expenseAmounts(x).net,tax_amount:expenseAmounts(x).tax,total_amount:expenseAmounts(x).total,payment_method:x.payment_method||'',receipt_number:x.receipt_number||'',metadata:{supplier_name:x.supplier_name||'',taxRate:x.taxRate===undefined?null:x.taxRate,receipt_url:x.receipt_url||''},notes:x.note||'',updated_at:syncedAt};
+    const row={company_id:x.companyId||'de',category:x.category||'',description:x.note||x.description||'',expense_date:x.date||new Date().toISOString().slice(0,10),net_amount:expenseAmounts(x).net,tax_amount:expenseAmounts(x).tax,total_amount:expenseAmounts(x).total,payment_method:x.payment_method||'',receipt_number:x.receipt_number||'',metadata:{supplier_name:x.supplier_name||'',taxRate:x.taxRate===undefined?null:x.taxRate,receipt_url:x.receipt_url||'',cashOperation:x.cashOperation||''},notes:x.note||'',updated_at:syncedAt};
     if(x.original) row.original_invoice=x.original;
     if(x.cloudId){
       const {error}=await sb.from('expenses').update(row).eq('id',x.cloudId);
@@ -859,7 +859,7 @@ async function loadExpensesFromCloud(pass){
       id:'ex_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
       category:r.category||'', note:r.notes||r.description||'', date:r.expense_date||'',
       amount:Number(r.total_amount||0), total_amount:Number(r.total_amount||0), net_amount:Number(r.net_amount||0), tax_amount:Number(r.tax_amount||0),
-      payment_method:r.payment_method||'', receipt_number:r.receipt_number||'', supplier_name:(r.metadata&&r.metadata.supplier_name)||'', receipt_url:(r.metadata&&r.metadata.receipt_url)||'', ...(r.original_invoice?{original:r.original_invoice}:{}),
+      payment_method:r.payment_method||'', receipt_number:r.receipt_number||'', supplier_name:(r.metadata&&r.metadata.supplier_name)||'', receipt_url:(r.metadata&&r.metadata.receipt_url)||'', cashOperation:(r.metadata&&r.metadata.cashOperation)||'', ...(r.original_invoice?{original:r.original_invoice}:{}),
       taxRate:(r.metadata&&r.metadata.taxRate!=null)?Number(r.metadata.taxRate):undefined, updatedAt:r.updated_at||''
     })));
     repushLocalWinners(localWon, upsertExpenseCloud);

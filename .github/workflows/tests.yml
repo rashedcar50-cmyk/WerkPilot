@@ -38,13 +38,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Validator 1.6.2 und Regeln XRechnung 3.0.2 (2025-07-10)
+      - name: Validator 1.6.3 und Regeln XRechnung 3.0.2 (2026-08-31)
         run: |
           mkdir -p kosit/cfg
-          curl -sSfL -o kosit/validator.jar https://github.com/itplr-kosit/validator/releases/download/v1.6.2/validator-1.6.2-standalone.jar
-          curl -sSfL -o kosit/cfg.zip https://github.com/itplr-kosit/validator-configuration-xrechnung/releases/download/release-2025-07-10/validator-configuration-xrechnung_3.0.2_2025-07-10.zip
-          echo "244978514ad48f67c7573acfffc8f4fd73d81feda6f276710033f9913579857e  kosit/validator.jar" | sha256sum -c -
-          echo "9dd3dc77919eaae5a7265f475179ae5dec889c221585def0b918e716426bc396  kosit/cfg.zip" | sha256sum -c -
+          curl -sSfL -o kosit/validator.jar https://github.com/itplr-kosit/validator/releases/download/v1.6.3/validator-1.6.3-standalone.jar
+          curl -sSfL -o kosit/cfg.zip https://github.com/itplr-kosit/validator-configuration-xrechnung/releases/download/v2026-08-31/xrechnung-3.0.2-validator-configuration-2026-08-31.zip
+          echo "799e64befca97d4080e03608c80b85dd5a5ecc5f4ae4f35d1116ec2855b9a7c9  kosit/validator.jar" | sha256sum -c -
+          echo "2530cd107c414511c5d0462ec10f886910395abfca820db82e83d70bf01221a8  kosit/cfg.zip" | sha256sum -c -
           unzip -q kosit/cfg.zip -d kosit/cfg
       - run: node tools/einvoice-samples.js kosit/xml
       - name: Prüfen (jede Datei muss angenommen werden)

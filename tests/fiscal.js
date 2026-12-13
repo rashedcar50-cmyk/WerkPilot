@@ -179,6 +179,8 @@ module.exports=async function(assert,root){
     'D1: two workshops with separate TSS, no switching IDs');
   const start=()=>({args:{p_register:'main',p_kind:'deposit',p_amount:12,p_idempotency_key:uuid()}});
   assert(await rejected(()=>a.call('begin',{args:{...start().args,p_note:'Forderungseingang Teiltool · x',p_idempotency_key:'teiltool:'+uuid()}}),'SHOP_CASH_REFUSED'),'E5: no TEST shop reservation');
+  assert(await rejected(()=>a.call('begin',{args:{...start().args,p_kind:'sale',p_invoice:7}}),'TEST_INVOICE_REFUSED'),
+    'G1: a TEST signature never settles a real invoice');
   const shop=processData({kind:'deposit',idempotency_key:'teiltool:'+uuid(),amount:12});
   assert(shop.gv==='' && shop.processData==='Beleg^0.00_0.00_0.00_0.00_12.00^12.00:Bar','E4: shop settlement without new VAT');
   const first=start();

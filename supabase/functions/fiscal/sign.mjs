@@ -20,7 +20,8 @@ export function service({env,fetcher=fetch,now=Date.now}){
         body:body===undefined?undefined:JSON.stringify(body)});
       if(response.status===404 && optional) return null;
       if(response.status===404) fail(path.includes('/client/')?'CLIENT_UNKNOWN':path.includes('/tx/')?'TX_UNKNOWN':'TSS_NOT_INITIALIZED');
-      if(response.status===202 || response.status>=500 || response.status===408) fail('PROVIDER_UNREACHABLE');
+      // 429 and 5xx are transient. Retrying the identical request is safe; nothing is aborted on them.
+      if(response.status===202 || response.status===429 || response.status>=500 || response.status===408) fail('PROVIDER_UNREACHABLE');
       if(!response.ok) fail(path.includes('/admin')?'ADMIN_REJECTED':'PROVIDER_REJECTED');
       return response.status===204?{}:await response.json();
     }catch(e){
@@ -207,6 +208,8 @@ export function service({env,fetcher=fetch,now=Date.now}){
     if(action==='begin' && String(b.args?.p_idempotency_key).startsWith('teiltool:') &&
       (environment!=='LIVE' || company!=='de' || b.args.p_kind!=='deposit' || b.args.p_invoice!=null ||
         !b.args.p_note?.startsWith('Forderungseingang Teiltool · '))) fail('SHOP_CASH_REFUSED');
+    // A TEST signature is not tax evidence. A TEST booking must never settle a real invoice.
+    if(action==='begin' && environment==='TEST' && b.args?.p_invoice!=null) fail('TEST_INVOICE_REFUSED');
     if(action!=='begin' && !uuid.test(b.id)) fail('UNKNOWN_OPERATION');
     const {op,client,invoice}=action==='begin'?await book('begin',{args:b.args}):
       await book(action==='abort'?'cancel_intent':'read',

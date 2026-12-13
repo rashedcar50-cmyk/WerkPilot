@@ -11,7 +11,7 @@
     saOrder:'الطلب',saDate:'التاريخ',saCustomer:'الزبون',saTotal:'المبلغ',saPay:'الدفع',saShip:'التنفيذ',saDelivery:'التسليم',
     saPickup:'استلام من المحل',saItems:'القطع',saQty:'العدد',saOpenQty:'متبقٍ',saPrice:'السعر',saNote:'ملاحظة',
     saShipTo:'عنوان التوصيل',saBillTo:'عنوان الفاتورة',saTracking:'رقم التتبع',saCarrier:'شركة الشحن',saNotify:'أرسل إيميلاً للزبون',
-    saReady:'جاهز للاستلام',saPickedUp:'تم الاستلام',saShipped:'تم الشحن',saPaid:'تم الدفع (نقداً)',saCancel:'إلغاء الطلب',
+    saReady:'جاهز للاستلام',saPickedUp:'تم الاستلام',saShipped:'تم الشحن',saPaid:'تم استلام الدفع (تحويل بنكي)',saCancel:'إلغاء الطلب',
     saReason:'السبب',saRefund:'أعد المبلغ المدفوع للزبون',saDoneMsg:'تم.',saOrders2:'طلبات',saSpent:'مجموع المشتريات',saNr:'رقم الزبون',
     saSince:'زبون منذ',saNewsletter:'النشرة البريدية',saYes:'نعم',saNo:'لا',saDelete:'حذف الزبون',saErase:'حذف بياناته الشخصية (DSGVO)',
     saDeleteAsk:'حذف هذا الزبون نهائياً؟ ممكن فقط إذا لم يكن له طلبات.',saEraseAsk:'طلب حذف البيانات الشخصية لهذا الزبون؟ ينفّذه Shopify خلال أيام ولا يمكن التراجع.',
@@ -150,7 +150,7 @@
       [o.pickup&&open&&o.fulfilled!=='READY_FOR_PICKUP'?btn('ready','📦 '+L('saReady','Abholbereit'),'primary'):'',
        open&&o.pickup?btn('pickedup','✓ '+L('saPickedUp','Abgeholt'),'ok'):'',
        open&&!o.pickup?btn('ship','🚚 '+L('saShipped','Versendet'),'primary'):'',
-       !o.cancelled&&o.paid!=='PAID'&&o.paid!=='REFUNDED'?btn('paid','💶 '+L('saPaid','Als bezahlt markieren (bar)')):'',
+       !o.cancelled&&o.paid!=='PAID'&&o.paid!=='REFUNDED'?btn('paid','💶 '+L('saPaid','Zahlung erhalten (Überweisung)')):'',
        !o.cancelled&&o.fulfilled!=='FULFILLED'?btn('cancel','✕ '+L('saCancel','Stornieren'),'bad'):''].join('');
     const docs=(o.cancelled?'':btn('invoice','🧾 '+L('saInvoice','Rechnung')+(o.invoice?' '+o.invoice.nr:'')))+btn('slip','📄 '+L('saDelivery2','Lieferschein'));
     const fulfilledLines=[].concat(...(o.fulfillments||[]).map(f=>f.lines||[]));
@@ -178,7 +178,7 @@
     document.querySelectorAll('#modalRoot [data-act]').forEach(b=>b.onclick=()=>{
       const k=b.dataset.act;
       if(k==='ready') return askConfirm(L('saReady','Abholbereit')+' – '+o.name,L('saNotify','Kunde bekommt eine E-Mail.'),()=>act({action:'ready',id:o.id},after));
-      if(k==='paid') return askConfirm(L('saPaid','Als bezahlt markieren')+' – '+o.name,eur(o.outstanding&&Number(o.outstanding.amount)>0?o.outstanding:o.total),()=>act({action:'paid',id:o.id},after));
+      if(k==='paid') return askConfirm(L('saPaid','Zahlung erhalten (Überweisung)')+' – '+o.name,eur(o.outstanding&&Number(o.outstanding.amount)>0?o.outstanding:o.total),()=>act({action:'paid',id:o.id,art:'bank'},after));
       if(k==='pickedup') return askConfirm(L('saPickedUp','Abgeholt')+' – '+o.name,'',()=>act({action:'fulfill',id:o.id,notify:true},after));
       if(k==='ship') return shipForm(o,after);
       if(k==='cancel') return cancelForm(o,after);
