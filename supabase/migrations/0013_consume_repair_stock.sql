@@ -5,15 +5,27 @@ begin;
 -- Compare multisets so line order and prices can change without losing duplicates.
 create function public.keep_booked_parts() returns trigger
 language plpgsql security invoker set search_path = pg_catalog as $$
+declare
+  was jsonb;
+  now_parts jsonb;
 begin
+  -- Old rows can hold free text instead of a JSON list (review Claude 13.12.2026): such a row has no
+  -- booked parts to protect and must stay editable, so an unreadable value never blocks the update.
+  begin
+    was := coalesce(nullif(old.parts,'')::jsonb,'[]'::jsonb);
+    now_parts := coalesce(nullif(new.parts,'')::jsonb,'[]'::jsonb);
+  exception when others then
+    return new;
+  end;
+  if jsonb_typeof(was) <> 'array' or jsonb_typeof(now_parts) <> 'array' then return new; end if;
   if exists (
-    select coalesce(nullif(p->>'sku',''),p->>'name'),(p->>'qty')::numeric
-    from jsonb_array_elements(coalesce(nullif(old.parts,'')::jsonb,'[]'::jsonb)) as line(p)
-    where p->>'consumed'='true'
+    select coalesce(nullif(p->>'sku',''),p->>'name'),p->>'qty'
+    from jsonb_array_elements(was) as line(p)
+    where jsonb_typeof(p)='object' and p->>'consumed'='true'
     except all
-    select coalesce(nullif(p->>'sku',''),p->>'name'),(p->>'qty')::numeric
-    from jsonb_array_elements(coalesce(nullif(new.parts,'')::jsonb,'[]'::jsonb)) as line(p)
-    where p->>'consumed'='true'
+    select coalesce(nullif(p->>'sku',''),p->>'name'),p->>'qty'
+    from jsonb_array_elements(now_parts) as line(p)
+    where jsonb_typeof(p)='object' and p->>'consumed'='true'
   ) then raise exception 'Reload booked parts before editing'; end if;
   return new;
 end $$;
