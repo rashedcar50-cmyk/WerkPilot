@@ -107,33 +107,46 @@ function assignKdNr(custId){
   try{ if(typeof upsertCustomerCloud==='function') upsertCustomerCloud(cust); }catch(e){}
 }
 window.assignKdNr=assignKdNr;
-// Correctness fix (audit 2026-11-08): single source of truth for an
-// invoice's net/VAT/total from its lines + discount. Before this, the
-// editor (on save) and lookup.js's createInvoiceAuto applied one flat tax
-// rate to the whole discounted sum, ignoring each line's own tax rate --
-// while this print module already computed VAT per line's own rate with
-// the discount prorated across rate buckets. A mixed-rate invoice could
-// therefore book one total (in the journal/debt list) and print a
-// different one on the document handed to the customer. All three call
-// sites now compute totals through this one function.
-function computeInvoiceTotals(lines, discount){
-  const rows=(lines||[]).map(ln=>({sum:Math.round(lineSum(ln)*100)/100, tax:taxRate(ln.tax), labor:isLaborLine(ln)}));
-  const teile=Math.round(rows.filter(l=>!l.labor).reduce((s,l)=>s+l.sum,0)*100)/100;
-  const leist=Math.round(rows.filter(l=>l.labor).reduce((s,l)=>s+l.sum,0)*100)/100;
-  const disc=Number(discount||0);
-  const netBefore=teile+leist;
-  const net=Math.round((netBefore-disc)*100)/100;
-  const vat19=rows.filter(l=>l.tax===19).reduce((s,l)=>s+l.sum*0.19,0);
-  const vat7=rows.filter(l=>l.tax===7).reduce((s,l)=>s+l.sum*0.07,0);
-  const vatOther=rows.filter(l=>![19,7].includes(l.tax)).reduce((s,l)=>s+l.sum*(l.tax||0)/100,0);
-  // !==0 (not >0): a cancellation document has a negative net and still
-  // needs its discount applied to the tax in the same proportion.
-  const factor=netBefore!==0?net/netBefore:1;
-  const vat19s=Math.round(vat19*factor*100)/100;
-  const vat7s=Math.round(vat7*factor*100)/100;
-  const vat=Math.round((vat19+vat7+vatOther)*factor*100)/100;
-  const total=Math.round((net+vat)*100)/100;
-  return {teile,leist,net,vat,vat19s,vat7s,total};
+// Shared by print, CII and the tax book. Keep amounts in cents through allocation.
+// Round ties symmetrically so reversing all quantities and the discount reverses every cent.
+function computeInvoiceTotals(lines, discount, defaultRate){
+  const round=n=>Math.sign(n)*Math.round(Math.abs(n)+Number.EPSILON*Math.abs(n));
+  const buckets=new Map();
+  const disc=round(Number(discount||0)*100);
+  const rates=[...new Set((lines||[]).map(ln=>taxRate(ln.tax,defaultRate)))].sort((a,b)=>b-a);
+  const preservePrint=rates.length===1 && !disc;
+  let parts=0, labor=0;
+  const lineRows=(lines||[]).map(ln=>{
+    const raw=lineSum(ln)*100, rate=taxRate(ln.tax,defaultRate);
+    const cents=preservePrint ? Math.sign(raw)*Math.round(Math.abs(raw)) : round(raw);
+    buckets.set(rate,(buckets.get(rate)||0)+cents);
+    if(isLaborLine(ln)) labor+=cents; else parts+=cents;
+    return {rate,net:cents/100};
+  });
+  const lineTotalCents=parts+labor;
+  let remainder=disc, vatCents=0;
+
+  const taxRows=rates.map((rate,i)=>{
+    const amount=buckets.get(rate);
+    let share=i===rates.length-1 ? remainder : lineTotalCents ? round(disc*amount/lineTotalCents) : 0;
+    // Two rounded shares must not turn a one-cent allowance into a negative final allowance.
+    if(Math.sign(share)===Math.sign(disc) && Math.abs(share)>Math.abs(remainder)) share=remainder;
+    remainder-=share;
+    const basis=amount-share;
+    let tax=round(basis*rate/100);
+    // Keep the original print evaluation order for undiscounted single-rate half-cent ties
+    // (e.g. 42.50 at 19%). Mirror its magnitude for a type-381 credit note.
+    if(preservePrint && Math.abs(basis*rate%100)===50){
+      const unrounded=lineRows.reduce((sum,l)=>sum+l.net*(rate/100),0);
+      tax=Math.sign(unrounded)*Math.round(Math.abs(unrounded)*100);
+    }
+    vatCents+=tax;
+    return {rate,basis:basis/100,tax:tax/100,allowance:share/100};
+  });
+  const net=lineTotalCents-disc;
+  return {teile:parts/100,leist:labor/100,net:net/100,vat:vatCents/100,total:(net+vatCents)/100,
+    vat19s:taxRows.find(t=>t.rate===19)?.tax||0,vat7s:taxRows.find(t=>t.rate===7)?.tax||0,
+    lineTotal:lineTotalCents/100,allowanceTotal:disc/100,lineRows,taxRows};
 }
 // VAT rate of a line: 0 is a rate (0 %), only a missing value takes the default (review 12.12.2026, P1-01).
 function taxRate(v, dflt){
@@ -154,7 +167,7 @@ function payCode(v){
   return 'open';
 }
 window.payCode=payCode;
-function lineSum(ln){ return Number(ln.qty||1)*Number(ln.price||0); }
+function lineSum(ln){ return Number(ln.qty==null||ln.qty===''?1:ln.qty)*Number(ln.price||0); }
 function isLaborLine(ln){ if(ln.kind==='parts'||ln.kind==='قطعة'||ln.kind==='Ersatzteil') return false; if(ln.kind==='labor'||ln.kind==='اجر'||ln.kind==='أجور') return true; return /lohn|أجر|اجور|أجور|عمالة|arbeit|Arbeitswert|Leist/i.test(String(ln.name||ln.sku||ln.kind||'')); }
 function invoiceModel(x){
   // Seller as issued; a snapshot without seller data (older invoices) falls back to today's data.
@@ -169,16 +182,16 @@ function invoiceModel(x){
   let cust=(hasSnapCust?snap.customer:null) || customerOfVehicle(x.vehicleId) || db.customers.find(c=>c.id===x.customerId) || {};
   const veh=(hasSnapVeh?snap.vehicle:null) || vehicleOf(x.vehicleId) || {};
   const lines=(x.lines&&x.lines.length)?x.lines:[{sku:'',name:'Arbeitswert',qty:1,price:x.labor||0,tax:19}].filter(l=>lineSum(l)||l.name);
+  const {teile,leist,net,vat,vat19s,vat7s,total,lineRows}=computeInvoiceTotals(lines,x.discount,x.tax);
   const filled=lines.map((ln,i)=>{
     const labor=isLaborLine(ln);
     return {
       pos:i+1, sku:ln.sku||ln.number||'', name:printLineName(ln.name||ln.desc||''),
       kind: labor?'Arbeitsleistung':'Ersatzteil',
-      qty:Number(ln.qty||1), price:Number(ln.price||0),
-      tax:taxRate(ln.tax, x.tax), sum:Math.round(lineSum(ln)*100)/100
+      qty:Number(ln.qty==null||ln.qty===''?1:ln.qty), price:Number(ln.price||0),
+      tax:lineRows[i].rate, sum:lineRows[i].net
     };
   });
-  const {teile,leist,net,vat,vat19s,vat7s,total}=computeInvoiceTotals(lines, x.discount);
   cust=ensureKd(cust);
   const kd=cust.kdNr||cust.number||'';
   const beleg=String(x.number||'').replace(/^RE-\d+-/,'') || x.number || '';

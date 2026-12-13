@@ -77,13 +77,18 @@ function isoDateToGerman(s){
   const m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m ? (m[3]+'.'+m[2]+'.'+m[1]) : '';
 }
-function markSyncOk(x){
+function markSyncOk(x,table,sent){
   // A local delete can race the response to the first insert.
   if(x?.cloudId && deletedDuringInsert.has(x)){
     const table=deletedDuringInsert.get(x);
     deletedDuringInsert.delete(x);
     queueCloudDelete(table,x);
     return;
+  }
+  // Capture the dispatched values, never a later edit made while the request was pending.
+  if(sent && typeof rememberSyncBase==='function'){
+    rememberSyncBase(table,x,sent);
+    save();
   }
   if(x){ delete x.deleteRejected; x.syncError=''; x.syncPending=false; scheduleSyncRerender(); }
   // Owner 11.12.2026: an old error (06.12.) kept the sync warning on although every record had reached the cloud.
@@ -142,7 +147,10 @@ function markSyncError(x, message){
 // winning version here is what actually makes the conflict resolve
 // instead of just re-detecting itself endlessly.
 function repushLocalWinners(records, upsertFn){
-  (records||[]).forEach(rec=>{ try{ if(!rec.deleteRejected) upsertFn(rec); }catch(e){ console.warn('repushLocalWinners', e); } });
+  (records||[]).forEach(rec=>{
+    if(rec.deleteRejected || (!_manualCloudSync && ['company','auth'].includes(classifySyncError(rec.syncError)))) return;
+    try{ upsertFn(rec); }catch(e){ console.warn('repushLocalWinners', e); }
+  });
 }
 // Only operational rows can be deleted. Invoices, archives and cash never enter this path.
 const deletableTables=new Set(['customers','vehicles','repairs','appointments','inventory','purchases','expenses']);
@@ -273,7 +281,7 @@ async function loadCompanyPages(query,table){
   // Empty reads never authorize pruning. Only explicit restore intent authorizes re-insertion.
   if(local.size && missing){
     db[table]=db[table].filter(x=>{
-      if(!local.has(x) || present.has(String(x.cloudId)) || x.deleteRejected) return true;
+      if(!local.has(x) || present.has(String(x.cloudId)) || x.deleteRejected || (x.syncError && !snapshot.has(String(x.cloudId)))) return true;
       if(!snapshot.has(String(x.cloudId))) return !data.length;
       delete x.cloudId;
       recreate.push(x);
@@ -329,6 +337,7 @@ async function upsertPurchaseCloud(p){
     const sb = window.supabaseClient;
     if(!sb) return;
     const syncedAt = syncTimestamp(p);
+    const sent=JSON.stringify(p);
     const row = {
       company_id: p.companyId || session?.company?.id || 'de',
       supplier: p.supplier || '',
@@ -359,7 +368,7 @@ async function upsertPurchaseCloud(p){
       }
     }
     if(error){ console.warn('upsertPurchase', error.message); markSyncError(p, error.message); }
-    else { p.updatedAt=syncedAt; markSyncOk(p); }
+    else { p.updatedAt=syncedAt; markSyncOk(p,'purchases',sent); }
   }catch(e){ console.warn(e); markSyncError(p, e.message); }
 }
 
@@ -379,6 +388,7 @@ function customerFromRow(r){
   put('companyName',m.companyName!==undefined?m.companyName:r.company_name);
   put('taxId',m.taxId!==undefined?m.taxId:r.tax_id);
   put('kdNr',m.kdNr!==undefined?m.kdNr:r.customer_number);
+  if(r.updated_at) c.updatedAt=r.updated_at;
   return c;
 }
 async function loadCustomersFromCloud(){
@@ -394,13 +404,14 @@ async function loadCustomersFromCloud(){
 async function upsertCustomerCloud(c){
   try{
     const sb=window.supabaseClient; if(!sb) return;
+    const sent=JSON.stringify(c);
     const row=customerToRow(c);
     if(c.cloudId){
       const {error}=await sb.from('customers').update(row).eq('id',c.cloudId);
-      if(error){ console.warn('upsertCustomer',error.message); markSyncError(c,error.message); } else markSyncOk(c);
+      if(error){ console.warn('upsertCustomer',error.message); markSyncError(c,error.message); } else markSyncOk(c,'customers',sent);
     } else {
       const {data,error}=await sb.from('customers').insert(row).select('id').single();
-      if(!error && data?.id){ c.cloudId=data.id; markSyncOk(c); save(); }
+      if(!error && data?.id){ c.cloudId=data.id; markSyncOk(c,'customers',sent); save(); }
       else if(error){ console.warn('upsertCustomer',error.message); markSyncError(c,error.message); }
     }
   }catch(e){console.warn(e); markSyncError(c,e.message)}
@@ -411,7 +422,7 @@ async function loadInventoryFromCloud(){
     const {data,error}=await loadCompanyPages(sb.from('inventory').select('*',{count:'exact'}),'inventory');
     if(error||!Array.isArray(data)||!data.length) return false;
     const mapped=data.map(r=>({
-      id:'inv_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||session?.company?.id||'de',
+      id:'inv_cloud_'+r.id, cloudId:r.id, updatedAt:r.updated_at||'', companyId:r.company_id||session?.company?.id||'de',
       sku:r.sku||'', name:r.name||'', qty:Number(r.qty||0), buy:Number(r.buy||0), sell:Number(r.sell||0)
     })).filter(x=>x.name||x.sku);
     if(mapped.length){ repushLocalWinners(mergeByCompany('inventory', mapped), upsertInventoryCloud); return true; }
@@ -421,13 +432,14 @@ async function loadInventoryFromCloud(){
 async function upsertInventoryCloud(item){
   try{
     const sb=window.supabaseClient; if(!sb) return;
+    const sent=JSON.stringify(item);
     const row={sku:item.sku||'',name:item.name||'',qty:Number(item.qty||0),buy:Number(item.buy||0),sell:Number(item.sell||0),company_id:item.companyId||session?.company?.id||'de'};
     if(item.cloudId){
       const {error}=await sb.from('inventory').update(row).eq('id',item.cloudId);
-      if(error){ console.warn('upsertInventory',error.message); markSyncError(item,error.message); } else markSyncOk(item);
+      if(error){ console.warn('upsertInventory',error.message); markSyncError(item,error.message); } else markSyncOk(item,'inventory',sent);
     } else {
       const {data,error}=await sb.from('inventory').insert(row).select('id').single();
-      if(!error && data?.id){ item.cloudId=data.id; markSyncOk(item); save(); }
+      if(!error && data?.id){ item.cloudId=data.id; markSyncOk(item,'inventory',sent); save(); }
       else if(error){ console.warn('upsertInventory',error.message); markSyncError(item,error.message); }
     }
   }catch(e){console.warn(e); markSyncError(item,e.message)}
@@ -439,7 +451,7 @@ async function loadVehiclesFromCloud(){
     const {data,error}=await loadCompanyPages(sb.from('vehicles').select('*',{count:'exact'}),'vehicles');
     if(error||!Array.isArray(data)||!data.length) return false;
     const localWon = mergeByCompany('vehicles', data.map(r=>({
-      id:'v_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
+      id:'v_cloud_'+r.id, cloudId:r.id, updatedAt:r.updated_at||'', companyId:r.company_id||'de',
       customerId:localIdForCloudId('customers', r.customer_id), plate:r.plate||'', vin:r.vin||'',
       make:r.make||'', model:r.model||'', year:r.year||'', engine:r.engine||'',
       paint:r.paint||'', km:r.km||0, nextServiceKm:r.next_service_km||0, photo:r.photo||'',
@@ -468,6 +480,7 @@ async function upsertVehicleCloud(v){
     const sb=window.supabaseClient; if(!sb) return;
     const customerCloudId = await resolveCloudId('customers', v.customerId, upsertCustomerCloud);
     const yearNum = v.year!=null && String(v.year).trim()!=='' ? (parseInt(v.year,10)||null) : null;
+    const sent=JSON.stringify(v);
     const row={company_id:v.companyId||'de',customer_id:customerCloudId,plate:v.plate||'',vin:v.vin||'',make:v.make||'',model:v.model||'',year:yearNum,engine:v.engine||'',paint:v.paint||'',km:Number(v.km||0),next_service_km:Number(v.nextServiceKm||0),
       hsn:v.hsn||'', tsn:v.tsn||'', vsn:v.vsn||'', kba:v.kba||'', first_registration:toIsoDateOrNull(v.firstRegistration),
       engine_displacement_cm3:v.engine_displacement_cm3||'', engine_power_kw:v.engine_power_kw||'',
@@ -485,7 +498,7 @@ async function upsertVehicleCloud(v){
     if(v.photo && v.photo.length<180000) row.photo=v.photo;
     if(v.cloudId){
       const {error}=await sb.from('vehicles').update(row).eq('id',v.cloudId);
-      if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); } else markSyncOk(v);
+      if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); } else markSyncOk(v,'vehicles',sent);
     } else {
       // Cross-device dedup bugfix (2026-11-12): a vehicle with no LOCAL
       // cloudId does not mean no CLOUD row exists for it -- the exact
@@ -509,10 +522,10 @@ async function upsertVehicleCloud(v){
       if(existingId){
         const {error}=await sb.from('vehicles').update(row).eq('id',existingId);
         if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); }
-        else{ v.cloudId=existingId; markSyncOk(v); save(); }
+        else{ v.cloudId=existingId; markSyncOk(v,'vehicles',sent); save(); }
       } else {
         const {data,error}=await sb.from('vehicles').insert(row).select('id').single();
-        if(!error&&data?.id){ v.cloudId=data.id; markSyncOk(v); save(); }
+        if(!error&&data?.id){ v.cloudId=data.id; markSyncOk(v,'vehicles',sent); save(); }
         else if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); }
       }
     }
@@ -524,7 +537,7 @@ async function loadRepairsFromCloud(){
     const {data,error}=await loadCompanyPages(sb.from('repairs').select('*',{count:'exact'}),'repairs');
     if(error||!Array.isArray(data)||!data.length) return false;
     const localWon = mergeByCompany('repairs', data.map(r=>({
-      id:'r_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
+      id:'r_cloud_'+r.id, cloudId:r.id, updatedAt:r.updated_at||'', companyId:r.company_id||'de',
       vehicleId: localIdForCloudId('vehicles', r.vehicle_id) || r.vehicle_id || '',
       description:r.description||'', complaint:r.complaint||'', tech:r.tech||'', hours:r.hours||0,
       status:r.status||'intake', km:r.km||'', fuel:r.fuel||'', date:r.repair_date||'',
@@ -541,13 +554,14 @@ async function upsertRepairCloud(r){
   try{
     const sb=window.supabaseClient; if(!sb) return;
     const vehicleCloudId = await resolveCloudId('vehicles', r.vehicleId, upsertVehicleCloud);
+    const sent=JSON.stringify(r);
     const row={company_id:r.companyId||'de',vehicle_id:vehicleCloudId!=null?String(vehicleCloudId):'',description:r.description||'',complaint:r.complaint||'',tech:r.tech||'',hours:Number(r.hours||0),status:r.status||'',km:Number(r.km||0)||null,fuel:r.fuel||'',jobs:JSON.stringify(r.jobs||[]),parts:JSON.stringify(r.parts||[]),photos:JSON.stringify((r.photos||[]).map(x=>({kind:x.kind,url:x.url}))),repair_date:r.date||new Date().toISOString().slice(0,10)};
     if(r.cloudId){
       const {error}=await sb.from('repairs').update(row).eq('id',r.cloudId);
-      if(error){ console.warn('upsertRepair',error.message); markSyncError(r,error.message); } else markSyncOk(r);
+      if(error){ console.warn('upsertRepair',error.message); markSyncError(r,error.message); } else markSyncOk(r,'repairs',sent);
     } else {
       const {data,error}=await sb.from('repairs').insert(row).select('id').single();
-      if(!error&&data?.id){ r.cloudId=data.id; markSyncOk(r); save(); }
+      if(!error&&data?.id){ r.cloudId=data.id; markSyncOk(r,'repairs',sent); save(); }
       else if(error){ console.warn('upsertRepair',error.message); markSyncError(r,error.message); }
     }
   }catch(e){console.warn(e); markSyncError(r,e.message)}
@@ -581,13 +595,14 @@ async function upsertAppointmentCloud(a){
     const vehicleLocal=(db.vehicles||[]).find(x=>x.id===a.vehicleId);
     const title = a.note || (vehicleLocal?(vehicleLocal.plate||vehicleLocal.make||'Termin'):'Termin');
     const syncedAt = syncTimestamp(a);
+    const sent=JSON.stringify(a);
     const row={company_id:a.companyId||'de',customer_id:customerCloudId,vehicle_id:vehicleCloudId,title,status:a.status||'confirmed',start_at:startAt,notes:a.note||'',metadata:{tech:a.tech||'',time:a.time||''},updated_at:syncedAt};
     if(a.cloudId){
       const {error}=await sb.from('appointments').update(row).eq('id',a.cloudId);
-      if(error){ console.warn('upsertAppointment',error.message); markSyncError(a,error.message); } else { a.updatedAt=syncedAt; markSyncOk(a); }
+      if(error){ console.warn('upsertAppointment',error.message); markSyncError(a,error.message); } else { a.updatedAt=syncedAt; markSyncOk(a,'appointments',sent); }
     } else {
       const {data,error}=await sb.from('appointments').insert(row).select('id').single();
-      if(!error&&data?.id){ a.cloudId=data.id; a.updatedAt=syncedAt; markSyncOk(a); save(); }
+      if(!error&&data?.id){ a.cloudId=data.id; a.updatedAt=syncedAt; markSyncOk(a,'appointments',sent); save(); }
       else if(error){ console.warn('upsertAppointment',error.message); markSyncError(a,error.message); }
     }
   }catch(e){console.warn(e); markSyncError(a,e.message)}
@@ -624,6 +639,7 @@ async function upsertInvoiceCloud(inv){
     const customerCloudId = await resolveCloudId('customers', customerLocalId, upsertCustomerCloud);
     const net = Number(inv.net||0), total = Number(inv.total||0);
     const syncedAt = syncTimestamp(inv);
+    const sent=JSON.stringify(inv);
     const row={
       company_id:inv.companyId||'de', customer_id:customerCloudId, vehicle_id:vehicleCloudId,
       invoice_number:inv.number||'', status:inv.paid?'paid':'open',
@@ -635,10 +651,10 @@ async function upsertInvoiceCloud(inv){
     };
     if(inv.cloudId){
       const {error}=await sb.from('invoices').update(row).eq('id',inv.cloudId);
-      if(error){ console.warn('upsertInvoice',error.message); markSyncError(inv,error.message); } else { inv.updatedAt=syncedAt; markSyncOk(inv); }
+      if(error){ console.warn('upsertInvoice',error.message); markSyncError(inv,error.message); } else { inv.updatedAt=syncedAt; markSyncOk(inv,'invoices',sent); }
     } else {
       const {data,error}=await sb.from('invoices').insert(row).select('id').single();
-      if(!error&&data?.id){ inv.cloudId=data.id; inv.updatedAt=syncedAt; markSyncOk(inv); save(); }
+      if(!error&&data?.id){ inv.cloudId=data.id; inv.updatedAt=syncedAt; markSyncOk(inv,'invoices',sent); save(); }
       else if(error){ console.warn('upsertInvoice',error.message); markSyncError(inv,error.message); }
     }
   }catch(e){console.warn(e); markSyncError(inv,e.message)}
@@ -711,13 +727,14 @@ async function upsertExpenseCloud(x){
   try{
     const sb=window.supabaseClient; if(!sb) return;
     const syncedAt = syncTimestamp(x);
+    const sent=JSON.stringify(x);
     const row={company_id:x.companyId||'de',category:x.category||'',description:x.note||x.description||'',expense_date:x.date||new Date().toISOString().slice(0,10),net_amount:expenseAmounts(x).net,tax_amount:expenseAmounts(x).tax,total_amount:expenseAmounts(x).total,payment_method:x.payment_method||'',receipt_number:x.receipt_number||'',metadata:{supplier_name:x.supplier_name||'',taxRate:x.taxRate===undefined?null:x.taxRate,receipt_url:x.receipt_url||''},notes:x.note||'',updated_at:syncedAt};
     if(x.cloudId){
       const {error}=await sb.from('expenses').update(row).eq('id',x.cloudId);
-      if(error){ console.warn('upsertExpense',error.message); markSyncError(x,error.message); } else { x.updatedAt=syncedAt; markSyncOk(x); }
+      if(error){ console.warn('upsertExpense',error.message); markSyncError(x,error.message); } else { x.updatedAt=syncedAt; markSyncOk(x,'expenses',sent); }
     } else {
       const {data,error}=await sb.from('expenses').insert(row).select('id').single();
-      if(!error&&data?.id){ x.cloudId=data.id; x.updatedAt=syncedAt; markSyncOk(x); save(); }
+      if(!error&&data?.id){ x.cloudId=data.id; x.updatedAt=syncedAt; markSyncOk(x,'expenses',sent); save(); }
       else if(error){ console.warn('upsertExpense',error.message); markSyncError(x,error.message); }
     }
   }catch(e){console.warn(e); markSyncError(x,e.message)}
@@ -789,7 +806,10 @@ async function retryPendingCloud(manual){
     const deleted=new Set(cloudDeletes(companyId,table));
     for(const id of deleted) await sendCloudDelete(companyId,table,id);
     if(session?.company?.id!==companyId) return;
-    const pending = (db[table]||[]).filter(x => x.companyId===companyId && !x.deleteRejected && !deleted.has(String(x.cloudId)) && (!x.cloudId || x.syncError));
+    // Updates with a common base must see the peer's changes before sending a full row.
+    // The following pull repushes merged local edits. New rows still need an initial insert.
+    const pending = (db[table]||[]).filter(x => x.companyId===companyId && !x.deleteRejected &&
+      !deleted.has(String(x.cloudId)) && (!x.cloudId || (x.syncError && !(typeof syncBase==='function' && syncBase(table,x)))));
     const toRetry = manual ? pending : pending.filter(x => !['company','auth'].includes(classifySyncError(x.syncError)));
     await Promise.all(toRetry.map(rec => fn(rec).catch(e => console.warn('retryPendingCloud', table, e))));
   }
@@ -857,7 +877,7 @@ function pendingSyncCount(){
   }
   return n;
 }
-let _cloudSyncInFlight=null;
+let _cloudSyncInFlight=null, _manualCloudSync=false;
 // `manual:true` (the user's own "sync now" / post-relink retry) also
 // retries records stuck on a company/auth error -- the automatic
 // triggers below never pass it, so they can never hammer a persistently
@@ -1001,6 +1021,7 @@ function syncAllCloud(manual){
      and invoices resolve their relations against db.customers /
      db.vehicles while loading, so those two load sequentially before
      everything else (which has no inter-dependencies among itself). */
+  _manualCloudSync=!!manual;
   _cloudSyncInFlight = retryPendingCloud(manual)
     .then(()=>syncWorkshopProfile().catch(()=>false))
     .then(()=>cloudTableAllowed('customers')?loadCustomersFromCloud():false)
@@ -1015,7 +1036,7 @@ function syncAllCloud(manual){
       backupWorkshopToCloud(false).catch(()=>false);
       return ok;
     })
-    .finally(()=>{ _cloudSyncInFlight=null; });
+    .finally(()=>{ _cloudSyncInFlight=null; _manualCloudSync=false; });
   return _cloudSyncInFlight;
 }
 // Cross-device sync bugfix (2026-11-12): previously the ONLY things that

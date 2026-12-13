@@ -69,6 +69,124 @@ module.exports=async function(assert, root){
     assert(a.sell===20 && a.name==='Filter' && b && b.sell===80, 'P0-03: an article import in workshop B does not change the stock row of workshop A');
   }
 
+  /* ---- P1-02: compare actual CII header tax rows and the signed ledger, in cents ---- */
+  {
+    const s={window:{}};
+    vm.runInNewContext(read('js/invoice-print.js')+'\n'+read('js/e-invoice.js'),s);
+    const T=require(path.join(root,'js/tax-book.js'));
+    const party={name:'Test',street:'Test 1',zip:'12345',city:'Test',taxId:'DE123456789'};
+    // prices at 19/7/0, discount, expected [basis, VAT] per rate, in cents
+    const cases=[
+      [[100],0,[[10000,1900]]],
+      [[42.50],0,[[4250,807]]], // v1.77.9 print compatibility at a floating-point tie
+      [[1,1,0],0.01,[[99,19],[100,7],[0,0]]],
+      [[0.50],0,[[50,10]]],
+      [[0.335],0,[[101,19]],3],
+      [[0.03,0.07],0,[[3,1],[7,0]]],
+      [[0.02,0.04],0,[[2,0],[4,0]]],
+      [[100,50,25],3,[[9829,1868],[4914,344],[2457,0]]],
+      [[1,1,1],0.01,[[100,19],[100,7],[99,0]]],
+      [[1,1,1],0.02,[[99,19],[99,7],[100,0]]],
+      [[0.04,0.04,0.04],0.04,[[3,1],[3,0],[2,0]]],
+      [[100.99],10,[[9099,1729]]],
+      [[1,1,1],3,[[0,0],[0,0],[0,0]]],
+      [[0.335,0.335,0.335],0.05,[[99,19],[99,7],[100,0]],3],
+      [[10],0,[[1000,0]],1,0],
+      [[10],0,[[1000,70]],1,7]
+    ];
+    for(const [i,[prices,disc,expected,qty=1,defaultRate]] of cases.entries()) for(const sign of [1,-1]){
+      const rates=defaultRate===undefined?[19,7,0]:[defaultRate];
+      const lines=prices.map((price,j)=>({name:'Test',qty:sign*qty,price,tax:defaultRate===undefined?rates[j]:undefined}));
+      const inv={date:'2026-12-01',number:'T'+i,type:sign<0?'Stornorechnung':'Rechnung',lines,discount:sign*disc,tax:defaultRate};
+      const print=s.computeInvoiceTotals(lines,inv.discount,inv.tax);
+      const xml=s.window.WP.EInvoice.build(inv,party,party,{printedTotal:print.total});
+      const book=T.salesRows([inv],T.period('2026'),s.computeInvoiceTotals)[0];
+      const money=n=>(n/100).toFixed(2);
+      const total=expected.reduce((sum,[net,vat])=>sum+net+vat,0);
+      const rows=Array.from((xml.xml||'').matchAll(/<ram:ApplicableTradeTax><ram:CalculatedAmount>(.*?)<\/ram:CalculatedAmount>.*?<ram:BasisAmount>(.*?)<\/ram:BasisAmount>.*?<ram:RateApplicablePercent>(.*?)<\/ram:RateApplicablePercent>/g));
+      assert(xml.ok && xml.xml.includes('<ram:GrandTotalAmount>'+money(total)+'</ram:GrandTotalAmount>') &&
+        print.total===sign*total/100 && book.total===print.total && rows.length===expected.length &&
+        expected.every(([net,vat],j)=>{
+          const rate=rates[j], p=print.taxRows?.find(t=>t.rate===rate);
+          return rows[j][1]===money(vat) && rows[j][2]===money(net) && Number(rows[j][3])===rate &&
+            p?.basis===sign*net/100 && p.tax===sign*vat/100 && book['net'+rate]===p.basis && book['vat'+rate]===p.tax;
+        }),'P1-02: print, CII and tax book agree by rate, case '+i+' sign '+sign);
+    }
+  }
+
+  /* ---- P1-11: the base survives reload, is independent of nested edits and stays local ---- */
+  {
+    const s=core(), at=n=>'2026-12-0'+n+'T00:00:00Z';
+    vm.runInContext("db={settings:{},customers:[],invoices:[],conflicts:[]};session={company:{id:'w'}};this.store=db;",s);
+    const base={id:'a',companyId:'w',cloudId:5,name:'A',phone:'1',jobs:[{hours:1}],updatedAt:at(1)};
+    const pull=r=>s.upsertRow('customers',JSON.parse(JSON.stringify(r)));
+    pull(base);
+    const local=()=>s.store.customers[0];
+    local().jobs[0].hours=2; local().phone='2'; local().updatedAt=at(2);
+    vm.runInContext('db=JSON.parse(JSON.stringify(db));this.store=db;',s);
+    const push=pull({...base,name:'B',updatedAt:at(3)});
+    assert(push?.phone==='2' && local().jobs[0].hours===2 && local().name==='B' && !s.store.conflicts.length,
+      'P1-11: independent changes survive reload and the merged row is returned for repush');
+    assert(Object.keys(local()).every(k=>k in base),'P1-11: no base is attached to a cloud-bound record');
+    local().phone='3'; local().updatedAt=at(5);
+    pull({...base,name:'B',phone:'4',updatedAt:at(4)});
+    assert(local().phone==='3' && s.store.conflicts.length===1 && s.store.conflicts[0].field==='phone' && s.store.conflicts[0].winner==='local',
+      'P1-11: only the overlapping field conflicts and the newer local edit wins');
+    pull({...base,name:'B',phone:'5',updatedAt:at(6)});
+    assert(local().phone==='5' && s.store.conflicts[0]?.field==='phone' && s.store.conflicts[0].winner==='cloud',
+      'P1-11: the newer remote edit wins on the same field');
+    pull({...base,companyId:'other',name:'other',updatedAt:at(7)});
+    assert(local().companyId==='w' && local().name==='B' && s.store.customers.length===2,'P1-11: even equal IDs cannot merge workshops');
+    const issued={id:'i',companyId:'w',number:'RE-1',total:119,lines:[{price:100}],snapshot:{name:'A'},paid:false,updatedAt:at(1)};
+    s.upsertRow('invoices',issued);
+    s.upsertRow('invoices',{...issued,total:1,lines:[],snapshot:{name:'B'},paid:true,status:'storno',stornoBy:'ST-1',updatedAt:at(2)});
+    const inv=s.store.invoices[0];
+    assert(inv.total===119 && inv.lines[0]?.price===100 && inv.snapshot.name==='A' && inv.paid && inv.stornoBy==='ST-1',
+      'P1-11: issued invoice contents are immutable while payment and cancellation marks sync');
+  }
+
+  {
+    const s=core();
+    vm.runInContext("db={settings:{},vehicles:[]};session={company:{id:'w'}};this.store=db;",s);
+    s.upsertRow('vehicles',{id:'v',companyId:'w',cloudId:1,photo:'x'.repeat(25000)});
+    const saved=s.slimForStorage(s.store);
+    assert(saved.vehicles[0].photo==='' && !JSON.stringify(saved.settings).includes('x'.repeat(25000)),
+      'P1-11: a stored base follows the same photo size limits as its row');
+    s.store.vehicles=[];
+    assert(!Object.keys(s.slimForStorage(s.store).settings.syncBases||{}).length,
+      'P1-11: deleted rows leave no base on disk');
+  }
+
+  // Successful writes advance the common base to what was sent, not to edits made while waiting.
+  {
+    const s=core(), writes=[];
+    vm.runInContext("db={settings:{},customers:[],conflicts:[]};session={company:{id:'w'}};this.store=db;save=()=>{};",s);
+    s.setInterval=()=>{};
+    vm.runInContext(read('js/cloud.js'),s);
+    let finish, delay=true;
+    s.window.supabaseClient={from:()=>({
+      update(row){ writes.push(row); return {eq:()=>delay?new Promise(resolve=>{finish=resolve;}):Promise.resolve({error:null})}; },
+      select(){return this;}, eq(){return this;}, order(){return this;},
+      range:async()=>({data:[{id:7,company_id:'w',name:'New',phone:'3',updated_at:'2026-03-01'}],count:1})
+    })};
+    const c={id:'a',companyId:'w',cloudId:7,name:'Old',phone:'1',updatedAt:'2026-01-01'};
+    s.upsertRow('customers',c);
+    c.phone='2';
+    const sending=s.upsertCustomerCloud(c);
+    c.phone='3'; finish({error:null}); await sending;
+    s.upsertRow('customers',{...c,phone:'2',updatedAt:'2026-02-01'});
+    const edited=s.store.customers[0];
+    assert(edited.phone==='3' && !s.store.conflicts.length,'P1-11: an edit made during a push survives its echo without a false conflict');
+    s.upsertRow('customers',{...edited,phone:'3'});
+    s.store.customers[0].phone='4'; s.store.customers[0].syncError='Failed to fetch';
+    // Complete mocked updates immediately during the offline retry.
+    delay=false;
+    await s.retryPendingCloud();
+    await s.loadCustomersFromCloud();
+    assert(writes.length===2 && writes[1].name==='New' && writes[1].phone==='4' && !JSON.stringify(writes).includes('syncBases'),
+      'P1-11: a failed update is merged on pull before retrying and never sends the local base');
+  }
+
   /* ---- P1-01: a VAT rate of 0 % stays 0 % ---- */
   {
     const ip=read('js/invoice-print.js');
@@ -271,7 +389,7 @@ module.exports=async function(assert, root){
     const customer={id:'local-c',companyId:'w',cloudId:7,name:'Snapshot customer'};
     function fresh(db={settings:{},companies:[{id:'w'}],customers:[clone(customer)]}){
       const s=device(db);
-      vm.runInNewContext(['upsertRow','mergeByCompany'].map(k=>fn(read('js/core.js'),k)).join('\n'),s);
+      vm.runInNewContext(['syncBaseKey','syncBase','rememberSyncBase','invoiceMergeMark','upsertRow','mergeByCompany'].map(k=>fn(read('js/core.js'),k)).join('\n'),s);
       return s;
     }
     const restored=fresh();

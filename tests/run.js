@@ -659,12 +659,14 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     vm.createContext(rowSandbox);
     vm.runInContext(fs.readFileSync(path.join(root,'js/core.js'),'utf8'), rowSandbox);
     vm.runInContext(`db={invoices:[]}; session={company:{id:'de'}}; this.db=db; this.session=session;`, rowSandbox);
-    const insertResult=rowSandbox.upsertRow('invoices', {id:'i1', number:'N1', companyId:'de', updatedAt:'2026-01-01T00:00:00.000Z', total:10});
+    const insertResult=rowSandbox.upsertRow('invoices', {id:'i1', number:'N1', lifecycle:'draft', companyId:'de', updatedAt:'2026-01-01T00:00:00.000Z', total:10});
     assert(insertResult===null, 'a brand-new record (no existing match) returns null -- nothing to repush, it was just inserted');
-    const cloudWinsResult=rowSandbox.upsertRow('invoices', {id:'i1cloud', number:'N1', companyId:'de', updatedAt:'2026-01-02T00:00:00.000Z', total:20});
+    const cloudWinsResult=rowSandbox.upsertRow('invoices', {id:'i1cloud', number:'N1', lifecycle:'draft', companyId:'de', updatedAt:'2026-01-02T00:00:00.000Z', total:20});
     assert(cloudWinsResult===null, 'when the INCOMING (cloud) record is newer, upsertRow returns null -- the cloud is already correct, nothing to push back');
-    const localWinsResult=rowSandbox.upsertRow('invoices', {id:'i1cloud2', number:'N1', companyId:'de', updatedAt:'2026-01-01T12:00:00.000Z', total:30});
-    assert(localWinsResult && localWinsResult.total===20, 'PROOF OF FIX: when LOCAL is newer than this incoming (stale) cloud copy, upsertRow returns the winning local-dominant record so the caller can push it back');
+    // A real local draft edit since the last pull. Issued invoices cannot be edited by a merge.
+    Object.assign(rowSandbox.db.invoices[0],{total:25,updatedAt:'2026-01-03T00:00:00.000Z'});
+    const localWinsResult=rowSandbox.upsertRow('invoices', {id:'i1cloud2', number:'N1', lifecycle:'draft', companyId:'de', updatedAt:'2026-01-01T12:00:00.000Z', total:30});
+    assert(localWinsResult && localWinsResult.total===25, 'PROOF OF FIX: when LOCAL is newer than this incoming (stale) cloud copy, upsertRow returns the winning local-dominant record so the caller can push it back');
   }
 
   // --- Login-unification (2026-11-13): completeLogin no longer records a
@@ -2382,7 +2384,9 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   { const TB=require(path.join(root,'js/tax-book.js')), cl=fs.readFileSync(path.join(root,'js/cloud.js'),'utf8'), lk=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
     const p=TB.period('2026-12'), q=TB.period('2026-Q4'), y=TB.period('2026');
     assert(p.from==='2026-12-01'&&p.to==='2026-12-31'&&q.from==='2026-10-01'&&q.to==='2026-12-31'&&y.to==='2026-12-31'&&TB.period('2026-02').to==='2026-02-28'&&TB.period('x')===null&&TB.inPeriod('2026-12-31T23:00',p)&&!TB.inPeriod('2027-01-01',p),'tax periods: month, quarter, year');
-    const totals=(lines)=>{ const net=lines.reduce((a,l)=>a+l.qty*l.price,0), v19=lines.filter(l=>l.tax===19).reduce((a,l)=>a+l.qty*l.price*0.19,0), v7=lines.filter(l=>l.tax===7).reduce((a,l)=>a+l.qty*l.price*0.07,0); return {net,vat19s:v19,vat7s:v7,vat:v19+v7,total:net+v19+v7}; };
+    const calculations={window:{}};
+    vm.runInNewContext(invp,calculations);
+    const totals=calculations.computeInvoiceTotals;
     const inv=[{id:'i1',date:'2026-12-02',number:'RE-DE-2026-0001',lines:[{qty:1,price:100,tax:19},{qty:2,price:50,tax:7}],payment:'cash'},{id:'i2',date:'2026-12-03',number:'RE-DE-2026-0003',total:119,tax:19},{id:'i0',date:'2026-11-30',number:'RE-DE-2026-0000',total:50}];
     const sales=TB.salesRows(inv,p,totals,()=> 'Kunde'), pur=TB.purchaseRows([{date:'2026-12-05',supplier:'L',invoice_number:'E1',total_amount:119,tax_amount:19,subtotal:100,receipt_url:'u'},{date:'2026-12-06',supplier:'M',total_amount:50,subtotal:50,tax_amount:0}],p), ex=TB.expenseRows([{date:'2026-12-01',note:'Miete',amount:595,total_amount:595,net_amount:500,tax_amount:95,taxRate:19,receipt_number:'B1'},{date:'2026-12-02',note:'Alt',amount:20}],p);
     const cash=TB.cashRows({entries:[{seq:1,type:'sale',amount:226,at:'2026-12-02T10:00:00Z',invoiceNumber:'RE-DE-2026-0001'},{seq:2,type:'withdrawal',amount:-20,at:'2026-12-02T12:00:00Z',note:'Porto'}]},p), s=TB.summary(sales,pur,ex,cash);
@@ -2394,7 +2398,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     { const src=fs.readFileSync(path.join(root,'js/tax-book.js'),'utf8'); assert(/\{taxLegalForm:prof\.taxLegalForm\|\|'', taxVaPeriod:prof\.taxVaPeriod\|\|'', taxMethod:prof\.taxMethod\|\|''\}/.test(src),'the page checks with the tax set-up the workshop chose'); }
     const el=TB.elster(s);
     assert(s.salesNet19===200 && s.salesNet7===100 && el.kz81===200 && el.kz86===100 && el.kz66===114 && el.ust===45 && el.kz83===-69 && el.other===0,'ELSTER values: Kz 81/86 net by rate in full euros, Kz 66 input VAT, Kz 83 as ELSTER calculates');
-    const disc=TB.salesRows([{id:'d',date:'2026-12-04',number:'X1',discount:10,lines:[{qty:1,price:100.99,tax:19}]}],p,(l,dc)=>({net:100.99-dc,vat19s:Math.round((100.99-dc)*19)/100,vat7s:0,vat:Math.round((100.99-dc)*19)/100,total:0}),()=> '');
+    const disc=TB.salesRows([{id:'d',date:'2026-12-04',number:'X1',discount:10,lines:[{qty:1,price:100.99,tax:19}]}],p,totals,()=> '');
     const el2=TB.elster(TB.summary(disc,[],[],[]));
     assert(disc[0].net19===90.99 && el2.kz81===90 && el2.ust===17.1,'a discount lowers the base; ELSTER drops the cents of Kz 81');
     const ch=TB.checks({workshop:{},allInvoices:inv,sales,purchases:pur,expenses:ex,cashEnabled:false}), codes=ch.map(c=>c.code);
@@ -2478,6 +2482,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   // E-Rechnung (EN 16931, CII) -- owner 29.11.2026
   {
     const esb={window:{}, console}; esb.window.window=esb.window; vm.createContext(esb);
+    vm.runInContext(invp,esb);
     vm.runInContext('var window=this.window;'+fs.readFileSync(path.join(root,'js/e-invoice.js'),'utf8'), esb);
     const E=esb.window.WP.EInvoice;
     const seller={name:'Muster Werkstatt GmbH', address:'Hauptweg 12, 21493 Musterstadt', taxId:'DE123456789', iban:'DE00 0000 0000 0000 0000 00', accountHolder:'Muster Werkstatt GmbH'};

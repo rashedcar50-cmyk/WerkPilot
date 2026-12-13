@@ -242,8 +242,25 @@ function slimForStorage(src){
   slim.audit=(slim.audit||[]).slice(0,60);
   slim.journal=(slim.journal||[]).slice(0,200);
   if((slim.archive||[]).length>80) slim.archive=slim.archive.slice(0,80);
-  (slim.vehicles||[]).forEach(v=>{ if((v.photo||'').length>24000) v.photo=''; });
-  (slim.repairs||[]).forEach(r=>{
+  // The persisted base must undergo the same trimming as its row, otherwise a reload
+  // looks like a local edit that removed a photo. Drop orphaned bases on the same pass.
+  const vehicles=[...(slim.vehicles||[])], repairs=[...(slim.repairs||[])];
+  const bases=slim.settings?.syncBases;
+  if(bases){
+    const live={};
+    for(const key of ['customers','vehicles','repairs','appointments','inventory','invoices','purchases','expenses']){
+      for(const row of slim[key]||[]){
+        const id=syncBaseKey(key,row);
+        if(!bases[id]) continue;
+        live[id]=bases[id];
+        if(key==='vehicles') vehicles.push(bases[id]);
+        if(key==='repairs') repairs.push(bases[id]);
+      }
+    }
+    slim.settings.syncBases=live;
+  }
+  vehicles.forEach(v=>{ if((v.photo||'').length>24000) v.photo=''; });
+  repairs.forEach(r=>{
     if((r.photos||[]).length>3) r.photos=r.photos.slice(0,3);
     (r.photos||[]).forEach(p=>{ if(p && p.url && String(p.url).length>24000) p.url=''; });
   });
@@ -544,35 +561,78 @@ function mergeByCompany(key, rows){
   });
   return localWon;
 }
+// Device-only, outside the row: neither cloud metadata nor workshop snapshots include settings.
+// Key by workshop, table and stable local ID (the cloud ID can change after a restore).
+function syncBaseKey(key,row){
+  return JSON.stringify([row.companyId,key,row.id]);
+}
+function syncBase(key,row){
+  return db.settings?.syncBases?.[syncBaseKey(key,row)];
+}
+function rememberSyncBase(key,row,source){
+  db.settings ||= {};
+  const bases=(db.settings.syncBases ||= {});
+  const copy=JSON.parse(typeof source==='string'?source:JSON.stringify(source));
+  delete copy.syncError; delete copy.syncPending; delete copy.deleteRejected;
+  // Immutable invoice details (especially snapshots and logos) never participate in a merge.
+  if(key==='invoices' && row.number && row.lifecycle!=='draft'){
+    for(const field of Object.keys(copy)) if(!invoiceMergeMark(field)) delete copy[field];
+  }
+  bases[syncBaseKey(key,row)]=copy;
+}
+function invoiceMergeMark(field){
+  return ['status','paid','paidAt','paidAmount','payment','paymentDate','stornoAt','stornoBy','stornoById','stornoRequest','replacedBy','replacedById'].includes(field);
+}
 function upsertRow(key, incoming){
   if(!incoming) return null;
   const list=db[key];
   const cid=incoming.companyId||session?.company?.id;
   const idx=list.findIndex(l=>{
-    if(incoming.cloudId && l.cloudId===incoming.cloudId) return true;
-    if(incoming.number && l.number && incoming.number===l.number && (l.companyId||cid)===(incoming.companyId||cid)) return true;
-    if(incoming.vin && l.vin && incoming.vin===l.vin && (l.companyId||cid)===(incoming.companyId||cid)) return true;
-    if(incoming.invoice_number && l.invoice_number && incoming.invoice_number===l.invoice_number && l.supplier===incoming.supplier && (l.companyId||cid)===(incoming.companyId||cid)) return true;
-    if(incoming.sku && l.sku && incoming.sku===l.sku && (l.companyId||cid)===(incoming.companyId||cid)) return true;
-    return l.id===incoming.id;
+    if((l.companyId||cid)!==cid) return false;
+    return (incoming.cloudId && l.cloudId===incoming.cloudId) ||
+      (incoming.number && incoming.number===l.number) ||
+      (incoming.vin && incoming.vin===l.vin) ||
+      (incoming.invoice_number && incoming.invoice_number===l.invoice_number && l.supplier===incoming.supplier) ||
+      (incoming.sku && incoming.sku===l.sku) || (incoming.id && l.id===incoming.id);
   });
-  if(idx<0){ list.push(incoming); return null; }
-  const local=list[idx];
-  const lt=Date.parse(local.updatedAt||local.date||0)||0;
-  const rt=Date.parse(incoming.updatedAt||incoming.date||0)||0;
+  if(idx<0){
+    list.push(incoming);
+    rememberSyncBase(key,incoming,incoming);
+    return null;
+  }
+  const local=list[idx], base=syncBase(key,local);
+  const lt=Date.parse(local.updatedAt||local.date||'')||0;
+  const rt=Date.parse(incoming.updatedAt||incoming.date||'')||0;
+  const issued=key==='invoices' && local.number && local.lifecycle!=='draft';
+  const merged={...local,cloudId:local.cloudId||incoming.cloudId,companyId:local.companyId||cid};
   let localWon=false;
-  if(lt && rt && Math.abs(lt-rt)>500 && JSON.stringify(local)!==JSON.stringify(incoming)){
-    db.conflicts=db.conflicts||[];
-    db.conflicts.unshift({ts:new Date().toISOString(), key, id:local.id, winner: lt>rt?'local':'cloud'});
-    db.conflicts=db.conflicts.slice(0,80);
-    localWon=lt>rt;
+  for(const field of Object.keys(incoming)){
+    if(['id','companyId','cloudId','updatedAt','syncPending','syncError','deleteRejected'].includes(field)) continue;
+    if(issued && (!invoiceMergeMark(field) || (field==='status' && local.status==='storno'))) continue;
+    const here=JSON.stringify(local[field]), there=JSON.stringify(incoming[field]);
+    if(here===there) continue;
+    // Before the first common base, use timestamps without claiming a two-sided conflict.
+    let keepLocal=lt>rt && field in local;
+    if(base){
+      const before=JSON.stringify(base[field]);
+      if(here===before) keepLocal=false;
+      else if(there===before) keepLocal=true;
+      else {
+        db.conflicts ||= [];
+        db.conflicts.unshift({ts:new Date().toISOString(),key,id:local.id,field,winner:keepLocal?'local':'cloud'});
+        db.conflicts=db.conflicts.slice(0,80);
+      }
+    }
+    if(keepLocal) localWon=true;
+    else merged[field]=incoming[field];
   }
-  if(lt>rt){
-    list[idx]=Object.assign({}, incoming, local, {cloudId:local.cloudId||incoming.cloudId, id:local.id});
-  } else {
-    list[idx]=Object.assign({}, local, incoming, {id:local.id, cloudId:local.cloudId||incoming.cloudId});
+  if(incoming.updatedAt && rt>=lt) merged.updatedAt=incoming.updatedAt;
+  if(!localWon && local.syncError && !local.deleteRejected){
+    merged.syncError=''; merged.syncPending=false;
   }
-  if(local.companyId) list[idx].companyId=local.companyId;                  // a merge never moves a row to another workshop
+  list[idx]=merged;
+  // Until a repush succeeds only the remote version is acknowledged.
+  rememberSyncBase(key,merged,incoming);
   return localWon ? list[idx] : null;
 }
 function cloudCompanyFilter(query){
