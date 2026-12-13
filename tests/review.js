@@ -2,12 +2,138 @@
 // Each block names the finding it guards. Called from run.js with its assert().
 const fs=require('fs'), vm=require('vm'), path=require('path');
 module.exports=async function(assert, root){
-  const read=f=>fs.readFileSync(path.join(root,f),'utf8');
+  // Keep the older VM fixtures runnable against the pre-ledger application too.
+  const read=f=>f==='js/payments.js' && !fs.existsSync(path.join(root,f))?'':fs.readFileSync(path.join(root,f),'utf8');
   function core(){
     const sb={ console, window:{addEventListener:()=>{}}, localStorage:{getItem:()=>null,setItem:()=>{},removeItem:()=>{}}, document:{createElement:()=>({}), querySelectorAll:()=>[]} };
     vm.createContext(sb); vm.runInContext(read('js/core.js'), sb); return sb;
   }
   const fn=(src,name)=>{ const m=src.match(new RegExp('function '+name+'\\([^)]*\\)\\{[\\s\\S]*?\\n\\}')); return m?m[0]:''; };
+
+  /* P0-08: restart against the same fake disk, including a failure AFTER put succeeds. */
+  {
+    const disk=require('./fakeindexeddb')(), key='baymeister_v1', photo='p'.repeat(30000);
+    const old={settings:{},archive:Array.from({length:270},(_,id)=>({id,locked:true,html:'doc'+id})),
+      purchases:[{id:'p',receipt:photo}],vehicles:[{id:'v',photo}],
+      repairs:[{id:'r',photos:Array.from({length:6},(_,n)=>({url:photo+n}))}]};
+    const keys={[key]:'bad json',[key+'_bak']:JSON.stringify(old)};
+    async function open(indexedDB,items=keys){
+      const alerts=[];
+      const s={window:{indexedDB,addEventListener(){},alert:m=>alerts.push(m)},localStorage:{
+        getItem:k=>items[k]||null,setItem:(k,v)=>{items[k]=v;},removeItem:k=>{delete items[k];}
+      },console:{warn(){},error(){}},document:{},setTimeout,clearTimeout,alerts};
+      vm.runInNewContext(read('js/core.js'),s);
+      await s.window.storageReady;
+      return s;
+    }
+    const a=await open(disk);
+    assert(a.window.storageReady && a.window.db.archive?.length===270,'P0-08: ready after atomic migration from the valid backup key');
+    if(a.window.storageReady){
+      const complete=d=>d.archive.length===270 && d.vehicles[0].photo===photo && d.repairs[0].photos[5]?.url===photo+'5' && d.purchases[0].receipt===photo;
+      assert(complete(a.window.db) && !keys[key] && !keys[key+'_bak'],'P0-08: migration keeps documents and releases old keys after commit');
+      a.window.db.archive[0].html='saved';
+      assert(await a.save(true)===true,'P0-08: immediate save resolves only after commit');
+      keys[key]=JSON.stringify({archive:[]});
+      const b=await open(disk);
+      assert(complete(b.window.db) && b.window.db.archive[0].html==='saved','P0-08: IndexedDB wins on restart over stale legacy data');
+      const original=b.window.db;
+      original.archive[0].html='pending'; original.purchases[0].receipt='changed';
+      disk.abortNext=true;
+      assert(await b.save(true)===false && b.alerts.length && b.window.db===original && original.archive[0].html==='pending' &&
+        original.repairs[0].photos.length===6,'P0-08: an aborted transaction alerts and preserves unsaved memory');
+      const c=await open(disk);
+      assert(complete(c.window.db) && c.window.db.archive[0].html==='saved','P0-08: failed write leaves entire previous snapshot intact');
+      const blocked=await open(undefined);
+      assert(!await blocked.window.storageReady && blocked.alerts.length,'P0-08: cannot start on stale fallback after migration');
+      c.window.db.archive[0].html='newer';
+      assert(await c.save(true) && !await a.save(true) && a.alerts.length && (await open(disk)).window.db.archive[0].html==='newer',
+        'P0-08: stale tab cannot overwrite a committed snapshot');
+      const fresh=require('./fakeindexeddb')(), source={[key]:JSON.stringify(old)};
+      fresh.abortNext=true;
+      const failed=await open(fresh,source);
+      assert(failed.alerts.length && source[key] && complete(failed.window.db),'P0-08: failed migration never deletes the source');
+      const small={}, fallback=await open(undefined,small);
+      fallback.window.db.archive=[{id:'only'}];
+      assert(await fallback.save(true) && JSON.parse(small[key]).archive[0].id==='only','P0-08: no IndexedDB still supports small local saves');
+      fallback.localStorage.setItem=()=>{throw Error('quota');};
+      fallback.window.db.archive.push({id:'extra'});
+      assert(await fallback.save(true)===false && fallback.alerts.length && fallback.window.db.archive.length===2,
+        'P0-08: fallback quota errors are visible without trimming memory');
+    }
+    assert(/storageReady/.test(read('js/app.js')) && !/archive\.length>250/.test(read('js/app.js')),
+      'P0-08: login waits for storage and archiving has no second cap');
+  }
+
+  /* P1-06: use the same ledger in issue, cash, cloud, print and XML. */
+  {
+    const s=core(), inv={id:'i',companyId:'w',number:'RE-1',total:119,net:100,date:'2026-12-01',
+      payment:'bank',lines:[{name:'Test',price:100,qty:1,tax:19}]};
+    s.window.WP=s.WP={}; s.setInterval=s.setTimeout=()=>{}; s.clearTimeout=()=>{};
+    vm.runInContext(read('js/payments.js'),s);
+    const P=s.WP.Payments;
+    assert(!!P,'P1-06: invoice payment ledger exists');
+    if(P){
+      s.inv=inv;
+      vm.runInContext("db={settings:{},invoices:[inv],vehicles:[],customers:[],companies:[]};session={company:{id:'w'},user:{role:'manager'}};this.store=db;save=()=>true;",s);
+      for(const module of ['invoice-print','e-invoice','cash','cloud']) vm.runInContext(read('js/'+module+'.js'),s);
+      s.canEdit=()=>true; s.roleCan=()=>true; s.todayISO=()=>inv.date;
+      const entry=(amount,method='bank')=>({amount,method,date:inv.date,note:'Test'});
+      assert(P.balance({...inv,paid:true}).openAmount===0 && P.balance({...inv,paid:false}).openAmount===119,
+        'P1-06: legacy invoices still respect the paid flag');
+      const legacy={...inv,id:'legacy',paid:true};
+      s.store.invoices.push(legacy);
+      await P.record(legacy,entry(-19));
+      assert(legacy.paidAmount===100 && legacy.openAmount===19 && legacy.payments.length===2,'P1-06: refund preserves the legacy opening balance');
+      assert(!P.initialize({...inv,payment:'cash',paid:true}).paid,'P1-06: cash selection alone cannot settle an invoice');
+      await P.record(inv,entry(40.10)); await P.record(inv,entry(78.90,'card'));
+      assert(inv.paid && inv.paidAmount===119 && inv.openAmount===0,'P1-06: two payments close an invoice exactly');
+      await P.record(inv,entry(-20));
+      assert(!inv.paid && inv.paidAmount===99 && inv.openAmount===20 && inv.payments.length===3,'P1-06: refund reopens only the refunded amount');
+      for(const n of [0,20.01,-100,1.005]){
+        let refused=false; try{ await P.record(inv,entry(n)); }catch(e){ refused=true; }
+        assert(refused && inv.payments.length===3,'P1-06: reject invalid or out-of-range amount '+n);
+      }
+      const party={name:'Test',street:'Test 1',zip:'12345',city:'Test',taxId:'DE123456789'};
+      const xml=s.WP.EInvoice.build(inv,party,party);
+      assert(xml.ok && xml.totals.due===20 && xml.xml.includes('<ram:TotalPrepaidAmount>99.00</ram:TotalPrepaidAmount>'),
+        'P1-06: CII prepaid and due reflect the net payments');
+      let row;
+      s.window.supabaseClient={from:()=>({
+        insert:r=>{row=r;return {select:()=>({single:async()=>({data:{id:5}})})};},
+        select(){return this;},eq(){return this;},order(){return this;},range:async()=>({data:[{...row,id:5}],count:1})
+      })};
+      await s.upsertInvoiceCloud({...inv,payments:[]});
+      assert(row.status==='open' && row.paid_amount===0,'P1-06: empty ledger sends open status');
+      await s.upsertInvoiceCloud({...inv,payments:inv.payments.slice(0,2)});
+      assert(row.status==='paid' && row.paid_amount===119,'P1-06: settled ledger sends paid status');
+      await s.upsertInvoiceCloud(inv);
+      assert(row.status==='partial' && row.paid_amount===99 && row.metadata.payments.length===3,'P1-06: partial status, amount and ledger sent to cloud');
+      s.store.invoices=[{...inv,paid:false,paidAmount:0,openAmount:119,payments:[],updatedAt:'2026-01-01',lines:[{name:'immutable'}]}];
+      row.updated_at='2026-12-10';
+      await s.loadInvoicesFromCloud();
+      const peer=s.store.invoices[0];
+      assert(peer.payments.length===3 && peer.openAmount===20 && peer.lines[0].name==='immutable','P1-06: issued invoices accept payment marks only');
+      const union=P.combine(peer.payments,[...peer.payments,{id:'other',amount:3,date:inv.date,method:'card',note:''}]);
+      assert(union.length===4 && P.balance({...peer,payments:union}).openAmount===17,'P1-06: concurrent append preserves each payment exactly once');
+      s.store.invoices=[];
+      delete row.metadata.payments;
+      await s.loadInvoicesFromCloud();
+      assert(s.store.invoices[0]?.openAmount===20 && s.store.invoices[0].paymentStatus==='partial','P1-06: read partial cloud amount without metadata history');
+      s.store.invoices=[peer];
+      s.window.supabaseClient=null;
+      let refused=false; try{ await P.record(peer,entry(10,'cash')); }catch(e){refused=true;}
+      assert(refused && peer.payments.length===3,'P1-06: no cash without an enabled cash book and TSE');
+      s.window.cashStatus=()=>({enabled:true}); s.WP.CashTse={sign:async()=>({serial:'T',counter:1,signature:'test',start:1,finish:2,txNumber:1})};
+      await P.record(peer,entry(10,'cash')); await P.record(peer,entry(-5,'cash'));
+      const book=s.window.cashBook();
+      assert(book.entries.length===2 && book.entries[0].invoiceId===peer.id && book.entries[1].amount===-5 && peer.openAmount===15,
+        'P1-06: signed cash sale and refund match the invoice');
+      refused=false;
+      try{ await P.record(peer,entry(1,'cash')); }catch(e){ refused=true; }
+      assert(refused && book.entries.length===2 && peer.openAmount===15,'P1-06: duplicate cash sales add neither payment nor cash entry');
+      assert(read('js/app.js').includes('openAmount') && read('js/invoice-print.js').includes('openAmount'),'P1-06: balance is shown in list and reprint');
+    }
+  }
 
   /* ---- P0-01: a login without a confirmed membership opens nothing ---- */
   {
@@ -72,7 +198,7 @@ module.exports=async function(assert, root){
   /* ---- P1-02: compare actual CII header tax rows and the signed ledger, in cents ---- */
   {
     const s={window:{}};
-    vm.runInNewContext(read('js/invoice-print.js')+'\n'+read('js/e-invoice.js'),s);
+    vm.runInNewContext(read('js/payments.js')+'\n'+read('js/invoice-print.js')+'\n'+read('js/e-invoice.js'),s);
     const T=require(path.join(root,'js/tax-book.js'));
     const party={name:'Test',street:'Test 1',zip:'12345',city:'Test',taxId:'DE123456789'};
     // prices at 19/7/0, discount, expected [basis, VAT] per rate, in cents
@@ -150,8 +276,8 @@ module.exports=async function(assert, root){
     vm.runInContext("db={settings:{},vehicles:[]};session={company:{id:'w'}};this.store=db;",s);
     s.upsertRow('vehicles',{id:'v',companyId:'w',cloudId:1,photo:'x'.repeat(25000)});
     const saved=s.slimForStorage(s.store);
-    assert(saved.vehicles[0].photo==='' && !JSON.stringify(saved.settings).includes('x'.repeat(25000)),
-      'P1-11: a stored base follows the same photo size limits as its row');
+    assert(saved.vehicles[0].photo.length===25000 && !JSON.stringify(saved.settings).includes('x'.repeat(25000)),
+      'P1-11: the row retains its photo while the sync base omits it');
     s.store.vehicles=[];
     assert(!Object.keys(s.slimForStorage(s.store).settings.syncBases||{}).length,
       'P1-11: deleted rows leave no base on disk');
@@ -544,7 +670,7 @@ module.exports=async function(assert, root){
     const db={settings:{},customers:[{id:'c',name:'Test Buyer',address:'Test Road 2, 12345 Berlin'}],invoices:[inv]};
     const sb={console,document:{},db,workshop:()=>seller,vehicleOf:()=>null,customerOfVehicle:()=>null,esc:x=>String(x??'')};
     sb.window=sb; vm.createContext(sb);
-    for(const f of ['invoice-print','invoice-lifecycle','e-invoice']) vm.runInContext(read('js/'+f+'.js'),sb);
+    for(const f of ['payments','invoice-print','invoice-lifecycle','e-invoice']) vm.runInContext(read('js/'+f+'.js'),sb);
     const L=sb.WP.InvoiceLifecycle;
     sb.freezeInvoiceParties(inv);
     inv.snapshot=L.fromMeta(JSON.parse(JSON.stringify(L.toMeta(inv)))).snapshot;
@@ -555,6 +681,9 @@ module.exports=async function(assert, root){
       html.includes('7.1.2027') && !/New Seller|New Brand|New Road|NEWIBAN/.test(html), 'P1-03: original letterhead, sender line, footer and due date on reprint');
     assert(xml.includes('Old Seller') && xml.includes('OLDIBAN') && xml.includes('20270107') && !xml.includes('NEWIBAN'),
       'P1-03: XML uses the same frozen seller and due date');
+    inv.payments=[{amount:20,date:'2026-12-25',method:'bank',note:''}];
+    assert(sb.buildWorkshopRechnung(inv).includes('Offener Betrag EUR<span>99,00'),'P1-06: reprint shows outstanding balance after payment');
+    delete inv.payments;
     inv.snapshot.dueDate='2027-01-08';
     assert(sb.invoiceModel(inv).dueDate==='8.1.2027' && sb.eInvoiceFor('i').xml?.includes('20270108'),
       'P1-03: an explicit saved deadline takes precedence over recomputing from terms');
@@ -617,7 +746,7 @@ module.exports=async function(assert, root){
         setTimeout:(cb,ms)=>{ if(ms===700) s.profileTimer=cb; },clearTimeout:()=>{},
         consumeSharedWhatsApp:async()=>false,render:()=>{},closeMobileMenus:()=>{}});
       vm.runInContext("db={settings:{},companies:[],cloudUsers:{},katyCache:[],customers:[],vehicles:[],invoices:[],inventory:[],repairs:[],appointments:[],purchases:[],expenses:[]};this.store=db;save=()=>{flushRows();noteWorkshopProfileChange()};this.active=()=>session;",s);
-      for(const module of ['auth','backup','numbering','cloud','supplier-orders']) vm.runInContext(read('js/'+module+'.js'),s);
+      for(const module of ['payments','auth','backup','numbering','cloud','supplier-orders']) vm.runInContext(read('js/'+module+'.js'),s);
       vm.runInContext([fn(lookup,'roleCan'),lookup.split('\n').find(l=>l.startsWith('function isDev(')),fn(lookup,'invoicePrefix'),'async '+fn(lookup,'reserveInvoiceNumber'),
         fn(edit,'lookupKatyArticle'),fn(edit,'rememberKatyArticle'),'async '+fn(app,'completeLogin'),
         fn(app,'bindShellEvents'),'bindShellEvents();',
@@ -844,7 +973,7 @@ module.exports=async function(assert, root){
     const sb={console,window:{supabaseClient:client},session:{company:{id:'w'}},db:{vehicles:[]},
       mergeByCompany:(table,rows)=>{ merged[table]=rows; }};
     vm.createContext(sb);
-    vm.runInContext(fn(read('js/core.js'),'cloudCompanyFilter')+'\n'+read('js/cloud.js')+'\n'+read('js/cash.js'),sb);
+    vm.runInContext(read('js/payments.js')+'\n'+fn(read('js/core.js'),'cloudCompanyFilter')+'\n'+read('js/cloud.js')+'\n'+read('js/cash.js'),sb);
     sb.WP=sb.window.WP;
     const pages=(table,key,n=3)=>calls[table]?.join()===Array.from({length:n},(_,i)=>'w:'+i*1000+':'+(i*1000+999)+':'+key).join();
     for(const name of ['Customers','Vehicles','Inventory','Repairs','Purchases','Appointments','Invoices','Expenses']){

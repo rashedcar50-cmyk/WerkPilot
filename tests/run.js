@@ -782,7 +782,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const src=fs.readFileSync(path.join(root,'js/customers.js'),'utf8');
     const fn=src.slice(src.indexOf('function addVehiclePhoto'), src.indexOf('window.addVehiclePhoto'));
     assert(/upsertVehicleCloud\(v\)/.test(fn), 'saving a vehicle photo pushes the vehicle to the cloud (before it stayed on the device only)');
-    assert(/PHOTO_MAX=22000/.test(src) && /\.length>24000\) v\.photo=''/.test(fs.readFileSync(path.join(root,'js/core.js'),'utf8')), 'photos are made small enough (22000) for the device storage limit (24000)');
+    assert(/PHOTO_MAX=22000/.test(src) && !/\.length>24000\) v\.photo=''/.test(fs.readFileSync(path.join(root,'js/core.js'),'utf8')), 'camera photos are compressed at capture, never erased at save');
   }
 
   // --- Cross-device sync bugfix: the actual duplicate found live in
@@ -2482,6 +2482,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   // E-Rechnung (EN 16931, CII) -- owner 29.11.2026
   {
     const esb={window:{}, console}; esb.window.window=esb.window; vm.createContext(esb);
+    vm.runInContext(fs.readFileSync(path.join(root,'js/payments.js'),'utf8'),esb);
     vm.runInContext(invp,esb);
     vm.runInContext('var window=this.window;'+fs.readFileSync(path.join(root,'js/e-invoice.js'),'utf8'), esb);
     const E=esb.window.WP.EInvoice;
@@ -2572,7 +2573,8 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/setInterval\(function\(\)\{ try\{ W\.cashAutoClose\(\)/.test(cashSrc) && /WP\.pages\.cashbook=cashPage/.test(cashSrc) && /\['cashbook', 'Kassenbuch'\]/.test(fs.readFileSync(path.join(root,'js/app.js'),'utf8')), 'the app checks the 23:00 closing every minute and has a cash book page');
     assert(/\.from\('cash_entries'\)\.insert/.test(cashSrc) && !/\.from\('cash_entries'\)\.(update|delete|upsert)/.test(cashSrc) && !/\.from\('cash_closings'\)\.(update|delete|upsert)/.test(cashSrc), 'the cloud copy of the cash book is insert only');
     const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
-    assert(/js\/cash\.js\?v=1\.77\.11/.test(ih3) && !/WP\.Cash/.test(editSrc3) && !/WP\.Cash/.test(appSrc3), 'the cash module is loaded but not yet wired into the invoice screens');
+    assert(/js\/cash\.js\?v=1\.77\.11/.test(ih3) && !/WP\.Cash/.test(editSrc3) && /P\.record\(inv/.test(appSrc3) &&
+      /WP\.Cash\.record\(book/.test(fs.readFileSync(path.join(root,'js/payments.js'),'utf8')), 'invoice payments use the cash module instead of directly booking cash on issue');
   }
   {
     const appSrcT=fs.readFileSync(path.join(root,'js/app.js'),'utf8');

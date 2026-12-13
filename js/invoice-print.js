@@ -199,7 +199,7 @@ function invoiceModel(x){
   const auftrag=x.auftrag || (repair&&repair.number) || '';
   const dueIso=snap.dueDate || window.WP.InvoiceLifecycle.dueDateIso(x.date,w.paymentDays);
   const dueDate=dueIso ? deDate(dueIso+'T12:00:00') : '';
-  return {w,cust,veh,filled,teile,leist,net,vat,vat19s,vat7s,total,kd,beleg,leistDate:deDate(x.serviceDate||x.date),dueDate,dueIso,auftrag,repair,x};
+  return {w,cust,veh,filled,teile,leist,net,vat,vat19s,vat7s,total,...window.WP.Payments.balance(x,total),kd,beleg,leistDate:deDate(x.serviceDate||x.date),dueDate,dueIso,auftrag,repair,x};
 }
 // The last column shows the tax AMOUNT of the line (line sum x rate), not
 // the bare rate. If every line has the same rate, the rate stands once in
@@ -230,11 +230,13 @@ function totBlock(m){
       <div>19% MwSt.<span>${deMoney(m.vat19s)}</span></div>
       ${Number(m.vat7s)?`<div>7% MwSt.<span>${deMoney(m.vat7s)}</span></div>`:''}
       <div class="grand">Gesamtbetrag EUR inkl. MwSt.<span>${deMoney(m.total)}</span></div>
+      ${m.x.stornoOf?'':`<div>Bezahlt EUR<span>${deMoney(m.paidAmount)}</span></div>
+      <div>Offener Betrag EUR<span>${deMoney(m.openAmount)}</span></div>`}
     </div>
   </div>
   ${m.x&&m.x.stornoOf
     ? `<p class="rh-pay">Mit dieser Stornorechnung wird die Rechnung Nr. ${esc(m.x.stornoOfNumber||'')} vollständig aufgehoben.</p>`
-    : `${m.x&&m.x.replacesNumber?`<p class="rh-pay">Diese Rechnung ersetzt die stornierte Rechnung Nr. ${esc(m.x.replacesNumber)}${m.x.replacesDate?' vom '+esc(String(m.x.replacesDate).slice(0,10).split('-').reverse().join('.')):''}.</p>`:''}<p class="rh-pay">Bei Zahlung bitte Kundennummer und Rechnungsnummer angeben. Zahlbar ${Number(m.w.paymentDays||0)>0?('bis zum '+esc(m.dueDate)):'sofort'} ohne Abzug.</p>
+    : `${m.x&&m.x.replacesNumber?`<p class="rh-pay">Diese Rechnung ersetzt die stornierte Rechnung Nr. ${esc(m.x.replacesNumber)}${m.x.replacesDate?' vom '+esc(String(m.x.replacesDate).slice(0,10).split('-').reverse().join('.')):''}.</p>`:''}${m.openAmount?`<p class="rh-pay">Bei Zahlung bitte Kundennummer und Rechnungsnummer angeben. Zahlbar ${Number(m.w.paymentDays||0)>0?('bis zum '+esc(m.dueDate)):'sofort'} ohne Abzug.</p>`:''}
   <p class="rh-legalhint">Eigentumsvorbehalt: Gelieferte Teile bleiben bis zur vollständigen Bezahlung unser Eigentum.</p>`}`;
 }
 function footBlock(w){

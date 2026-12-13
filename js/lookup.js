@@ -359,7 +359,7 @@ function openRepairs(){
   return companyRows('repairs').filter(r=>typeof isOpenStatus==='function'?isOpenStatus(r.status):!['ready','delivered','done','closed'].includes(normStatus(r.status)));
 }
 function unpaidInvoices(){
-  return companyRows('invoices').filter(x=>x.lifecycle!=='draft'&&x.lifecycle!=='void').filter(x=>x.paid===false || (!x.paid && (!x.payment || x.payment==='غير محدد' || x.payment==='offen' || x.payment===t('payOpen'))));
+  return companyRows('invoices').filter(x=>x.lifecycle!=='draft' && x.lifecycle!=='void' && WP.Payments.balance(x).openAmount>0);
 }
 function repairPartsTotal(r){
   return (r.parts||[]).reduce((s,p)=>s+Number(p.qty||0)*Number(p.price||0),0);
@@ -449,13 +449,14 @@ function createInvoiceAuto(payload){
     net:Math.round(net*100)/100,
     total,
     payment:payload.payment||'open',
-    paid:payload.paid===true || ['cash','card'].includes(payload.payment),
+    paid:payload.payment!=='cash' && (payload.paid===true || payload.payment==='card'),
     date:payload.date || new Date().toISOString(),
     lines,
     auftrag:payload.auftrag||'',
     updatedAt:new Date().toISOString()
   };
   db.invoices=db.invoices||[];
+  WP.Payments.initialize(inv);
   db.invoices.push(inv);
   if(custId && typeof assignKdNr==='function') assignKdNr(custId);
   try{ if(typeof archiveBeleg==='function') archiveBeleg(inv); }catch(e){}

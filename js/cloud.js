@@ -654,16 +654,18 @@ async function loadInvoicesFromCloud(pass){
     const localWon = mergeByCompany('invoices', data.map(r=>{
       const meta=r.metadata||{};
       const paid = r.status==='paid' || (Number(r.total_amount||0)>0 && Number(r.paid_amount||0)>=Number(r.total_amount||0));
-      return Object.assign((window.WP&&WP.InvoiceLifecycle)?WP.InvoiceLifecycle.fromMeta(meta):{}, {
+      const invoice=Object.assign((window.WP&&WP.InvoiceLifecycle)?WP.InvoiceLifecycle.fromMeta(meta):{}, {
         id:'i_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
         vehicleId:localIdForCloudId('vehicles', r.vehicle_id),
         customerId:localIdForCloudId('customers', r.customer_id),
         repairId:meta.repairLocalId||'', number:r.invoice_number||'', type:meta.type||'Rechnung',
         parts:meta.parts||0, labor:meta.labor||0, discount:meta.discount||0, tax:(meta.taxPercent===undefined||meta.taxPercent===null||meta.taxPercent==='')?19:Number(meta.taxPercent),
-        net:r.subtotal||0, total:r.total_amount||0, payment:meta.payment||'', paid,
+        net:r.subtotal||0, total:r.total_amount||0, payment:meta.payment||'', paid, paidAmount:Number(r.paid_amount||0),
         date:r.issue_date||'', updatedAt:r.updated_at||r.issue_date||'', lines: meta.lines||[],
         createdBy:r.created_by||'', updatedBy:r.updated_by||''
       });
+      if(Array.isArray(meta.payments)) invoice.payments=meta.payments;
+      return window.WP.Payments.apply(invoice);
     }));
     repushLocalWinners(localWon, upsertInvoiceCloud);
     return true;
@@ -677,17 +679,19 @@ async function upsertInvoiceCloud(inv){
     const customerLocalId = inv.customerId || vehicle?.customerId;
     const customerCloudId = await resolveCloudId('customers', customerLocalId, upsertCustomerCloud);
     const net = Number(inv.net||0), total = Number(inv.total||0);
+    window.WP.Payments.apply(inv);
     const syncedAt = syncTimestamp(inv);
     const sent=captureSyncBase('invoices',inv);
     const row={
       company_id:inv.companyId||'de', customer_id:customerCloudId, vehicle_id:vehicleCloudId,
-      invoice_number:inv.number||'', status:inv.paid?'paid':'open',
+      invoice_number:inv.number||'', status:inv.paymentStatus,
       issue_date:inv.date||new Date().toISOString().slice(0,10),
       subtotal:net, tax_amount:Math.round((total-net)*100)/100, total_amount:total,
-      paid_amount: inv.paid?total:0,
+      paid_amount: inv.paidAmount,
       metadata:Object.assign({type:inv.type||'Rechnung', parts:Number(inv.parts||0), labor:Number(inv.labor||0), discount:Number(inv.discount||0), taxPercent:(inv.tax===undefined||inv.tax===null||inv.tax==='')?19:Number(inv.tax), payment:inv.payment||'', repairLocalId:inv.repairId||'', lines:inv.lines||[]}, (window.WP&&WP.InvoiceLifecycle)?WP.InvoiceLifecycle.toMeta(inv):{}),
       updated_at: syncedAt
     };
+    if(Array.isArray(inv.payments)) row.metadata.payments=inv.payments;
     if(inv.cloudId){
       const {error}=await sb.from('invoices').update(row).eq('id',inv.cloudId);
       if(error){ console.warn('upsertInvoice',error.message); markSyncError(inv,error.message); } else { inv.updatedAt=syncedAt; markSyncOk(inv,'invoices',sent); }

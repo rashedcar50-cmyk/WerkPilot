@@ -678,7 +678,6 @@ function archiveBeleg(inv){
     const snap={id:id('a'),invoiceId:inv.id,number:inv.number,total:inv.total,date:inv.date,html,ts:new Date().toISOString(),companyId:session&&session.company&&session.company.id,locked:true};
     const i=db.archive.findIndex(x=>x.invoiceId===inv.id);
     if(i>=0) db.archive[i]=snap; else db.archive.unshift(snap);
-    if(db.archive.length>250){ const keep=db.archive.filter(x=>x.locked), rest=db.archive.filter(x=>!x.locked); db.archive=keep.concat(rest.slice(0,Math.max(0,250-keep.length))); }   // archives of issued invoices are never dropped
   }catch(e){ console.warn('archive',e); }
 }
 function helpPage(){
@@ -821,8 +820,8 @@ function dashboard(){
  const low=lowStock(), due=maintenanceDue();
  const todayAp=companyRows('appointments').filter(a=>a.date===todayISO());
  const inside=rep.filter(r=>isOpenStatus(r.status));
- const unpaid=inv.filter(x=>x.status!=='storno' && !x.stornoOf && !x.paid && !['cash','card'].includes(x.payment));
- const unpaidSum=unpaid.reduce((a,x)=>a+Number(x.total||0),0);
+ const unpaid=inv.filter(x=>x.lifecycle!=='draft' && x.lifecycle!=='void' && WP.Payments.balance(x).openAmount>0);
+ const unpaidSum=unpaid.reduce((a,x)=>a+WP.Payments.balance(x).openAmount,0);
  const waitParts=inside.filter(r=>normStatus(r.status)==='wait_parts').length, newToday=rep.filter(r=>r.date===todayISO()).length;
  const kpi=(page,label,value,sub,dark)=>`<button type="button" class="d26-kpi${dark?' dark':''}" onclick="goPage('${page}')"><span class="k-l">${label}</span><span class="k-v">${value}</span><span class="k-s">${sub}</span></button>`;
  $('#content').innerHTML=head(t('todayBoard'))+`
@@ -849,7 +848,7 @@ function dashboard(){
     <button type="button" class="d26-q dark" onclick="openTeiltool('')">${D26('qShop')}</button>
    </section>
    ${roleCan('invoices')?`<section class="d26-panel"><h2 class="d26-cap">${D26('unpaid')}</h2>
-    ${unpaid.length?unpaid.slice(0,6).map(x=>`<a href="#" class="d26-inv" onclick="goPage('invoices');return false"><span>${esc(x.number||'')} · ${esc((typeof customerOfVehicle==='function'&&customerOfVehicle(x.vehicleId)||{}).name||'')}</span><strong>${money(x.total)}</strong></a>`).join(''):`<p class="muted">${D26('noUnpaid')}</p>`}
+    ${unpaid.length?unpaid.slice(0,6).map(x=>`<a href="#" class="d26-inv" onclick="goPage('invoices');return false"><span>${esc(x.number||'')} · ${esc((typeof customerOfVehicle==='function'&&customerOfVehicle(x.vehicleId)||{}).name||'')}</span><strong>${money(WP.Payments.balance(x).openAmount)}</strong></a>`).join(''):`<p class="muted">${D26('noUnpaid')}</p>`}
     ${unpaid.length>6?`<a href="#" onclick="goPage('invoices');return false">${D26('allInv')}</a>`:''}
    </section>`:''}
   </div>
@@ -934,15 +933,16 @@ function invoices(){
  const payFilter=session.invoiceFilter||'';
  let rows=companyRows('invoices').filter(x=>!(x.lifecycle==='void'&&!x.number));   // discarded drafts without number
  if(filter) rows=rows.filter(x=>x.customerId===filter || (vehicleOf(x.vehicleId)||{}).customerId===filter);
- if(payFilter==='unpaid') rows=rows.filter(x=>x.status!=='storno' && !x.stornoOf && !x.paid && !['cash','card'].includes(x.payment));
+ if(payFilter==='unpaid') rows=rows.filter(x=>x.lifecycle!=='draft' && x.lifecycle!=='void' && WP.Payments.balance(x).openAmount>0);
  const cust=filter && db.customers.find(c=>c.id===filter);
  const title=payFilter==='unpaid' ? (t('unpaidInvoices')||t('invoices')) : (cust?(t('invoicesOf')+' · '+(cust.companyName||cust.name)): t('invoices'));
  const ro=!canEdit();   // accountant: reads, prints and exports; issues or cancels nothing
  $('#content').innerHTML=head(title,ro?(filter||payFilter?`<div class="toolbar"><button class="btn" id="clrCust">${t('allInvoices')}</button></div>`:''):`<div class="toolbar"><button class="btn ok" id="scanInv">📷 ${t('scanSchein')}</button><button class="btn primary" id="inv">${t('createInvoice')}</button><button class="btn" id="bar">${t('cashSale')}</button>${filter||payFilter?`<button class="btn" id="clrCust">${t('allInvoices')}</button>`:''}</div>`)+
  listShareBar('invoices')+
- table([t('invoiceNo'),t('type'),t('vehicle'),t('total'),t('payment'),t('design')],rows.map(x=>[
-  esc(x.number||(x.lifecycle==='draft'?'—':x.id))+(x.lifecycle==='draft'?' <span class="badge bad">'+(db.settings.uiLang==='ar'?'مسودة':'ENTWURF')+'</span>':'')+(x.lifecycle==='void'?' <span class="badge">'+(db.settings.uiLang==='ar'?'ملغاة':'VERWORFEN')+'</span>':'')+(x.status==='storno'?' · STORNO'+(x.stornoBy?' ('+esc(x.stornoBy)+')':''):'')+(x.stornoOfNumber?' → '+esc(x.stornoOfNumber):'')+(x.replacedBy?' · ersetzt durch '+esc(x.replacedBy):'')+(x.replacesNumber?' · ersetzt '+esc(x.replacesNumber):''), esc(x.type||''), esc(vehicleName(x.vehicleId))||'—', money(x.total), esc(payLabel(x.payment||'-')),
+ table([t('invoiceNo'),t('type'),t('vehicle'),t('total'),db.settings.uiLang==='ar'?'المتبقي':'Offen',t('payment'),t('design')],rows.map(x=>[
+  esc(x.number||(x.lifecycle==='draft'?'—':x.id))+(x.lifecycle==='draft'?' <span class="badge bad">'+(db.settings.uiLang==='ar'?'مسودة':'ENTWURF')+'</span>':'')+(x.lifecycle==='void'?' <span class="badge">'+(db.settings.uiLang==='ar'?'ملغاة':'VERWORFEN')+'</span>':'')+(x.status==='storno'?' · STORNO'+(x.stornoBy?' ('+esc(x.stornoBy)+')':''):'')+(x.stornoOfNumber?' → '+esc(x.stornoOfNumber):'')+(x.replacedBy?' · ersetzt durch '+esc(x.replacedBy):'')+(x.replacesNumber?' · ersetzt '+esc(x.replacesNumber):''), esc(x.type||''), esc(vehicleName(x.vehicleId))||'—', money(x.total), x.number?money(WP.Payments.balance(x).openAmount):'—', esc(payLabel(x.payment||'-')),
   `<button class="btn small primary" onclick="previewInvoice('${x.id}')">${t('preview')}</button>
+   ${x.number && !x.stornoOf && x.type!=='Stornorechnung' && !['draft','void'].includes(x.lifecycle)?`<button class="btn small" data-invoice="${esc(x.id)}" onclick="paymentModal(this.dataset.invoice)">${db.settings.uiLang==='ar'?'الدفعات':'Zahlungen'}</button>`:''}
    ${!ro&&x.lifecycle==='draft'?`<button class="btn small primary" onclick="openDraft('${x.id}')">${db.settings.uiLang==='ar'?'إكمال وحفظ':'Fertigstellen'}</button><button class="btn small bad" onclick="discardDraft('${x.id}')">${db.settings.uiLang==='ar'?'إلغاء':'Verwerfen'}</button>`:''}
    ${ro||(window.WP&&WP.InvoiceLifecycle&&!WP.InvoiceLifecycle.canCancel(x))?'':`<button class="btn small" onclick="editInvoice('${x.id}')">${t('stornoNew')}</button>
    <button class="btn small bad" onclick="deleteInvoice('${x.id}')">Storno</button>`}
@@ -955,6 +955,44 @@ function invoices(){
  if($('#scanInv')) $('#scanInv').onclick=()=>scanScheinStartRepair('invoice');
  if($('#bar')) $('#bar').onclick=()=>invoiceDesigner('bar', session.customerFilter||'');
  if($('#clrCust')) $('#clrCust').onclick=()=>{session.customerFilter=''; session.invoiceFilter=''; invoices();};
+}
+function paymentModal(iid){
+ const inv=rowById('invoices',iid);
+ if(!inv || !roleCan('invoices')) return;
+ const P=WP.Payments, balance=P.balance(inv), records=P.history(inv);
+ const L=(de,ar)=>db.settings.uiLang==='ar'?ar:de;
+ const label=L('Zahlungen','الدفعات');
+ const cash=roleCan('cashbook') && window.cashStatus?.().enabled;
+ const edit=canEdit() && (balance.openAmount>0 || balance.paidAmount>0);
+ const methods=[['bank',t('payBank')],['card',t('payCard')]];
+ if(cash) methods.push(['cash',t('payCash')]);
+ const method=methods.some(m=>m[0]===inv.payment)?inv.payment:'';
+ const history=records.map(p=>[esc(p.date),esc(payLabel(p.method)),money(p.amount),esc(p.note||'')]);
+ const summary=`<p>${t('paid')} · ${money(balance.paidAmount)} &nbsp; ${L('Offen','المتبقي')} · ${money(balance.openAmount)}</p>`+
+   (records.length?table([t('date'),t('payment'),L('Betrag','المبلغ'),L('Notiz','ملاحظة')],history):'');
+ if(!edit) return modal(label,summary);
+ modal(label+' · '+esc(inv.number),summary+`<div class="form-grid">
+   <div class="field"><label>${L('Buchung','الحركة')}</label><select id="pmKind">
+   ${balance.openAmount>0?`<option value="1">${L('Zahlung','دفعة')}</option>`:''}
+   ${balance.paidAmount>0?`<option value="-1">${L('Erstattung','استرداد')}</option>`:''}</select></div>
+   <div class="field"><label>${L('Betrag EUR','المبلغ باليورو')}</label><input id="pmAmount" inputmode="decimal" value="${balance.openAmount||balance.paidAmount}"></div>
+   <div class="field"><label>${t('date')}</label><input id="pmDate" type="date" max="${todayISO()}" value="${todayISO()}"></div>
+   <div class="field"><label>${t('payment')}</label><select id="pmMethod"><option value="" disabled ${method?'':'selected'}>—</option>${methods.map(([key,text])=>`<option value="${key}" ${key===method?'selected':''}>${esc(text)}</option>`).join('')}</select></div>
+   <div class="field full"><label>${L('Notiz','ملاحظة')}</label><input id="pmNote" maxlength="500"></div>
+   ${cash?'':`<p class="hint">${L('Barbuchungen erfordern eine aktive TSE.','الدفع النقدي يتطلب TSE مفعّلاً.')}</p>`}
+ </div>`,async ()=>{
+   const amount=WP.Cash.parseAmount($('#pmAmount').value);
+   if(!amount.ok || !amount.cents) return toast(L('Betrag prüfen','تحقق من المبلغ'));
+   const method=$('#pmMethod').value;
+   const updated=await P.record(inv,{amount:amount.value*Number($('#pmKind').value),date:$('#pmDate').value,method,note:$('#pmNote').value});
+   audit('invoice.payment',updated.number);
+   const saved=await save(true);
+   closeModal(); render();
+   if(!saved || session?.company?.id!==updated.companyId) return;
+   if(method==='cash') window.cashPushCloud();
+   await upsertInvoiceCloud(updated);
+ });
+ $('#pmKind').onchange=()=>{ $('#pmAmount').value=$('#pmKind').value==='1'?balance.openAmount:balance.paidAmount; };
 }
 function invoiceForCustomer(cid){ invoiceDesigner('invoice', cid); }
 function invoicesForCustomer(cid){ session.customerFilter=cid; session.page='invoices'; render(); }
@@ -1023,11 +1061,13 @@ function financeModal(type, vehicleId='', customerId=''){
   else{
     obj.type=type==='bar'?'Barverkauf':'Rechnung';
     obj.payment=payCode($('#pay').value);
-    obj.paid=['cash','card'].includes(obj.payment);
+    obj.paid=obj.payment==='card';
+    WP.Payments.initialize(obj);
     obj.number=nextInvoiceNumber();
     obj.lines=[{name:'Teile',qty:1,price:parts,kind:'parts'},{name:'Arbeitswert',qty:1,price:labor,kind:'labor'}];
     db.invoices.push(obj);
     upsertInvoiceCloud(obj);
+    if(obj.payment==='cash') toast('Barzahlung separat unter Zahlungen buchen.');
     db.journal.push({id:id('j'),companyId:session.company.id,date:todayISO(),account:t('sales'),debit:0,credit:total,note:obj.number});
     audit('invoice.create',obj.number);
   }
@@ -1680,7 +1720,7 @@ function reports(){
  const sales=inv.reduce((a,x)=>a+Number(x.total||0),0);
  const purCost=pur.reduce((a,x)=>a+Number(x.total_amount||(x.qty||0)*(x.price||0)||0),0);
  const costs=exp.reduce((a,x)=>a+Number(x.amount||0),0)+purCost;
- const unpaid=inv.filter(x=>x.status!=='storno' && !x.stornoOf && !x.paid && !['cash','card'].includes(x.payment));
+ const unpaid=inv.filter(x=>x.lifecycle!=='draft' && x.lifecycle!=='void' && WP.Payments.balance(x).openAmount>0);
  const hours=companyRows('repairs').reduce((a,x)=>a+Number(x.hours||0),0);
  const topParts={};
  companyRows('repairs').forEach(r=>(r.parts||[]).forEach(p=>{topParts[p.name]=(topParts[p.name]||0)+Number(p.qty||0)}));
@@ -1697,7 +1737,7 @@ function reports(){
  ${top.length?table([t('parts'),t('qty')],top.map(([n,q])=>[esc(dLabel(n)),q]),'top_parts'):`<p class="muted">${t('noData')}</p>`}
  </div>
  <div class="card" style="margin-top:12px"><b>${t('customerDebts')}</b>
- ${unpaid.length?table([t('invoiceNo'),t('vehicle'),t('total')],unpaid.map(x=>[`<button class="btn small" onclick="previewInvoice('${x.id}')">${esc(x.number||x.id)}</button>`,esc(vehicleName(x.vehicleId)),money(x.total)]),'unpaid'):`<p class="muted">${t('noDebts')}</p>`}
+ ${unpaid.length?table([t('invoiceNo'),t('vehicle'),t('total')],unpaid.map(x=>[`<button class="btn small" onclick="previewInvoice('${x.id}')">${esc(x.number||x.id)}</button>`,esc(vehicleName(x.vehicleId)),money(WP.Payments.balance(x).openAmount)]),'unpaid'):`<p class="muted">${t('noDebts')}</p>`}
  </div>`;
 }
 function integrations(){
@@ -2107,4 +2147,4 @@ function simpleModal(title,fields,onSave){
   window.openPartsLink = openPartsLink;
 
 
-boot();
+window.storageReady.then(ready=>{ if(ready) boot(); });

@@ -82,8 +82,9 @@
       errors.push('Summe der E-Rechnung ('+amt(grand)+') weicht von der gedruckten Rechnung ('+amt(printed)+') ab');
     if(lineTotal<0 || grand<0) errors.push('Negativer Rechnungsbetrag');
 
-    var paid = !credit && (inv.paid===true || inv.payment==='cash' || inv.payment==='card');
-    var due = paid ? 0 : grand;
+    var prepaid=credit?0:WP.Payments.balance(inv,grand).paidAmount;
+    if(!Number.isFinite(prepaid) || prepaid<0 || prepaid>grand) errors.push('Zahlungen und Erstattungen prüfen');
+    var due=r2(grand-prepaid);
     var iban=String((seller&&seller.iban)||'').replace(/\s+/g,'').toUpperCase();
     var means = inv.payment==='cash' ? '10' : inv.payment==='card' ? '48' : (iban ? '58' : '1');
     var dueDate=d102(opts.dueDate);
@@ -127,14 +128,14 @@
       '<ram:SpecifiedTradeSettlementHeaderMonetarySummation><ram:LineTotalAmount>'+amt(lineTotal)+'</ram:LineTotalAmount>'+
         (allowanceTotal>0?'<ram:AllowanceTotalAmount>'+amt(allowanceTotal)+'</ram:AllowanceTotalAmount>':'')+
         '<ram:TaxBasisTotalAmount>'+amt(taxBasis)+'</ram:TaxBasisTotalAmount><ram:TaxTotalAmount currencyID="EUR">'+amt(taxTotal)+'</ram:TaxTotalAmount><ram:GrandTotalAmount>'+amt(grand)+'</ram:GrandTotalAmount>'+
-        (due!==grand?'<ram:TotalPrepaidAmount>'+amt(r2(grand-due))+'</ram:TotalPrepaidAmount>':'')+
+        (due!==grand?'<ram:TotalPrepaidAmount>'+amt(prepaid)+'</ram:TotalPrepaidAmount>':'')+
         '<ram:DuePayableAmount>'+amt(due)+'</ram:DuePayableAmount></ram:SpecifiedTradeSettlementHeaderMonetarySummation>'+
       (opts.precedingNumber?'<ram:InvoiceReferencedDocument><ram:IssuerAssignedID>'+x(opts.precedingNumber)+'</ram:IssuerAssignedID>'+(d102(opts.precedingDate)?'<ram:FormattedIssueDateTime><qdt:DateTimeString format="102">'+d102(opts.precedingDate)+'</qdt:DateTimeString></ram:FormattedIssueDateTime>':'')+'</ram:InvoiceReferencedDocument>':'')+
       '</ram:ApplicableHeaderTradeSettlement>');
     o.push('</rsm:SupplyChainTradeTransaction>');
     o.push('</rsm:CrossIndustryInvoice>');
     return {ok:true, xml:o.join('\n'), fileName:String(inv.number).replace(/[^A-Za-z0-9._-]+/g,'_')+'.xml',
-            totals:{lineTotal:lineTotal, allowanceTotal:allowanceTotal, taxBasis:taxBasis, taxTotal:taxTotal, grand:grand, due:due, taxRows:taxRows}};
+            totals:{lineTotal:lineTotal, allowanceTotal:allowanceTotal, taxBasis:taxBasis, taxTotal:taxTotal, grand:grand, prepaid:prepaid, due:due, taxRows:taxRows}};
   }
 
   WP.EInvoice={ build:build, splitAddress:splitAddress };
