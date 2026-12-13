@@ -1,7 +1,7 @@
 // Owner page "Lieferantenbestellungen": open shop orders grouped by the supplier of each article,
 // so one order per supplier can be placed before the daily cut-off. Data, supplier names and the
 // Excel files come from the company's own server, which answers the platform owner only.
-// Nothing is stored here except which positions were already ordered (this device).
+// Only line IDs and mark times travel in the existing workshop profile.
 (function(){
   const API='https://teiltool-fahrzeugsuche.onrender.com';
   const KEY='wp-supplier-ordered';
@@ -15,14 +15,58 @@
     soMarkAllAsk:'تعليم كل المواضع المفتوحة لهذا المورد «تم الطلب»؟'};
   const L=(k,de)=>{ try{ const v=t(k); if(v&&v!==k) return v; if(((db.settings||{}).uiLang)==='ar'&&AR[k]) return AR[k]; }catch(e){} return de; };
 
+  // Signed timestamps let clearing a mark win over an older offline copy.
+  function mergeMarks(a,b){
+    const limit=Date.now()-28*864e5, out={};
+    for(const source of [a,b]) for(const [key,value] of Object.entries(source||{})){
+      if(!/^(\d{1,20}|ws:[A-Za-z0-9_-]{1,60}:\d{1,3})$/.test(key) || !Number.isFinite(value) || Math.abs(value)<=limit) continue;
+      const prev=out[key]||0;
+      if(Math.abs(value)>Math.abs(prev) || (value<0 && value===-prev)) out[key]=value;
+    }
+    return out;
+  }
+  function lineId(inv){ return inv.cloudId?'cloud_'+inv.cloudId:inv.id; }
   function marks(){
-    try{ const m=JSON.parse(localStorage.getItem(KEY)||'{}'); return m&&typeof m==='object'?m:{}; }catch(e){ return {}; }
+    const co=session?.company;
+    if(!co) return {};
+    const profile=co.profile ||= {};
+    // The old key had no workshop ID. Never attribute it to an arbitrary workshop.
+    if(!profile.supplierMarks && db.companies?.length===1 && typeof isDev==='function' && isDev()){
+      try{
+        const old=JSON.parse(localStorage.getItem(KEY)||'null');
+        if(old){
+          profile.supplierMarks=mergeMarks(old);
+          save(true);
+          localStorage.removeItem(KEY);
+        }
+      }catch(e){}
+    }
+    const all=mergeMarks(profile.supplierMarks);
+    // A local draft may have gained its cloud ID since it was marked.
+    let moved=false;
+    for(const inv of companyRows('invoices')){
+      if(!inv.cloudId || inv.source!=='teiltool') continue;
+      (inv.lines||[]).forEach((_,i)=>{
+        const local='ws:'+inv.id+':'+i, stable='ws:'+lineId(inv)+':'+i;
+        if(!all[local] || local===stable) return;
+        all[stable]=mergeMarks({[stable]:all[local]},{[stable]:all[stable]})[stable];
+        delete all[local]; moved=true;
+      });
+    }
+    if(moved){ profile.supplierMarks=all; save(); }
+    return Object.fromEntries(Object.entries(all).filter(([,at])=>at>0));
   }
   function saveMarks(m){
-    // keep four weeks; an order shipped in the shop disappears from the list by itself
-    const limit=Date.now()-28*864e5;
-    Object.keys(m).forEach(k=>{ if(!(m[k]>limit)) delete m[k]; });
-    try{ localStorage.setItem(KEY,JSON.stringify(m)); }catch(e){}
+    if(!session?.company || typeof isDev!=='function' || !isDev()) return;
+    const profile=session.company.profile ||= {};
+    const all=mergeMarks(profile.supplierMarks);
+    for(const key of new Set([...Object.keys(all),...Object.keys(m)])){
+      if((all[key]>0)===!!m[key]) continue;
+      const at=Math.max(Date.now(),Math.abs(all[key]||0)+1);
+      all[key]=m[key]?at:-at;
+    }
+    profile.supplierMarks=mergeMarks(all);
+    save(true);
   }
   // Parts of the owner's own workshop: every Teiltool cart written for a car (draft or issued, not discarded,
   // last four weeks) -- listed with the shop orders under the mark WERKSTATT (owner 04.12.2026).
@@ -35,18 +79,21 @@
       (inv.lines||[]).forEach((l,i)=>{
         const sku=String(l.sku||'').trim(), qty=Math.round(Number(l.qty)||0);
         if(l.kind==='labor' || !/^[A-Za-z0-9][A-Za-z0-9 ._\/+-]{1,39}$/.test(sku) || !(qty>0&&qty<=999) || !/^[A-Za-z0-9_-]{1,60}$/.test(String(inv.id))) return;
-        out.push({line:'ws:'+inv.id+':'+i, order:String(inv.number||''), date:String(inv.serviceDate||inv.date||'').slice(0,10),
+        out.push({line:'ws:'+(inv.cloudId?'cloud_'+inv.cloudId:inv.id)+':'+i, order:String(inv.number||''), date:String(inv.serviceDate||inv.date||'').slice(0,10),
           plate:String(v.plate||''), sku, qty, title:String(l.name||'')});
       });
     });
     return out.slice(0,300);
   }
   async function load(){
-    state.loading=true; state.error=''; draw();
+    const company=session.company, request=state.request={};
+    state.company=company; state.loading=true; state.error=''; draw();
     let tok='';
     try{ const s=await window.supabaseClient.auth.getSession(); tok=(s.data&&s.data.session&&s.data.session.access_token)||''; }catch(e){}
+    if(request!==state.request || session?.company!==company) return;
     if(!tok){ state.loading=false; state.error='login'; return draw(); }
     const skip=Object.keys(marks()).filter(k=>/^(\d{1,20}|ws:[A-Za-z0-9_-]{1,60}:\d{1,3})$/.test(k)).slice(0,600).join(',');
+    state.skip=skip;
     const ws=workshopItems();
     const ctl=new AbortController(); const tm=setTimeout(()=>ctl.abort(),60000);
     try{
@@ -54,10 +101,11 @@
         ? await fetch(API+'/wp/supplier-orders',{method:'POST',headers:{Authorization:'Bearer '+tok,'Content-Type':'application/json'},body:JSON.stringify({skip,workshop:ws}),signal:ctl.signal})
         : await fetch(API+'/wp/supplier-orders'+(skip?'?skip='+skip:''),{headers:{Authorization:'Bearer '+tok},signal:ctl.signal});
       const j=await r.json().catch(()=>null);
+      if(request!==state.request || session?.company!==company) return;
       if(r.ok&&j&&Array.isArray(j.suppliers)){ state.data=j; }
       else state.error=r.status===403?'owner':r.status===401?'login':r.status===503?'setup':'offline';
-    }catch(e){ state.error='offline'; }
-    finally{ clearTimeout(tm); state.loading=false; draw(); }
+    }catch(e){ if(request===state.request) state.error='offline'; }
+    finally{ clearTimeout(tm); if(request===state.request){ state.loading=false; if(session?.company===company) draw(); } }
   }
 
   function address(p){
@@ -162,6 +210,7 @@
   }
   function draw(){
     const host=document.getElementById('content'); if(!host||session.page!=='supplierOrders') return;
+    const company=session.company;
     const d=state.data;
     const msg={login:L('soLogin','Bitte mit dem Cloud-Konto anmelden.'),owner:L('ownerOnly','Nur Inhaber'),setup:L('soSetup','Die Verbindung zum Shop ist noch nicht eingerichtet.'),offline:L('soOffline','Der Server antwortet nicht. Bitte in einer Minute erneut versuchen.')}[state.error]||'';
     host.innerHTML=head(L('supplierOrders','Lieferantenbestellungen'),`<div class="toolbar">
@@ -186,6 +235,7 @@
       if(b.dataset.so==='pdf') return printDoc(s,false);
       if(b.dataset.so==='pdfd') return printDoc(s,true);
       askConfirm(L('soMarkAllAsk','Alle offenen Positionen dieses Lieferanten als bestellt markieren?'),s.name,()=>{
+        if(session?.company!==company) return;
         const m=marks(); s.positions.forEach(p=>{ if(p.paid&&!p.ordered) m[p.line]=Date.now(); }); saveMarks(m); load();
       });
     });
@@ -195,9 +245,12 @@
   }
   function pageFn(){
     if(typeof isDev!=='function'||!isDev()){ toast(L('ownerOnly','Nur Inhaber')); session.page='dashboard'; return render(); }
+    if(state.company!==session.company){
+      state.request=null; state.data=null; state.loading=false; state.error='';
+    }
+    if(!state.loading && (!state.data || state.skip!==Object.keys(marks()).slice(0,600).join(','))) return load();
     draw();
-    if(!state.data&&!state.loading) load();
   }
   window.WP=window.WP||{}; WP.pages=WP.pages||{}; WP.pages.supplierOrders=pageFn;
-  WP.SupplierOrders={marks,address,printAllBody,overviewBody,workshopItems};
+  WP.SupplierOrders={marks,saveMarks,mergeMarks,address,printAllBody,overviewBody,workshopItems};
 })();

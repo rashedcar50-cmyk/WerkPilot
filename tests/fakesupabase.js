@@ -1,12 +1,19 @@
 // A tiny in-memory stand-in for the Supabase client, used only by the tests.
 // Tables have a primary key; insert answers 23505 on a duplicate; options simulate a lost answer or an offline network.
 module.exports=function makeServer(pks){
-  const tables={}, server={tables, offline:false, loseNextAnswer:0, log:[]};
+  const tables={}, server={tables, offline:false, loseNextAnswer:0, log:[], reads:[]};
   function table(n){ return tables[n]||(tables[n]=[]); }
   function key(n,row){ return pks[n].map(k=>row[k]).join('|'); }
   server.client=function(){
-    return { from(n){
-      const q={filters:[], gt:null, ord:null};
+    let signedIn;
+    return { auth:{
+      async signInWithPassword({email}){
+        signedIn=email;
+        return {data:{user:{email}},error:null};
+      },
+      async signOut(){ signedIn=null; }
+    }, from(n){
+      const q={table:n,filters:[], gt:null, ord:null};
       const api={
         insert(row){
           return new Promise((res,rej)=>{
@@ -19,18 +26,31 @@ module.exports=function makeServer(pks){
             res({error:null});
           });
         },
-        select(){ return api; },
-        eq(k,v){ q.filters.push(r=>String(r[k])===String(v)); return api; },
-        gt(k,v){ q.filters.push(r=>Number(r[k])>Number(v)); return api; },
+        async upsert(row){
+          if(server.offline) throw new Error('network');
+          const list=table(n), i=list.findIndex(r=>key(n,r)===key(n,row));
+          list[i<0?list.length:i]=JSON.parse(JSON.stringify(row));
+          return {error:null};
+        },
+        select(fields,opts){ q.exact=opts?.count==='exact'; return api; },
+        maybeSingle(){ q.single=true; return api; },
+        in(k,values){ q.ids=values; q.filters.push(r=>values.includes(r[k])); return api; },
+        eq(k,v){ if(k==="company_id") q.company=v; q.filters.push(r=>String(r[k])===String(v)); return api; },
+        gt(k,v){ q.gt=[k,v]; q.filters.push(r=>k==='updated_at'?r[k]>v:Number(r[k])>Number(v)); return api; },
         order(k){ q.ord=k; return api; },
         range(from,to){ q.range=[from,to+1]; return api; },
         then(ok,bad){
           return new Promise((res,rej)=>{
             if(server.offline) return rej(new Error('network'));
             let rows=table(n).filter(r=>q.filters.every(f=>f(r)));
+            if(n==='company_memberships') rows=rows.filter(r=>r.user_id===signedIn);
             if(q.ord) rows=rows.sort((a,b)=>a[q.ord]-b[q.ord]);
+            const count=q.exact?rows.length:null;
             if(q.range) rows=rows.slice(...q.range);
-            res({data:JSON.parse(JSON.stringify(rows)), error:null});
+            server.reads.push({table:n,company:q.company,gt:q.gt,ids:q.ids,returned:rows.length});
+            if(server.failRead===n) return res({data:null,error:{message:'simulated read failure'}});
+            if(q.single) rows=rows[0]||null;
+            res({data:JSON.parse(JSON.stringify(rows)), count, error:null});
           }).then(ok,bad);
         }
       };

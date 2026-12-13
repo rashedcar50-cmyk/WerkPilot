@@ -610,7 +610,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/function retryPendingCloud\(manual\)/.test(cloudSrc), 'retryPendingCloud() exists');
   const syncAllCloudBodyIdx=cloudSrc.indexOf('function syncAllCloud');
   const retryIdx=cloudSrc.indexOf('retryPendingCloud(manual)', syncAllCloudBodyIdx);
-  const firstLoadIdx=cloudSrc.indexOf('loadCustomersFromCloud()', syncAllCloudBodyIdx);
+  const firstLoadIdx=cloudSrc.indexOf("pull('customers',loadCustomersFromCloud)", syncAllCloudBodyIdx);
   assert(retryIdx>0 && firstLoadIdx>retryIdx, 'PROOF OF FIX: syncAllCloud retries pending local writes before pulling from the cloud');
 
   // --- Repeated-conflict bugfix (2026-11-13) --------------------------------
@@ -2250,7 +2250,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/roleCan\('invoices'\)\?kpi\('invoices'/.test(ap) && /roleCan\('reports'\)\?kpi\('invoices',t\('sales'\)/.test(ap) && /low\.length&&roleCan\('inventory'\)/.test(ap) && /!roleCan\('reports'\)\?'':\(\(\)=>\{const list=issuedInvoices\(\)/.test(ap), 'staff: the start page shows money figures only to roles that may see them');
   assert(/WP\.Staff\.panel\(\)/.test(ap), 'staff: the logins are managed on the employees page');
   const cl=fs.readFileSync(path.join(root,'js/cloud.js'),'utf8');
-  assert(/if\(!cloudTableAllowed\(table\)\) continue;/.test(cl) && /map\(\(\[table,load\]\)=>cloudTableAllowed\(table\)\?load\(\):false\)/.test(cl), 'staff: a staff device neither pushes nor pulls tables of other areas');
+  assert(/if\(!cloudTableAllowed\(table\)\) continue;/.test(cl) && /async function pull\(table,load\)\{\s*if\(!current\(\) \|\| !cloudTableAllowed\(table\)\) return false;/.test(cl), 'staff: a staff device neither pushes nor pulls tables of other areas');
   assert(/async function pushWorkshopProfile\(cid\)\{\n  if\(!cloudOwnerRole\(\)\) return false;/.test(cl) && /async function backupWorkshopToCloud\(manual\)\{\n  if\(!cloudOwnerRole\(\)\) return false;/.test(cl), 'staff: only the owner changes the workshop details and writes the daily backup (a staff device holds only part of the data)');
   const cctx={session:{user:{role:'mechanic'}}}; vm.createContext(cctx);
   vm.runInContext(grab(lk,'roleCan')+';'+cl.slice(cl.indexOf('const CLOUD_TABLE_SECTION'), cl.indexOf('function cloudSyncTables'))+';this.allowed=cloudTableAllowed;this.owner=cloudOwnerRole;', cctx);
