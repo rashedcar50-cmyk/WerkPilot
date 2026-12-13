@@ -506,19 +506,21 @@ async function scheinFileToCustomerVehicle(file){
 function fillInvoicePartySelects(c,v){
   const fv=$('#fv'), fc=$('#fcust');
   if(fv && v){
-    if(![...fv.options].some(o=>o.value===v.id)){
+    if(fv.options && ![...fv.options].some(o=>o.value===v.id)){
       const o=document.createElement('option');
       o.value=v.id; o.textContent=(v.plate||v.vin||v.id)+' · '+(v.make||'')+' '+(v.model||'');
       fv.appendChild(o);
     }
     fv.value=v.id;
+    const vt=$('#fvText'); if(vt) vt.value=v.plate||v.vin||'';      // the invoice editor types its vehicle and customer
   }
   if(fc && c){
-    if(![...fc.options].some(o=>o.value===c.id)){
+    if(fc.options && ![...fc.options].some(o=>o.value===c.id)){
       const o=document.createElement('option');
       o.value=c.id; o.textContent=(c.kdNr||'')+' · '+(c.companyName||c.name||c.id);
       fc.appendChild(o);
     }
     fc.value=c.id;
+    const cn=$('#fcustName'); if(cn) cn.value=c.companyName||c.name||'';
   }
 }

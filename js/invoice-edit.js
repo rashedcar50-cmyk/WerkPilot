@@ -286,6 +286,38 @@ function numberInvoiceRows(){
     const p=tr.querySelector('.c-pos'); if(p) p.textContent=i+1;
   });
 }
+// <invoice-parties>
+// Customer and vehicle are typed into the invoice, not only chosen: a new name creates a customer, a licence plate or a
+// key number (HSN+TSN, e.g. "0035 asl", any case/spacing) finds the vehicle among ours or in the Teiltool catalogue.
+const InvoiceParties=(function(){
+  const norm=s=>String(s==null?'':s).toUpperCase().replace(/[^0-9A-ZÄÖÜ]/g,'');
+  function parseKey(s){ const m=/^(\d{4})([0-9A-Z]{3})$/.exec(norm(s)); return m?{hsn:m[1],tsn:m[2]}:null; }
+  function findCustomer(text,customers){
+    const n=norm(text); if(!n) return null;
+    return (customers||[]).find(c=>[c.companyName,c.name,c.contact,(c.kdNr?c.kdNr+c.name:'')].some(x=>x&&norm(x)===n))||null;
+  }
+  function findVehicles(text,vehicles){
+    const n=norm(text); if(!n) return [];
+    const key=parseKey(text);
+    return (vehicles||[]).filter(v=>norm(v.plate)===n || (v.vin&&norm(v.vin)===n) ||
+      (key && ((norm(v.hsn)===key.hsn && norm(v.tsn).slice(0,3)===key.tsn) || norm(v.kba)===key.hsn+key.tsn)));
+  }
+  function newCustomer(name,companyId,cid){
+    const nm=String(name||'').trim().replace(/\s+/g,' ');
+    return {id:cid,companyId,type:'person',salutation:'',name:nm,contact:nm,companyName:'',country:'',taxId:'',phone:'',email:'',address:'',kdNr:''};   // number only when an invoice is issued
+  }
+  function newVehicle(src,companyId,vid,customerId){
+    const k=src&&src.key||null, cat=src&&src.hit||{};
+    return {id:vid,companyId,customerId:customerId||'',plate:src&&src.plate?String(src.plate).toUpperCase().trim():'',vin:'',
+      hsn:k?k.hsn:'',tsn:k?k.tsn:'',kba:k?k.hsn+' '+k.tsn:'',make:cat.make||'',model:[cat.model,cat.engine].filter(Boolean).join(' '),
+      engine:Array.isArray(cat.engineCodes)?cat.engineCodes.join(', '):(cat.engineCodes||''),
+      engine_displacement_cm3:cat.ccm?String(Math.round(cat.ccm)):'',fuel_type:cat.fuel||'',engine_power_kw:cat.kw?String(Math.round(cat.kw)):'',
+      catalogVehicleId:cat.vehicleId||'',km:0,nextServiceKm:0,photo:''};
+  }
+  return {norm,parseKey,findCustomer,findVehicles,newCustomer,newVehicle};
+})();
+window.WP=window.WP||{}; WP.InvoiceParties=InvoiceParties;
+// </invoice-parties>
 // Issue and pay in one step: the invoice is issued first (number, server copy), then the payment is booked the same way
 // as in the payments dialog. Cash goes through the signed cash book; if that is refused (closed day, no TSE, offline) the
 // invoice stays issued and open and the reason is shown.
@@ -327,8 +359,8 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
   const issueLabel=db.settings.uiLang==='ar'?'إصدار الفاتورة':'Rechnung ausstellen';
   modal(title, `<div class="hy-desk">
     <div class="hy-bar">
-      <label class="hy-f hy-f-w"><span>${t('customer')}</span><select id="fcust"><option value="walkin" ${!customerId?'selected':''}>${t('walkIn')||t('cashSale')}</option>${companyRows('customers').map(c=>`<option value="${c.id}" ${c.id===customerId?'selected':''}>${esc(c.kdNr||'')} · ${esc(c.companyName||c.name)}</option>`).join('')}</select></label>
-      <label class="hy-f hy-f-w"><span>${t('vehicle')}</span><select id="fv"><option value="">${t('noVehicle')}</option>${companyRows('vehicles').filter(v=>!customerId||v.customerId===customerId|| (existing&&v.id===existing.vehicleId)||v.id===vehicleId).map(v=>`<option value="${v.id}" ${(existing&&v.id===existing.vehicleId)||v.id===vehicleId?'selected':''}>${esc(v.plate||v.vin)} · ${esc(v.make)} ${esc(v.model)}</option>`).join('')}</select></label>
+      <label class="hy-f hy-f-w"><span>${t('customer')}</span><input id="fcustName" list="fcustList" autocomplete="off" placeholder="${esc(db.settings.uiLang==='ar'?'اكتب اسم العميل (جديد أو موجود)':'Kundenname eintippen (neu oder vorhanden)')}" value="${esc((()=>{const c=customerId&&customerOf(customerId); return c?(c.companyName||c.name||''):''; })())}"><datalist id="fcustList">${companyRows('customers').map(c=>`<option value="${esc(c.companyName||c.name)}">${esc(c.kdNr||'')}</option>`).join('')}</datalist><input type="hidden" id="fcust" value="${esc(customerId||'walkin')}"></label>
+      <label class="hy-f hy-f-w"><span>${t('vehicle')}</span><input id="fvText" list="fvList" autocomplete="off" dir="ltr" placeholder="${esc(db.settings.uiLang==='ar'?'رقم اللوحة أو رقم المفتاح (مثل 0035 ASL)':'Kennzeichen oder Schlüsselnummer (z. B. 0035 ASL)')}" value="${esc((()=>{const v=vehicleId&&vehicleOf(vehicleId); return v?(v.plate||v.vin||''):(existing&&existing.vehicleId&&vehicleOf(existing.vehicleId)?(vehicleOf(existing.vehicleId).plate||vehicleOf(existing.vehicleId).vin||''):''); })())}"><datalist id="fvList">${companyRows('vehicles').map(v=>`<option value="${esc(v.plate||v.vin)}">${esc(v.make||'')} ${esc(v.model||'')}</option>`).join('')}</datalist><input type="hidden" id="fv" value="${esc(vehicleId||(existing&&existing.vehicleId)||'')}"><div id="fvHits" class="hint"></div></label>
       <div class="hy-f"><span>${t('invDate')}</span><output>${new Date().toLocaleDateString('de-DE')}</output></div>
       ${existing&&existing.lifecycle==='draft'?`<div class="hy-f"><span>${t('serviceDate')}</span><output>${esc(deDate(existing.serviceDate||existing.date))}</output></div>`:''}
       ${existing?'':`<label class="hy-f"><span>${t('serviceDate')}</span><input id="fsd" type="date" value="${esc(String((template&&template.serviceDate)||todayISO()).slice(0,10))}"></label>`}
@@ -403,6 +435,12 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     if(lines.some(l=>!(Number(l.qty)>0))) return toast(t('needQtyPrice'));
     let custId=$('#fcust')?.value||'';
     if(custId==='walkin') custId='';
+    // A typed name that matches nobody becomes a new customer, a typed plate/key number a new vehicle: both are created
+    // only when the invoice is saved or issued, never while typing or when the dialog is cancelled.
+    const typedCust=($('#fcustName')&&$('#fcustName').value||'').trim();
+    const newCustName=(!custId && typedCust && !WP.InvoiceParties.findCustomer(typedCust,companyRows('customers')) &&
+      WP.InvoiceParties.norm(typedCust)!==WP.InvoiceParties.norm(t('walkIn')||t('cashSale'))) ? typedCust : '';
+    const pendingVeh=(!($('#fv')&&$('#fv').value) && window.__invPendingVehicle && window.__invPendingVehicle.text===($('#fvText')&&$('#fvText').value||'').trim()) ? window.__invPendingVehicle : null;
     const veh=vehicleOf($('#fv')&&$('#fv').value)||{};
     const discount=latNum($('#fd')?.value), tax=latNum($('#ft')?.value)||19;
     // Correctness fix (audit 2026-11-08): computeInvoiceTotals (js/invoice-print.js)
@@ -410,7 +448,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     // path -- so a mixed-rate invoice books the same total here that it prints.
     const totals=computeInvoiceTotals(lines, discount);
     const parts=totals.teile, labor=totals.leist, net=totals.net, total=totals.total;
-    const custIdFinal=custId||veh.customerId||'';
+    let custIdFinal=custId||veh.customerId||'';
     // Drafts (js/invoice-drafts.js): "save as draft" keeps number and Leistungsdatum; issuing needs working time.
     const draftMode=!!window.__invDraftMode; window.__invDraftMode=false;
     const payLater=!!window.__invPayLater; window.__invPayLater=false;                 // "Zahlung später": issued, nothing paid
@@ -424,7 +462,23 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     if(!existing){ const sd=$('#fsd')&&$('#fsd').value; if(sd) obj.serviceDate=sd; if(template&&template.km) obj.km=template.km; }
     if(wasDraft){ obj.serviceDate=existing.serviceDate; obj.draftAt=existing.draftAt; if(existing.source) obj.source=existing.source; }
     const arUi=db.settings.uiLang==='ar';
+    let madeCust=null, madeVeh=null;
+    const materializeParties=()=>{
+      if(newCustName && !madeCust){
+        madeCust=WP.InvoiceParties.newCustomer(newCustName,session.company.id,id('c'));
+        db.customers.push(madeCust); audit('customer.create',madeCust.name);
+        try{ if(typeof upsertCustomerCloud==='function') upsertCustomerCloud(madeCust); }catch(e){}
+        custIdFinal=madeCust.id; obj.customerId=custIdFinal;
+      }
+      if(pendingVeh && !madeVeh){
+        madeVeh=WP.InvoiceParties.newVehicle(pendingVeh,session.company.id,id('v'),custIdFinal);
+        db.vehicles.push(madeVeh); audit('vehicle.create',madeVeh.plate||madeVeh.kba||'');
+        try{ if(typeof upsertVehicleCloud==='function') upsertVehicleCloud(madeVeh); }catch(e){}
+        obj.vehicleId=madeVeh.id;
+      }
+    };
     if(draftMode){
+      materializeParties();
       // No number for a draft (owner 06.12.2026): it gets the next free number when it is issued.
       if(existing&&existing.number){ obj.numberRequest=existing.numberRequest; obj.numberSource=existing.numberSource; }
       obj.lifecycle='draft'; obj.paid=false; obj.draftAt=obj.draftAt||new Date().toISOString(); obj.date=obj.draftAt; obj.serviceDate=obj.serviceDate||todayISO();
@@ -439,6 +493,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     }
     if(wasDraft){ delete obj.lifecycle; obj.date=new Date().toISOString(); }
     const issue=async ()=>{
+      materializeParties();
       lines.forEach(rememberKatyArticle);
       // Customer numbers are assigned only when an invoice is actually saved
       // for that customer -- never as a side effect of preview (see
@@ -533,10 +588,46 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     }, 40);
   }
   ['fd','ft'].forEach(id=>{ const el=$('#'+id); if(el) el.addEventListener('input',refreshInvoiceSums); });
-  if($('#fv')) $('#fv').onchange=()=>{
-    const v=vehicleOf($('#fv').value);
-    if(v && v.customerId && $('#fcust')) $('#fcust').value=v.customerId;
-  };
+  window.__invPendingVehicle=null;
+  { const P=WP.InvoiceParties, ar=db.settings.uiLang==='ar';
+    const cn=$('#fcustName'), ct=$('#fcust'), vt=$('#fvText'), vi=$('#fv'), hits=$('#fvHits');
+    const setCust=c=>{ if(!c) return; ct.value=c.id; cn.value=c.companyName||c.name||''; };
+    if(cn) cn.addEventListener('input',()=>{
+      const c=P.findCustomer(cn.value,companyRows('customers'));
+      ct.value=c?c.id:'walkin';
+    });
+    const say=(txt)=>{ if(hits) hits.textContent=txt; };
+    const pick=(v)=>{ vi.value=v.id; window.__invPendingVehicle=null; vt.value=v.plate||v.vin||vt.value;
+      if(v.customerId && ct.value==='walkin' && !(cn.value||'').trim()) setCust(customerOf(v.customerId));
+      say('✓ '+[v.plate||v.vin,v.make,v.model].filter(Boolean).join(' · ')); };
+    const choices=(items,onPick)=>{ if(!hits) return; hits.textContent=''; items.forEach(it=>{
+      const b=document.createElement('button'); b.type='button'; b.className='btn small'; b.style.margin='2px'; b.textContent=it.label; b.onclick=()=>onPick(it); hits.appendChild(b); }); };
+    let seq=0, timer=null;
+    const search=async()=>{
+      const text=(vt.value||'').trim(), mine=++seq;
+      vi.value=''; window.__invPendingVehicle=null;
+      if(!text){ say(''); return; }
+      const own=P.findVehicles(text,companyRows('vehicles'));
+      if(own.length===1) return pick(own[0]);
+      if(own.length>1) return choices(own.map(v=>({v,label:[v.plate||v.vin,v.make,v.model].filter(Boolean).join(' · ')})),it=>pick(it.v));
+      const key=P.parseKey(text);
+      if(key){
+        say(ar?'أبحث عن السيارة…':'Fahrzeug wird gesucht …');
+        let list=[]; try{ const r=window.WP&&WP.Teiltool?await WP.Teiltool.kba(key.hsn,key.tsn):null; list=(r&&r.vehicles)||[]; }catch(e){}
+        if(mine!==seq) return;
+        if(!list.length && typeof lookupKbaLocal==='function'){ const l=lookupKbaLocal(key.hsn,key.tsn); if(l&&l.make) list=[{make:l.make,model:l.model}]; }
+        const take=(hit)=>{ window.__invPendingVehicle={text,key,hit:hit||{}}; vt.value=text;
+          say((ar?'سيُنشأ ويُحفظ مع الفاتورة: ':'Wird mit der Rechnung angelegt: ')+[key.hsn+' '+key.tsn,hit&&hit.make,hit&&hit.model,hit&&hit.engine,hit&&hit.kw?Math.round(hit.kw)+' kW':''].filter(Boolean).join(' · ')); };
+        if(!list.length){ take(null); say((ar?'لم أجد تفاصيل، سيُحفظ رقم المفتاح فقط: ':'Keine Details gefunden, nur die Schlüsselnummer wird gespeichert: ')+key.hsn+' '+key.tsn); return; }
+        if(list.length===1) return take(list[0]);
+        return choices(list.slice(0,12).map(h=>({h,label:[h.make,h.model,h.engine,h.kw?Math.round(h.kw)+' kW':'',h.fuel].filter(Boolean).join(' · ')})),it=>take(it.h));
+      }
+      window.__invPendingVehicle={text,plate:text};
+      say((ar?'سيُنشأ ويُحفظ مع الفاتورة (لوحة): ':'Wird mit der Rechnung angelegt (Kennzeichen): ')+text.toUpperCase());
+    };
+    if(vt) vt.addEventListener('input',()=>{ clearTimeout(timer); timer=setTimeout(search,450); });
+    if(vt && vt.value && vi.value){ const v=vehicleOf(vi.value); if(v) say('✓ '+[v.plate||v.vin,v.make,v.model].filter(Boolean).join(' · ')); }
+  }
   if($('#scanInvCam')) $('#scanInvCam').onclick=()=>openCamera('#scanInvFile');
   if($('#scanInvWa')) $('#scanInvWa').onclick=()=>pickWhatsApp('#scanInvFile');
   if($('#scanInvFile')) $('#scanInvFile').onchange=async function(){
@@ -669,7 +760,7 @@ function relatedDocsBar(iid){
 // "Cancel"): ask first – save as draft, discard, or go back. A new invoice with lines is always unsaved; an
 // opened one only when its lines, customer or discount changed.
 function invoiceState(){
-  return JSON.stringify([collectInvoiceRows(), $('#fcust')?.value||'', $('#fd')?.value||'']);
+  return JSON.stringify([collectInvoiceRows(), $('#fcust')?.value||'', $('#fcustName')?.value||'', $('#fvText')?.value||'', $('#fd')?.value||'']);
 }
 function guardUnsavedInvoice(isNew){
   let start='';
