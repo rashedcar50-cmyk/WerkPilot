@@ -77,6 +77,10 @@ function isoDateToGerman(s){
   const m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m ? (m[3]+'.'+m[2]+'.'+m[1]) : '';
 }
+// Capture only the dispatched fingerprints, before any edits made during the request.
+function captureSyncBase(table,row){
+  return typeof syncFingerprints==='function' ? syncFingerprints(row,table) : null;
+}
 function markSyncOk(x,table,sent){
   // A local delete can race the response to the first insert.
   if(x?.cloudId && deletedDuringInsert.has(x)){
@@ -85,7 +89,6 @@ function markSyncOk(x,table,sent){
     queueCloudDelete(table,x);
     return;
   }
-  // Capture the dispatched values, never a later edit made while the request was pending.
   if(sent && typeof rememberSyncBase==='function'){
     rememberSyncBase(table,x,sent);
     save();
@@ -337,7 +340,7 @@ async function upsertPurchaseCloud(p){
     const sb = window.supabaseClient;
     if(!sb) return;
     const syncedAt = syncTimestamp(p);
-    const sent=JSON.stringify(p);
+    const sent=captureSyncBase('purchases',p);
     const row = {
       company_id: p.companyId || session?.company?.id || 'de',
       supplier: p.supplier || '',
@@ -404,7 +407,7 @@ async function loadCustomersFromCloud(){
 async function upsertCustomerCloud(c){
   try{
     const sb=window.supabaseClient; if(!sb) return;
-    const sent=JSON.stringify(c);
+    const sent=captureSyncBase('customers',c);
     const row=customerToRow(c);
     if(c.cloudId){
       const {error}=await sb.from('customers').update(row).eq('id',c.cloudId);
@@ -432,7 +435,7 @@ async function loadInventoryFromCloud(){
 async function upsertInventoryCloud(item){
   try{
     const sb=window.supabaseClient; if(!sb) return;
-    const sent=JSON.stringify(item);
+    const sent=captureSyncBase('inventory',item);
     const row={sku:item.sku||'',name:item.name||'',qty:Number(item.qty||0),buy:Number(item.buy||0),sell:Number(item.sell||0),company_id:item.companyId||session?.company?.id||'de'};
     if(item.cloudId){
       const {error}=await sb.from('inventory').update(row).eq('id',item.cloudId);
@@ -480,7 +483,7 @@ async function upsertVehicleCloud(v){
     const sb=window.supabaseClient; if(!sb) return;
     const customerCloudId = await resolveCloudId('customers', v.customerId, upsertCustomerCloud);
     const yearNum = v.year!=null && String(v.year).trim()!=='' ? (parseInt(v.year,10)||null) : null;
-    const sent=JSON.stringify(v);
+    const sent=captureSyncBase('vehicles',v);
     const row={company_id:v.companyId||'de',customer_id:customerCloudId,plate:v.plate||'',vin:v.vin||'',make:v.make||'',model:v.model||'',year:yearNum,engine:v.engine||'',paint:v.paint||'',km:Number(v.km||0),next_service_km:Number(v.nextServiceKm||0),
       hsn:v.hsn||'', tsn:v.tsn||'', vsn:v.vsn||'', kba:v.kba||'', first_registration:toIsoDateOrNull(v.firstRegistration),
       engine_displacement_cm3:v.engine_displacement_cm3||'', engine_power_kw:v.engine_power_kw||'',
@@ -554,7 +557,7 @@ async function upsertRepairCloud(r){
   try{
     const sb=window.supabaseClient; if(!sb) return;
     const vehicleCloudId = await resolveCloudId('vehicles', r.vehicleId, upsertVehicleCloud);
-    const sent=JSON.stringify(r);
+    const sent=captureSyncBase('repairs',r);
     const row={company_id:r.companyId||'de',vehicle_id:vehicleCloudId!=null?String(vehicleCloudId):'',description:r.description||'',complaint:r.complaint||'',tech:r.tech||'',hours:Number(r.hours||0),status:r.status||'',km:Number(r.km||0)||null,fuel:r.fuel||'',jobs:JSON.stringify(r.jobs||[]),parts:JSON.stringify(r.parts||[]),photos:JSON.stringify((r.photos||[]).map(x=>({kind:x.kind,url:x.url}))),repair_date:r.date||new Date().toISOString().slice(0,10)};
     if(r.cloudId){
       const {error}=await sb.from('repairs').update(row).eq('id',r.cloudId);
@@ -595,7 +598,7 @@ async function upsertAppointmentCloud(a){
     const vehicleLocal=(db.vehicles||[]).find(x=>x.id===a.vehicleId);
     const title = a.note || (vehicleLocal?(vehicleLocal.plate||vehicleLocal.make||'Termin'):'Termin');
     const syncedAt = syncTimestamp(a);
-    const sent=JSON.stringify(a);
+    const sent=captureSyncBase('appointments',a);
     const row={company_id:a.companyId||'de',customer_id:customerCloudId,vehicle_id:vehicleCloudId,title,status:a.status||'confirmed',start_at:startAt,notes:a.note||'',metadata:{tech:a.tech||'',time:a.time||''},updated_at:syncedAt};
     if(a.cloudId){
       const {error}=await sb.from('appointments').update(row).eq('id',a.cloudId);
@@ -639,7 +642,7 @@ async function upsertInvoiceCloud(inv){
     const customerCloudId = await resolveCloudId('customers', customerLocalId, upsertCustomerCloud);
     const net = Number(inv.net||0), total = Number(inv.total||0);
     const syncedAt = syncTimestamp(inv);
-    const sent=JSON.stringify(inv);
+    const sent=captureSyncBase('invoices',inv);
     const row={
       company_id:inv.companyId||'de', customer_id:customerCloudId, vehicle_id:vehicleCloudId,
       invoice_number:inv.number||'', status:inv.paid?'paid':'open',
@@ -727,7 +730,7 @@ async function upsertExpenseCloud(x){
   try{
     const sb=window.supabaseClient; if(!sb) return;
     const syncedAt = syncTimestamp(x);
-    const sent=JSON.stringify(x);
+    const sent=captureSyncBase('expenses',x);
     const row={company_id:x.companyId||'de',category:x.category||'',description:x.note||x.description||'',expense_date:x.date||new Date().toISOString().slice(0,10),net_amount:expenseAmounts(x).net,tax_amount:expenseAmounts(x).tax,total_amount:expenseAmounts(x).total,payment_method:x.payment_method||'',receipt_number:x.receipt_number||'',metadata:{supplier_name:x.supplier_name||'',taxRate:x.taxRate===undefined?null:x.taxRate,receipt_url:x.receipt_url||''},notes:x.note||'',updated_at:syncedAt};
     if(x.cloudId){
       const {error}=await sb.from('expenses').update(row).eq('id',x.cloudId);

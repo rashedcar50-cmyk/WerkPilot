@@ -157,6 +157,44 @@ module.exports=async function(assert, root){
       'P1-11: deleted rows leave no base on disk');
   }
 
+  // P1-11: measure serialized device storage, including base keys, on synthetic data only.
+  {
+    const s=core();
+    vm.runInContext("db={settings:{},customers:[],vehicles:[],repairs:[]};session={company:{id:'w'}};this.store=db;",s);
+    const photo='x'.repeat(20000);
+    for(let i=1;i<=500;i++){
+      const row={companyId:'w',cloudId:i,updatedAt:'2026-12-01'};
+      s.upsertRow('customers',{...row,id:'c'+i,name:'Test '+i,phone:String(i),address:'Test',logo:'logo'});
+      s.upsertRow('vehicles',{...row,id:'v'+i,customerId:'c'+i,vin:'TEST'+i,km:i,photo});
+      s.upsertRow('repairs',{...row,id:'r'+i,vehicleId:'v'+i,jobs:[{hours:i}],photos:['test'],snapshot:{name:'Test'}});
+    }
+    const {customers,vehicles,repairs,settings}=s.slimForStorage(s.store);
+    const bases=Object.values(settings.syncBases);
+    const bytes=value=>Buffer.byteLength(JSON.stringify(value));
+    const baseBytes=bytes(settings.syncBases), rowBytes=bytes({customers,vehicles,repairs});
+    assert(bases.length===1500 && baseBytes<0.15*rowBytes,
+      'P1-11: 1500 stored bases below 15% of row size ('+baseBytes+' / '+rowBytes+' bytes)');
+    assert(bases.every(b=>Object.keys(b).length && Object.values(b).every(v=>typeof v==='string' && /^[a-f0-9]{8}$/.test(v))),
+      'P1-11: bases contain short per-field fingerprints only');
+    assert(bases.every(b=>!['photo','photos','snapshot','logo','id','companyId','cloudId','updatedAt'].some(k=>k in b)),
+      'P1-11: bases exclude all media, snapshots and identity fields');
+    const v=vehicles[0];
+    s.upsertRow('vehicles',{...v,photo:'new',updatedAt:'2026-12-02'});
+    assert(s.store.vehicles[0].photo==='new' && !s.store.conflicts?.length,
+      'P1-11: untracked media follows timestamps without reporting a false conflict');
+  }
+
+  {
+    const s=core(), key=JSON.stringify(['w','vehicles','v']);
+    const old={id:'v',companyId:'w',km:10,photo:'original'};
+    let state={settings:{syncBases:{[key]:old}},vehicles:[old]};
+    s.localStorage.getItem=keyName=>keyName===vm.runInContext('storeKey',s)?JSON.stringify(state):null;
+    state=s.load();
+    const base=state.settings.syncBases?.[key];
+    assert(base && !('photo' in base) && /^[a-f0-9]{8}$/.test(base.km) && s.load().settings.syncBases[key].km===base.km,
+      'P1-11: legacy full bases are compacted once, without rehashing on reload');
+  }
+
   // Successful writes advance the common base to what was sent, not to edits made while waiting.
   {
     const s=core(), writes=[];
@@ -389,7 +427,7 @@ module.exports=async function(assert, root){
     const customer={id:'local-c',companyId:'w',cloudId:7,name:'Snapshot customer'};
     function fresh(db={settings:{},companies:[{id:'w'}],customers:[clone(customer)]}){
       const s=device(db);
-      vm.runInNewContext(['syncBaseKey','syncBase','rememberSyncBase','invoiceMergeMark','upsertRow','mergeByCompany'].map(k=>fn(read('js/core.js'),k)).join('\n'),s);
+      vm.runInNewContext(['syncBaseKey','syncBase','syncFingerprint','syncMetadata','syncUntracked','syncFingerprints','rememberSyncBase','invoiceMergeMark','upsertRow','mergeByCompany'].map(k=>fn(read('js/core.js'),k)).join('\n'),s);
       return s;
     }
     const restored=fresh();
