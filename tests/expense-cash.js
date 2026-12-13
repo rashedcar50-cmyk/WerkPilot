@@ -59,4 +59,9 @@ module.exports = async (assert, root) => {
   const cashSrc = fs.readFileSync(path.join(root, 'js/cash.js'), 'utf8');
   assert(cashSrc.includes("err('DAY_CLOSED'") && cashSrc.indexOf("err('DAY_CLOSED'") < cashSrc.indexOf('book.pending ||= []'),
     'X28: booking on a closed business day is refused clearly, before anything is reserved');
+  // X29: cancelling a paid invoice opens the payments dialog for the refund.
+  const appSrc = fs.readFileSync(path.join(root, 'js/app.js'), 'utf8');
+  const del = appSrc.slice(appSrc.indexOf('function deleteInvoice('), appSrc.indexOf('function financeModal('));
+  assert(del.includes('WP.Payments.balance(now).paidAmount>0') && del.indexOf('paymentModal(iid)') > del.indexOf('stornoInvoice(iid)'),
+    'X29: after the storno of a paid invoice the refund dialog opens');
 };
