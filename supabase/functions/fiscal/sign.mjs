@@ -204,6 +204,9 @@ export function service({env,fetcher=fetch,now=Date.now}){
     }
 
     if(!['begin','status','reconcile','finish','abort'].includes(action)) fail('INVALID_ACTION');
+    if(action==='begin' && String(b.args?.p_idempotency_key).startsWith('teiltool:') &&
+      (environment!=='LIVE' || company!=='de' || b.args.p_kind!=='deposit' || b.args.p_invoice!=null ||
+        !b.args.p_note?.startsWith('Forderungseingang Teiltool · '))) fail('SHOP_CASH_REFUSED');
     if(action!=='begin' && !uuid.test(b.id)) fail('UNKNOWN_OPERATION');
     const {op,client,invoice}=action==='begin'?await book('begin',{args:b.args}):
       await book(action==='abort'?'cancel_intent':'read',

@@ -178,6 +178,9 @@ module.exports=async function(assert,root){
   assert(tss.size===2 && await rejected(()=>a.call('begin',{tss:b.store.cfg.tss_id}),'ENVIRONMENT_MISMATCH'),
     'D1: two workshops with separate TSS, no switching IDs');
   const start=()=>({args:{p_register:'main',p_kind:'deposit',p_amount:12,p_idempotency_key:uuid()}});
+  assert(await rejected(()=>a.call('begin',{args:{...start().args,p_note:'Forderungseingang Teiltool · x',p_idempotency_key:'teiltool:'+uuid()}}),'SHOP_CASH_REFUSED'),'E5: no TEST shop reservation');
+  const shop=processData({kind:'deposit',idempotency_key:'teiltool:'+uuid(),amount:12});
+  assert(shop.gv==='' && shop.processData==='Beleg^0.00_0.00_0.00_0.00_12.00^12.00:Bar','E4: shop settlement without new VAT');
   const first=start();
   stop='ACTIVE';
   assert(await rejected(()=>a.call('begin',first),'PROVIDER_UNREACHABLE') && a.store.ops[0].state==='reserved','D7: timeout after ACTIVE');

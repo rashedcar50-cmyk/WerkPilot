@@ -1,6 +1,6 @@
 // Owner page "Shop": orders and customers of the Teiltool shop without opening Shopify.
 // Everything comes from the company's own server, which answers the platform owner only (checked there
-// with the cloud login); workshops using WerkPilot never see this page. Nothing is stored on the device.
+// with the cloud login); workshops using WerkPilot never see this page. Unfinished cash settlements are kept on this device until acknowledged.
 (function(){
   const API='https://teiltool-fahrzeugsuche.onrender.com';
   const state={tab:'orders',filter:'open',q:'',cq:'',orders:null,next:null,customers:null,cnext:null,overview:null,accounts:null,loading:false,error:''};
@@ -42,6 +42,7 @@
   async function api(path,body){
     let tok='';
     try{ const s=await window.supabaseClient.auth.getSession(); tok=(s.data&&s.data.session&&s.data.session.access_token)||''; }catch(e){}
+    if(body?.action==='ws_zahlung' && !owner()) return {ok:false,status:403,data:null};
     if(!tok) return {ok:false,status:401,data:null};
     const ctl=new AbortController(); const tm=setTimeout(()=>ctl.abort(),45000);
     try{
@@ -113,7 +114,7 @@
         ${state.filter==='open'&&state.orders&&state.orders.some(o=>!o.cancelled)?`<button class="btn" id="saSlips">🖨 ${L('saDeliveries','Lieferscheine aller offenen Bestellungen')}</button>`:''}</div>`+
         (state.orders?orderTable(state.orders):'')+(state.next&&!state.loading?`<button class="btn" id="saMore">${L('saMore','Mehr laden')}</button>`:'');
     } else if(state.tab==='konten'){
-      body=accountsView();
+      body=pendingPanel()+accountsView();
     } else {
       body=`<div class="toolbar"><input id="saCQ" placeholder="${esc(L('saCSearch','Suche (Name, E-Mail, Telefon, TT-…)'))}" value="${esc(state.cq)}" style="min-width:260px"></div>`+
         (state.customers?customerTable(state.customers):'')+(state.cnext&&!state.loading?`<button class="btn" id="saCMore">${L('saMore','Mehr laden')}</button>`:'');
@@ -121,6 +122,7 @@
     host.innerHTML=head(L('shopAdmin','Shop'),`<div class="toolbar">${tab('orders',L('saOrders','Bestellungen'))}${tab('customers',L('saCustomers','Kunden'))}${tab('konten',L('saAccounts','Werkstattkonten'))}<button class="btn" id="saReload" ${state.loading?'disabled':''}>↻ ${L('saReload','Aktualisieren')}</button></div>`)+
       `<div class="card so-hint">${L('saHint','Alle Daten kommen direkt aus dem Shop. Diese Seite sehen nur Sie.')}</div>`+stats()+
       (state.error?`<div class="alert bad">${esc(state.error)}</div>`:'')+(state.loading?`<div class="card muted">${L('saLoading','Wird geladen …')}</div>`:'')+body;
+    bindRetries(host,()=>loadAccounts());
     host.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ state.tab=b.dataset.tab; state.error=''; if(state.tab==='customers'&&!state.customers) loadCustomers(); else if(state.tab==='konten'&&!state.accounts) loadAccounts(); else draw(); });
     host.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{ state.filter=b.dataset.filter; loadOrders(); });
     const re=document.getElementById('saReload'); if(re) re.onclick=()=>state.tab==='orders'?loadOrders():state.tab==='konten'?loadAccounts():loadCustomers();
@@ -268,7 +270,6 @@
   }
   // ---- Werkstattkonten: workshops buying on account (server: werkstattkauf.py). Open items per workshop, payments
   // booked oldest invoice first (the rest stays as credit), own trade limit, block, account statement.
-  const today=()=>{ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
   const deD=s=>{ const m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})/); return m?m[3]+'.'+m[2]+'.'+m[1]:''; };
   const money=v=>eur({amount:v});
   async function loadAccounts(){
@@ -307,6 +308,7 @@
       ${a.gesperrt?`<div class="alert ${a.sperre||a.ueberfaellig?'bad':''}">${esc(a.grund)}</div>`:''}
       <h3>${L('saOpen','Offene Posten')}</h3>${open?`<div class="table-wrap"><table class="sa-table"><thead><tr><th>${L('saOrder','Bestellung')}</th><th>${L('saDate','Datum')}</th><th>${L('saDue','fällig')}</th><th>${L('saTotal','Betrag')}</th><th>${L('saOpen','offen')}</th></tr></thead><tbody>${open}</tbody></table></div>`:`<div class="card muted">${L('saNone','Keine Einträge.')}</div>`}
       <h3>${L('saPayments','Gebuchte Zahlungen')} (${esc(deD(a.von))} – ${esc(deD(a.bis))})</h3>${pays?`<div class="table-wrap"><table class="sa-table"><thead><tr><th>${L('saDate','Datum')}</th><th>${L('saAmount','Betrag')}</th><th>${L('saPayWay','Art')}</th><th>${L('saRef','Verwendungszweck')}</th><th>${L('saSettled','ausgeglichen')}</th></tr></thead><tbody>${pays}</tbody></table></div>`:`<div class="card muted">${L('saNone','Keine Einträge.')}</div>`}
+      ${pendingButton(pendingFor(a.kunde))}
       <div class="toolbar"><button class="btn primary" data-wact="pay">💶 ${L('saBookPay','Zahlung buchen')}</button>
         <button class="btn" data-wact="statement">🖨 ${L('saStatement','Kontoauszug')}</button>
         <button class="btn" data-wact="limit">${L('saSetLimit','Limit ändern')}</button>
@@ -314,6 +316,7 @@
         <a class="btn ghost" href="https://admin.shopify.com/store/kfcjjs-ri/customers/${esc(num(a.kunde))}" target="_blank" rel="noopener">${L('saOpenShopify','In Shopify öffnen')}</a></div>`);
     document.querySelectorAll('#modalRoot [data-order]').forEach(rw=>rw.onclick=()=>openOrder(rw.dataset.order));
     const back=()=>{ openAccount(a.kunde); loadAccounts(); };
+    bindRetries(document.getElementById('modalRoot'),back);
     document.querySelectorAll('#modalRoot [data-wact]').forEach(b=>b.onclick=()=>{
       const k=b.dataset.wact;
       if(k==='statement') return WP.ShopDocs.statement(a);
@@ -323,30 +326,219 @@
       if(k==='block') return askConfirm(a.sperre?L('saUnblock','Sperre aufheben'):L('saBlock','Rechnungskauf sperren'),a.name,()=>act({action:'ws_sperre',id:a.kunde,gesperrt:!a.sperre},back));
     });
   }
+  // Only the selling workshop can collect Teiltool receivables. The initial intent
+  // and the later shop request are separate durable checkpoints on this device.
+  const shopBusy=new Set();
+  const testError='TEST-Kasse: keine echten Teiltool-Zahlungen erlaubt.';
+  const receiptError='Der Shop verlangt einen Kassenbeleg. Barzahlung über die LIVE-Kasse buchen.';
+  function owner(){
+    return session?.company?.id==='de' && typeof isDev==='function' && isDev();
+  }
+  function guard(){
+    if(!owner()) throw Error('Bitte zur Inhaberwerkstatt wechseln.');
+  }
+  function requests(){
+    return Object.values(db.settings.shopCashRequests||{}).filter(x=>x.company===session?.company?.id);
+  }
+  function pendingFor(id){
+    return requests().find(x=>String(x.body.id)===String(id));
+  }
+  async function checkpoint(){
+    if(await save(true)!==true) throw Error('Zahlung nicht gespeichert. Bitte Speicher prüfen und abgleichen.');
+  }
+  function linkReceipt(key,entry){
+    const req=db.settings.shopCashRequests?.[key];
+    if(!req || req.company!==entry.companyId || req.register!==entry.registerId ||
+       entry.note!==req.note || entry.type!=='deposit' || Number(entry.amount)!==Number(req.body.betrag) ||
+       !entry.operationId || !entry.seq || entry.tse?.provider!=='fiskaly' || entry.tse.environment!=='LIVE' ||
+       entry.tse.state!=='finished' || !entry.tse.signature || entry.tse.txId!==entry.operationId) return false;
+    if(req.kasse && req.kasse.vorgang!==entry.operationId) return false;
+    req.kasse={vorgang:entry.operationId,kasse:entry.registerId,nr:entry.seq};
+    req.body.datum=entry.businessDate;
+    return true;
+  }
+  function aborted(key,company){
+    const req=db.settings.shopCashRequests?.[key];
+    if(req?.company===company && !req.kasse) delete db.settings.shopCashRequests[key];
+  }
+  function pendingButton(req){
+    if(!owner() || !req) return '';
+    return '<button class="btn" data-shop-retry="'+esc(req.key)+'">'+
+      (req.kasse?'Im Shop nachbuchen':'Kasse abgleichen')+'</button>';
+  }
+  function pendingPanel(){
+    if(!owner()) return '';
+    return requests().map(req=>'<div class="alert bad">'+esc(req.note)+' · '+esc(money(req.body.betrag))+
+      ' · '+pendingButton(req)+'</div>').join('');
+  }
+  function entryWarning(entry){
+    if(!owner() || !entry.operationId) return '';
+    const req=requests().find(x=>x.kasse?.vorgang===entry.operationId);
+    return req?' <strong>Teiltool24 · Shopbuchung offen</strong> '+pendingButton(req):'';
+  }
+  function bindRetries(host,refresh){
+    host.querySelectorAll('[data-shop-retry]').forEach(btn=>btn.onclick=async()=>{
+      btn.disabled=true;
+      try{
+        const req=db.settings.shopCashRequests?.[btn.dataset.shopRetry];
+        if(req) await runOnce(req.body.id,()=>resume(req));
+      }catch(e){ toast(e.message); }
+      finally{ btn.disabled=false; if(owner()) refresh(); }
+    });
+  }
+  async function runOnce(id,fn){
+    guard();
+    const key=String(id);
+    if(shopBusy.has(key)) throw Error('Zahlung läuft bereits.');
+    shopBusy.add(key);
+    try{ return await fn(); }finally{ shopBusy.delete(key); }
+  }
+  function liveBook(){
+    guard();
+    const st=window.cashStatus?.(), provider=WP.CashTse, book=window.cashBook?.();
+    if(st?.environment==='TEST' || provider?.environment==='TEST') throw Error(testError);
+    if(!st?.enabled){
+      if(st?.reason && !['NOT_CONFIGURED','MIGRATION_MISSING','TSS_NOT_INITIALIZED','CLIENT_UNKNOWN'].includes(st.reason))
+        throw Error('Kassenstatus unklar. Verbindung prüfen und erneut versuchen.');
+      return null;
+    }
+    if(!provider?.edge || provider.name!=='fiskaly' || provider.company!==session.company.id ||
+       provider.environment!=='LIVE' || st.environment!=='LIVE' || !book?.server ||
+       book.companyId!==session.company.id || !book.registerId || book.info?.valid_to)
+      throw Error('Bitte aktive LIVE-Kasse im Kassenbuch auswählen.');
+    return book;
+  }
+  async function invoiceNumbers(rows,amount){
+    const count=settles(rows,amount).names.length;
+    const numbers=[];
+    for(const row of (rows||[]).filter(r=>Number(r.offen)>0).slice(0,count)){
+      // Account names can be Shopify order numbers. Read the issued number without creating one.
+      let nr=row.invoice?.nr||row.rechnungsnummer;
+      if(!nr && row.id){
+        guard();
+        const r=await api('/wp/shop/order?id='+encodeURIComponent(row.id));
+        if(r.ok) nr=r.data?.invoice?.nr;
+      }
+      if(!String(nr||'').trim()) throw Error('Rechnungsnummer fehlt. Bestellung '+row.name+' prüfen.');
+      numbers.push(String(nr).trim());
+    }
+    return numbers;
+  }
+  function success(d){
+    toast(money(d.betrag)+(d.bezahlt?.length?' → '+d.bezahlt.join(', '):'')+
+      (Number(d.guthaben)>0?' · '+L('saCredit','Guthaben')+' '+money(d.guthaben):''));
+    if(d.fehler?.length) toast(L('saPayFailed','Im Shop nicht als bezahlt markiert – bitte in der Bestellung nachholen:')+' '+d.fehler.join(', '));
+  }
+  async function resume(req){
+    guard();
+    if(db.settings.shopCashRequests?.[req.key]!==req || req.company!==session.company.id ||
+      req.body.art!=='bar') throw Error('Shopbuchung prüfen.');
+    if(!req.kasse){
+      const book=liveBook();
+      if(!book || book.registerId!==req.register) throw Error('Bitte Kasse '+req.register+' auswählen und abgleichen.');
+      await checkpoint();
+      guard();
+      let entry;
+      try{
+        entry=await WP.Cash.record(book,{type:'deposit',amount:Number(req.body.betrag),note:req.note,
+          idempotencyKey:req.key,requireServer:true},WP.CashTse);
+      }catch(e){
+        if(['SHOP_CASH_REFUSED','RESERVATION_REFUSED'].includes(e.code)){ aborted(req.key,req.company); await checkpoint(); }
+        throw e;
+      }
+      if(!linkReceipt(req.key,entry)) throw Error('Kein bestätigter LIVE-Beleg. Shopzahlung gesperrt.');
+    }
+    // A retry only needs the stored LIVE receipt, never another signature.
+    const book=db.cashBooks?.[req.company]?.registers?.['id:'+req.register];
+    const receipt=book?.entries.find(e=>e.operationId===req.kasse.vorgang);
+    if(!receipt || !linkReceipt(req.key,receipt)) throw Error('LIVE-Beleg im Kassenbuch abgleichen.');
+    await checkpoint();
+    guard();
+    const r=await api('/wp/shop/action',{...req.body,kasse:req.kasse});
+    guard();
+    const duplicate=r.status===409 && r.data?.error==='duplicate';
+    if(duplicate){
+      // A legacy duplicate by date/amount/reference alone is not evidence for this UUID.
+      let same=r.data.kasse?.vorgang===req.kasse.vorgang || r.data.vorgang===req.kasse.vorgang;
+      if(!same){
+        const log=await api('/wp/shop/konto?id='+encodeURIComponent(req.body.id));
+        same=log.ok && log.data?.zahlungen?.some(p=>p.kasse?.vorgang===req.kasse.vorgang);
+      }
+      if(!same) throw Error('Doppelmeldung ohne passenden Kassenbeleg. Shop-Zahlungsprotokoll prüfen.');
+    }else if(!r.ok || !r.data){
+      if(r.status===409 && r.data?.error==='cash_receipt') throw Error('LIVE-Beleg nicht akzeptiert. Im Shop nachbuchen.');
+      throw Error('Kasse gebucht – Shopbuchung offen. Im Shop nachbuchen.');
+    }
+    guard();
+    delete db.settings.shopCashRequests[req.key];
+    try{ await checkpoint(); }catch(e){ db.settings.shopCashRequests[req.key]=req; throw e; }
+    if(duplicate) toast('Bereits im Shop gebucht.');
+    else success(r.data);
+    return true;
+  }
+  async function submitPayment(a,body){
+    return runOnce(a.kunde,async()=>{
+      if(body.art==='bar'){
+        if(pendingFor(a.kunde)) throw Error('Offene Barzahlung zuerst im Shop nachbuchen oder abgleichen.');
+        if(window.cashStatus?.().environment==='TEST' || WP.CashTse?.environment==='TEST') throw Error(testError);
+        await WP.Fiscal?.observe(true);
+        const book=liveBook();
+        if(book){
+          if(body.datum!==WP.Cash.businessDate()) throw Error('Barzahlung nur am heutigen Geschäftstag.');
+          if(!String(a.name||'').trim() || !a.kunde) throw Error('Werkstatt oder Kundennummer fehlt.');
+          if(book.pending?.length) throw Error('Offene Reservierung im Kassenbuch abgleichen.');
+          const numbers=await invoiceNumbers(a.rechnungen,body.betrag);
+          if(liveBook()!==book) throw Error('Kasse gewechselt.');
+          const note='Forderungseingang Teiltool · '+a.name+' · Kundennr. '+a.kunde+
+            ' · Zahlung auf Rechnung(en) '+(numbers.join(', ')||'– (Guthaben)')+' · Teiltool24';
+          const key='teiltool:'+window.crypto.randomUUID();
+          const req={key,company:book.companyId,register:book.registerId,note,body:{...body}};
+          (db.settings.shopCashRequests ||= {})[key]=req;
+          return resume(req);
+        }
+        if(!window.confirm('Achtung: Diese Barzahlung wird in keiner Kasse erfasst. Trotzdem im Shop buchen?')) return false;
+      }
+      // Transfers and other non-cash payments keep the existing shop-only path.
+      let again=false;
+      while(true){
+        guard();
+        const r=await api('/wp/shop/action',again?{...body,erneut:true}:body);
+        if(r.status===409 && r.data?.error==='cash_receipt') throw Error(receiptError);
+        if(!again && r.status===409 && r.data?.error==='duplicate'){
+          if(!window.confirm(L('saDuplicate','Diese Zahlung ist schon gebucht. Trotzdem noch einmal buchen?'))) return false;
+          again=true;
+          continue;
+        }
+        if(!r.ok || !r.data) throw Error(errText(r));
+        success(r.data);
+        return true;
+      }
+    });
+  }
   function payForm(a,after){
     modal(L('saBookPay','Zahlung buchen')+' – '+esc(a.name),`<p class="muted">${L('saOldestFirst','Die Zahlung wird auf die älteste offene Rechnung angerechnet. Was keine ganze Rechnung deckt, bleibt als Guthaben.')}</p>
       <div class="field"><label>${L('saAmount','Betrag')} (EUR)</label><input id="saAmt" inputmode="decimal" placeholder="0,00"></div>
-      <div class="field"><label>${L('saPayDate','Zahlungsdatum')}</label><input id="saDay" type="date" value="${today()}" max="${today()}"></div>
+      <div class="field"><label>${L('saPayDate','Zahlungsdatum')}</label><input id="saDay" type="date" value="${WP.Cash.businessDate()}" max="${WP.Cash.businessDate()}"></div>
       <div class="field"><label>${L('saPayWay','Zahlungsart')}</label><select id="saWay"><option value="ueberweisung">Überweisung</option><option value="bar">bar</option><option value="lastschrift">Lastschrift</option><option value="verrechnung">Verrechnung</option></select></div>
       <div class="field"><label>${L('saRef','Verwendungszweck')}</label><input id="saRefx" maxlength="80"></div>
       <div class="card" id="saPrev"></div>`,
-      ()=>{ const amt=String($('#saAmt').value||'').trim().replace(/\./g,'').replace(',','.');
-        if(!(Number(amt)>0)) return toast(L('saAmount','Betrag')+'?');
-        const body={action:'ws_zahlung',id:a.kunde,betrag:amt,datum:$('#saDay').value,art:$('#saWay').value,referenz:($('#saRefx').value||'').trim()};
-        const send=again=>api('/wp/shop/action',again?Object.assign({},body,{erneut:true}):body).then(r=>{
-          if(r.status===409&&r.data&&r.data.error==='duplicate') return askConfirm(L('saBookPay','Zahlung buchen'),L('saDuplicate','Diese Zahlung ist schon gebucht. Trotzdem noch einmal buchen?'),()=>send(true));
-          if(!r.ok) return toast(errText(r));
-          const d=r.data;
-          toast(money(d.betrag)+(d.bezahlt.length?' → '+d.bezahlt.join(', '):'')+(Number(d.guthaben)>0?' · '+L('saCredit','Guthaben')+' '+money(d.guthaben):''));
-          if(d.fehler&&d.fehler.length) toast(L('saPayFailed','Im Shop nicht als bezahlt markiert – bitte in der Bestellung nachholen:')+' '+d.fehler.join(', '));
-          closeModal(); after();
-        });
-        send(false); },L('saBookPay','Zahlung buchen'));
-    const prev=()=>{ const amt=Number(String($('#saAmt').value||'').trim().replace(/\./g,'').replace(',','.'))||0, s=settles(a.rechnungen,amt);
+      async ()=>{
+        const parsed=WP.Cash.parseAmount($('#saAmt').value);
+        if(!parsed.ok || !parsed.cents) return toast(L('saAmount','Betrag')+'?');
+        const body={action:'ws_zahlung',id:a.kunde,betrag:parsed.value.toFixed(2),datum:$('#saDay').value,
+          art:$('#saWay').value,referenz:($('#saRefx').value||'').trim()};
+        try{
+          if(await submitPayment(a,body) && owner()){ closeModal(); after(); }
+        }catch(e){
+          toast(e.message);
+          if(owner() && pendingFor(a.kunde)){ closeModal(); draw(); }
+        }
+      },L('saBookPay','Zahlung buchen'));
+    const prev=()=>{ const amt=WP.Cash.parseAmount($('#saAmt').value).value||0, s=settles(a.rechnungen,amt);
       $('#saPrev').innerHTML=`${L('saSettles','Ausgeglichen werden')}: <b>${esc(s.names.join(', ')||'–')}</b><br>${L('saCreditAfter','Guthaben danach')}: <b>${esc(money(s.rest+(Number(a.guthaben)||0)))}</b>`; };
     $('#saAmt').oninput=prev; prev();
   }
-  WP.ShopAccounts={settles};
+  WP.ShopAccounts={payForm,settles,linkReceipt,aborted,entryWarning,bindRetries};
 
   // The company data on Teiltool invoices come from the owner's workshop profile; they are copied to the shop so a
   // workshop opening its Teiltool-Belege sees the same seller (once per session, when the page opens).

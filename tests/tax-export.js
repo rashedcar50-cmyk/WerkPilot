@@ -93,6 +93,13 @@ module.exports=async function(assert,root){
   assert(['Forderungsaufloesung','Forderungsentstehung','Auszahlung','3.0','2.4'].every(v=>transactions.includes(v)) &&
     file(pkg,'cashpointclosing.csv').includes('DifferenzSollIst') && file(pkg,'transactions_vat.csv').includes('19,00'),
     'C4: earlier invoice, credit, explicit withdrawal, difference and version per operation');
+  const originalOp=data.cash_operations[3], originalEntry=data.cash_entries[1];
+  data.cash_operations[3]={...originalOp,kind:'deposit',amount:119,idempotency_key:'teiltool:'+crypto.randomUUID()};
+  data.cash_entries[1]={...originalEntry,type:'deposit',amount:119};
+  const shop=await run();
+  assert(manifest(shop).includes('Teiltool24 · Steuerberatung') && manifest(shop).includes('GV_TYP offen: B / 1') &&
+    !file(shop,'transactions.csv').includes('Einzahlung'),'E4: Teiltool classification explicitly open');
+  data.cash_operations[3]=originalOp; data.cash_entries[1]=originalEntry;
   const bytes=T.zip(pkg.files);
   assert(bytes[0]===80 && bytes[1]===75 && Buffer.from(bytes).includes('MANIFEST/problems.txt'),'C2: ZIP contains the manifest');
   data.issued_invoice_xml.push({company_id:'w',invoice_number:'RE-2',created_at:at,xml,sha256:hash(xml)});
