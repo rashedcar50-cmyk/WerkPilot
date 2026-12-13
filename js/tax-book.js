@@ -67,7 +67,7 @@
     }).sort(function(a,b){ return (a.date+a.number).localeCompare(b.date+b.number); });
   }
   function expenseRows(expenses, p){
-    return (expenses||[]).filter(function(x){ return inPeriod(x.date, p); }).map(function(x){
+    return (expenses||[]).filter(function(x){ return !x.original?.review && !x.original?.void && inPeriod(x.date, p); }).map(function(x){
       var total=Number(x.total_amount||x.amount||0), vat=Number(x.tax_amount||0), net=x.net_amount!==undefined&&x.net_amount!==''?Number(x.net_amount):r2(total-vat);
       return {id:x.id, date:businessDay(x.date), supplier:x.supplier_name||'', number:x.receipt_number||'', text:x.note||'', category:x.category||'',
         net:r2(net), vat:r2(vat), total:r2(total), vatKnown:vat>0||x.taxRate===0, payment:x.payment_method||'', receipt:x.receipt_url||x.original?.ref||''};

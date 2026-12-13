@@ -1,25 +1,32 @@
 // Cash expenses reach the signed cash book once; booked ones are fixed. ChatGPT review 13.12.2026, P0-05.
 const fs = require('fs'), path = require('path');
 module.exports = async (assert, root) => {
-  const src = fs.readFileSync(path.join(root, 'js/expenses.js'), 'utf8');
-  const part = src.split('// <expense-cash>')[1].split('// </expense-cash>')[0];
+  const expSrc = fs.readFileSync(path.join(root, 'js/expenses.js'), 'utf8');
+  const part = expSrc.split('// <expense-cash>')[1].split('// </expense-cash>')[0];
   const plan = new Function(part + '; return expenseCashPlan;')();
   const today = '2026-12-14';
   const cash = (extra) => Object.assign({ id: 'x1', payment_method: 'cash', total_amount: 20, date: today }, extra);
-  assert(plan({}, cash({ id: undefined }), true, today).book === true, 'X1: a new cash expense is booked as a withdrawal');
-  assert(plan({}, cash({ id: undefined }), false, today).book === undefined && !plan({}, cash(), false, today).error,
+  assert(plan({}, cash({ id: undefined }), 'on', today).book === true, 'X1: a new cash expense is booked as a withdrawal');
+  assert(plan({}, cash({ id: undefined }), 'off', today).book === undefined && !plan({}, cash(), 'off', today).error,
     'X2: with the cash book off nothing is booked and nothing is blocked');
-  assert(plan({}, { payment_method: 'bank', total_amount: 20, date: today }, true, today).book === undefined,
+  assert(plan({}, { payment_method: 'bank', total_amount: 20, date: today }, 'on', today).book === undefined,
     'X3: a bank expense never touches the cash book');
-  assert(plan({}, cash({ date: '2026-12-01' }), true, today).error === 'date', 'X4: a cash expense from the till needs today\'s date');
-  assert(plan(cash({ cashOperation: 'op1' }), cash({ category: 'x' }), true, today).error === undefined,
+  assert(plan({}, cash({ date: '2026-12-01' }), 'on', today).error === 'date', 'X4: a cash expense from the till needs today\'s date');
+  assert(plan(cash({ cashOperation: 'op1' }), cash({ category: 'x' }), 'on', today).error === undefined,
     'X5: a booked expense can be relabelled');
-  assert(plan(cash({ cashOperation: 'op1' }), cash({ total_amount: 25 }), true, today).error === 'booked' &&
-    plan(cash({ cashOperation: 'op1' }), cash({ payment_method: 'bank' }), true, today).error === 'booked',
+  assert(plan(cash({ cashOperation: 'op1' }), cash({ total_amount: 25 }), 'on', today).error === 'booked' &&
+    plan(cash({ cashOperation: 'op1' }), cash({ payment_method: 'bank' }), 'on', today).error === 'booked',
     'X6: amount and payment method of a booked expense are fixed');
-  assert(!plan(cash(), cash({ note: 'renamed', date: '2026-11-01' }), true, today).error && !plan(cash(), cash({ date: '2026-11-01' }), true, today).book,
+  assert(!plan(cash(), cash({ note: 'renamed', date: '2026-11-01' }), 'on', today).error && !plan(cash(), cash({ date: '2026-11-01' }), 'on', today).book,
     'X7: an old cash expense that is only relabelled is not booked again');
-  assert(plan(cash(), cash({ total_amount: 30 }), true, today).book === true, 'X8: a changed amount of an unbooked cash expense is booked');
+  assert(plan(cash(), cash({ total_amount: 30 }), 'on', today).book === true, 'X8: a changed amount of an unbooked cash expense is booked');
+  assert(plan({}, cash({ id: undefined }), 'down', today).error === 'down' && !plan(cash(), cash({ note: 'x' }), 'down', today).error,
+    'X10: a configured but unavailable cash book blocks a new cash expense and still allows relabelling an old one');
+  assert(plan({}, cash({ id: undefined }), 'on', today).book === true && plan({}, { payment_method: 'bank', total_amount: 5, date: today }, 'down', today).error === undefined,
+    'X11: a bank expense is never blocked by an unavailable cash book');
+  assert(expSrc.includes("idempotencyKey:'expense:'+o.id") && expSrc.includes('x.id||newId'), 'X12: the withdrawal carries a stable key per expense, so a retry cannot book twice');
+  assert(expSrc.includes("ai.payment_method==='cash'?''"), 'X13: a scanned receipt never stores a guessed cash payment');
+  assert(fs.readFileSync(path.join(root, 'js/tax-book.js'), 'utf8').includes("return (expenses||[]).filter(function(x){ return !x.original?.review && !x.original?.void"), 'X14: a voided expense is not counted in the tax book');
   const cloud = fs.readFileSync(path.join(root, 'js/cloud.js'), 'utf8');
   assert(cloud.includes('cashOperation:x.cashOperation') && cloud.includes('cashOperation:(r.metadata'), 'X9: the cash link survives the cloud round trip');
 };

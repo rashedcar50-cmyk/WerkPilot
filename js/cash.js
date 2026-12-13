@@ -516,7 +516,7 @@
       await persist();
       return await resolve(book,item,provider,'start');
     }catch(e){
-      if(!item.op && (missing(e) || ['P0001','23505','42501','23514','VAT_REVIEW','REFUND_REVIEW','VERSION_UNSUPPORTED','SHOP_CASH_REFUSED','RESERVATION_REFUSED'].includes(e.code))){
+      if(!item.op && (missing(e) || ['P0001','23505','42501','23514','VAT_REVIEW','REFUND_REVIEW','VERSION_UNSUPPORTED','SHOP_CASH_REFUSED','RESERVATION_REFUSED','TEST_INVOICE_REFUSED'].includes(e.code))){
         forget(book,item);
         await persist();
         if(missing(e)) throw Error('Server-RPC fehlt. Bitte Migration 0015 prüfen.');
