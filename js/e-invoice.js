@@ -33,7 +33,7 @@
       street: String(p.street||a.street||'').trim(),
       zip: String(p.zip||a.zip||'').trim(),
       city: String(p.city||a.city||'').trim(),
-      country: String(p.country||'DE').trim().toUpperCase().slice(0,2) || 'DE',
+      country: String(p.country||'').trim().toUpperCase(),
       vatId: String(p.vatId||p.taxId||'').replace(/\s+/g,'').toUpperCase(),
       taxNo: String(p.steuerNr||'').trim()
     };
@@ -124,7 +124,17 @@
     if(!B.name) errors.push('Kunde: Name fehlt');
     if(!B.street || !B.zip || !B.city) errors.push('Kunde: Anschrift unvollständig (Straße, PLZ, Ort)');
 
-    var source=(inv.lines||[]).filter(function(l){ return l && (l.name||l.sku||Number(l.price)); });
+    const source=Array.isArray(inv.lines)?Array.from(inv.lines):[];
+    const numeric=v=>['number','string'].includes(typeof v) && String(v).trim()!=='' && Number.isFinite(Number(v));
+    for(const [i,l] of source.entries()){
+      const rate=l?.tax??inv.tax;
+      if(!l || !String(l.name||l.desc||'').trim() || !numeric(l.qty) || sign*Number(l.qty)<=0 ||
+         !numeric(l.price) || !numeric(rate) || Number(rate)<0)
+        errors.push('Position '+(i+1)+': Bezeichnung, Menge, Preis oder Steuersatz fehlt oder ist ungültig.');
+      else if(Number(rate)===0 && l.vatCategory!=='Z')
+        errors.push('Position '+(i+1)+': 0 % erfordert eine eindeutige Steuerkategorie. Nur ausdrücklich bestätigtes Z wird unterstützt (nicht E, AE, K, G oder O).');
+    }
+    if(errors.length && source.some(l=>!l || typeof l!=='object')) return {ok:false,errors,rules:['BR-16']};
     // CII type 381 uses positive amounts. Change signs only at this serialization boundary.
     var totals=W.computeInvoiceTotals(source,inv.discount,inv.tax);
     var lines=source.map(function(l,i){
@@ -163,7 +173,7 @@
       seller:S,buyer:B,lines,allowances,taxRows,lineTotal,allowanceTotal,taxBasis,taxTotal,grand,prepaid,due,means,iban,terms,dueDate,
       contact,buyerReference:opts.buyerReference||inv.buyerReference,buyerEmail:opts.buyerEmail||buyer?.email};
     const rules=validate(model);
-    const hints={'BR-DE-1':'Zahlungsart','BR-DE-2':'Verkäuferkontakt','BR-DE-5':'Ansprechpartner','BR-DE-6':'Telefon',
+    const hints={'BR-09':'Werkstatt: Ländercode fehlt oder ist ungültig','BR-11':'Kunde: Ländercode fehlt oder ist ungültig','BR-DE-1':'Zahlungsart','BR-DE-2':'Verkäuferkontakt','BR-DE-5':'Ansprechpartner','BR-DE-6':'Telefon',
       'BR-DE-7':'E-Mail','BR-DE-15':'Käuferreferenz (BT-10)','BR-61':'IBAN','PEPPOL-EN16931-R010':'E-Mail des Käufers'};
     if(rules.length) errors.unshift(...rules.map(id=>id+(hints[id]?' '+hints[id]:'')));
     if(errors.length) return {ok:false, errors:errors, rules};
@@ -227,8 +237,10 @@
   if(typeof document==='undefined') return;
 
   W.eInvoiceFor=function(iid,options={}){
-    var inv=(db.invoices||[]).find(function(i){ return i.id===iid; });
+    var inv=typeof rowById==='function'?rowById('invoices',iid):(db.invoices||[]).find(function(i){ return i.id===iid; });
     if(!inv) return {ok:false, errors:['Rechnung nicht gefunden']};
+    if(inv.issuedXml) return {ok:true,xml:inv.issuedXml.xml,sha256:inv.issuedXml.sha256};
+    if(Array.isArray(inv.lines) && Array.from(inv.lines).some(l=>!l)) return {ok:false,errors:['Unvollständige Rechnungsposition'],rules:['BR-16']};
     var m=typeof invoiceModel==='function' ? invoiceModel(inv) : null;
     var snap=inv.snapshot||{};
     var seller=m ? m.w : ((snap.company && snap.company.name) ? snap.company : workshopInfo());
@@ -238,17 +250,95 @@
     return build(inv, seller, buyer, {
       profile:options.profile, buyerReference:options.buyerReference, buyerEmail:options.buyerEmail,
       isLabor: typeof isLaborLine==='function' ? isLaborLine : undefined,
-      dueDate: dueIso, printedTotal: m ? m.total : inv.total,
+      dueDate: dueIso, printedTotal: inv.total??m?.total,
       precedingNumber: inv.stornoOfNumber || inv.replacesNumber || '', precedingDate: inv.stornoOfDate || inv.replacesDate || ''
     });
   };
-  W.downloadEInvoice=function(iid,options){
-    var r=W.eInvoiceFor(iid,options);
-    if(!r.ok){ WP.Diagnostics?.record('invoice','invoices',r.rules); if(typeof toast==='function') toast('E-Rechnung nicht möglich:\n'+r.errors.join('\n')); return false; }
-    var blob=new Blob([r.xml],{type:'application/xml'}), a=document.createElement('a');
-    a.href=URL.createObjectURL(blob); a.download=r.fileName; document.body.appendChild(a); a.click();
-    setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-    if(typeof audit==='function') audit('invoice.einvoice', r.fileName);
-    return true;
+  // One first export per workshop and invoice number, across both buttons.
+  // Read before prompting. A competing insert must return the winner's bytes.
+  const exporting=new Set();
+  async function issuedCopy(inv,options,generate){
+    const sb=W.supabaseClient, cid=inv.companyId, number=inv.number;
+    if(!cid || !number || ['draft','void'].includes(inv.lifecycle)) throw Error('Nur ausgestellte Rechnungen können exportiert werden.');
+    const current=()=>session?.company?.id===cid && db.invoices.includes(inv) && inv.number===number;
+    const check=async copy=>{
+      if(!copy?.xml || await WP.Backup.sha256(copy.xml)!==copy.sha256)
+        throw Error('Archivierte E-Rechnung: SHA-256 stimmt nicht.');
+      return copy;
+    };
+    let copy=inv.issuedXml, localOnly=!sb;
+    if(copy) await check(copy);
+    if(!current()) throw Error('Werkstatt oder Rechnung gewechselt.');
+    if(sb && !copy?.shared){
+      const read=()=>sb.from('issued_invoice_xml').select('xml,sha256,profile').eq('company_id',cid).eq('invoice_number',number).maybeSingle();
+      const {data,error}=await read();
+      if(error){
+        if(!['42P01','PGRST205'].includes(error.code)) throw Error('XML-Archiv nicht erreichbar.');
+        localOnly=true;
+      }
+      if(data){
+        await check(data);
+        if(copy && data.sha256!==copy.sha256) throw Error('Lokale und archivierte XML unterscheiden sich. Bitte prüfen.');
+        copy={...data,shared:true};
+      }
+    }
+    if(!current()) throw Error('Werkstatt oder Rechnung gewechselt.');
+    if(!copy){
+      const result=generate();
+      if(!result) return null;
+      if(!result.ok){
+        WP.Diagnostics?.record('invoice','invoices',result.rules);
+        throw Error('E-Rechnung nicht möglich:\n'+result.errors.join('\n'));
+      }
+      copy={xml:result.xml,sha256:await WP.Backup.sha256(result.xml),profile:options.profile==='xrechnung'?'xrechnung':'en16931'};
+    }
+    if(!localOnly && !copy.shared){
+      if(!current()) throw Error('Werkstatt oder Rechnung gewechselt.');
+      const {error}=await sb.from('issued_invoice_xml').insert({company_id:cid,invoice_number:number,
+        xml:copy.xml,sha256:copy.sha256,profile:copy.profile});
+      if(error){
+        if(error.code!=='23505') throw Error('XML konnte nicht archiviert werden. Bitte Rechnung synchronisieren.');
+        const winner=await sb.from('issued_invoice_xml').select('xml,sha256,profile').eq('company_id',cid).eq('invoice_number',number).single();
+        if(winner.error) throw Error('Archivierte XML nicht lesbar.');
+        await check(winner.data);
+        if(inv.issuedXml && inv.issuedXml.sha256!==winner.data.sha256) throw Error('XML-Archivkonflikt. Bitte prüfen.');
+        copy=winner.data;
+      }
+      copy={...copy,shared:true};
+    }
+    if(!current()) throw Error('Werkstatt oder Rechnung gewechselt.');
+    inv.issuedXml=copy;
+    if(await save(true)===false) throw Error('XML konnte nicht lokal gespeichert werden.');
+    if(!current()) throw Error('Werkstatt oder Rechnung gewechselt.');
+    if(sb && localOnly) toast('XML nur lokal archiviert. Migration 0014 fehlt. Bis dahin nur auf diesem Gerät exportieren.');
+    return copy;
+  }
+  W.downloadEInvoice=async function(iid,options={}){
+    const inv=typeof rowById==='function'?rowById('invoices',iid):null;
+    if(!inv || exporting.has(inv)) return false;
+    exporting.add(inv);
+    try{
+      const copy=await issuedCopy(inv,options,()=>{
+        if(options.profile==='xrechnung' && options.buyerReference===undefined){
+          const buyerReference=W.prompt('Käuferreferenz (BT-10 / Leitweg-ID)');
+          if(buyerReference===null) return null;
+          const buyerEmail=W.prompt('Elektronische Adresse des Käufers (E-Mail)',invoiceModel(inv).cust?.email||'');
+          if(buyerEmail===null) return null;
+          options={...options,buyerReference,buyerEmail};
+        }
+        return W.eInvoiceFor(iid,options);
+      });
+      if(!copy) return false;
+      const xr=copy.profile==='xrechnung';
+      if(xr!==(options.profile==='xrechnung')) toast('Archiviertes Format: '+(xr?'XRechnung':'EN 16931'));
+      const blob=new Blob([copy.xml],{type:'application/xml'}), a=document.createElement('a');
+      a.href=URL.createObjectURL(blob);
+      a.download=String(inv.number).replace(/[^A-Za-z0-9._-]+/g,'_')+(xr?'-xrechnung':'')+'.xml';
+      document.body.appendChild(a); a.click();
+      setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },1000);
+      if(typeof audit==='function') audit('invoice.einvoice',a.download);
+      return true;
+    }catch(e){ toast(e.message); return false; }
+    finally{ exporting.delete(inv); }
   };
 })(typeof window!=='undefined' ? window : this);

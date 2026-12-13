@@ -51,7 +51,7 @@
     }).sort(function(a,b){ return (a.date+a.number).localeCompare(b.date+b.number); });
   }
   function purchaseRows(purchases, p){
-    return (purchases||[]).filter(function(x){ return inPeriod(x.date, p); }).map(function(x){
+    return (purchases||[]).filter(function(x){ return !x.original?.review && !x.original?.void && inPeriod(x.date, p); }).map(function(x){
       var total=Number(x.total_amount || (Number(x.qty||0)*Number(x.price||0)) || 0), vat=Number(x.tax_amount||0);
       var net=vat?r2(total-vat):Number(x.subtotal||total);
       return {id:x.id, date:String(x.date||'').slice(0,10), supplier:x.supplier||'', number:x.invoice_number||'', net:r2(net), vat:r2(vat), total:r2(total),

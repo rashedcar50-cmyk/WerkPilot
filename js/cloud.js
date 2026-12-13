@@ -194,7 +194,8 @@ async function performCloudDelete(cid,table,id){
   if(entry?.confirmed) return; // still hide stale reads until a full pull acknowledges absence
   let result;
   try{
-    result=await sb.from(table).delete({count:'exact'}).eq('company_id',cid).eq('id',id);
+    const deletion=sb.from(table).delete({count:'exact'}).eq('company_id',cid).eq('id',id);
+    result=await (table==='purchases'?deletion.is('original_invoice',null):deletion);
   }catch(error){ result={error}; }
   if(entry!==db.settings.cloudDeleteRows?.[cid]?.[table]?.[id]) return; // restored or superseded
   const {error,count,status}=result;
@@ -226,6 +227,7 @@ function queueCloudDelete(table,row){
   return sendCloudDelete(cid,table,id);
 }
 function deleteCloudRow(table,row){
+  if(table==='purchases' && row?.original) return false;
   const cid=session?.company?.id;
   if(!cid || !deletableTables.has(table) || !cloudTableAllowed(table) ||
      !row || row.companyId!==cid || !db[table]?.includes(row)) return;
@@ -316,6 +318,7 @@ async function loadCompanyPages(query,table,pass){
   // Empty reads never authorize pruning. Only explicit restore intent authorizes re-insertion.
   if(local.size && missing){
     db[table]=db[table].filter(x=>{
+      if(table==='purchases' && x.original) return true;
       if(!local.has(x) || present.has(String(x.cloudId)) || x.deleteRejected || (x.syncError && !snapshot.has(String(x.cloudId)))) return true;
       if(!snapshot.has(String(x.cloudId))) return !data.length;
       delete x.cloudId;
@@ -413,7 +416,7 @@ async function upsertPurchaseCloud(p){
 // One customer <-> one cloud row, with every field of the customer card (review 12.12.2026, P1-12).
 function customerToRow(c){
   const meta={};
-  ['type','salutation','contact','companyName','taxId','kdNr'].forEach(k=>{ if(c[k]!==undefined && c[k]!==null) meta[k]=c[k]; });
+  ['type','salutation','contact','companyName','taxId','kdNr','country'].forEach(k=>{ if(c[k]!==undefined && c[k]!==null) meta[k]=c[k]; });
   return {updated_at:syncTimestamp(),name:c.name||'', phone:c.phone||'', email:c.email||'', address:c.address||'', company_id:c.companyId||session?.company?.id||'de',
           company_name:c.companyName||null, tax_id:c.taxId||null, customer_number:c.kdNr||null, metadata:meta};
 }
@@ -422,6 +425,7 @@ function customerFromRow(r){
   const c={id:'c_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||session?.company?.id||'de',
            name:r.name||'', phone:r.phone||'', email:r.email||'', address:r.address||''};
   const put=(k,v)=>{ if(v!==undefined && v!==null && v!=='') c[k]=v; };     // a missing value never overwrites what the device knows
+  if(m.country!==undefined || r.country) c.country=m.country??r.country;
   put('type',m.type); put('salutation',m.salutation); put('contact',m.contact);
   put('companyName',m.companyName!==undefined?m.companyName:r.company_name);
   put('taxId',m.taxId!==undefined?m.taxId:r.tax_id);

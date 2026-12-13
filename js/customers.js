@@ -128,6 +128,7 @@ function customerModal(existing){
  <div class="field"><label>${t('salutation')}</label><select id="csal">${salutationOptions(c0.salutation)}</select></div>
  <div class="field"><label>${t('contact')}</label><input id="n" value="${esc(c0.name||c0.contact||'')}"></div>
  <div class="field"><label>${t('companyName')}</label><input id="cfirma" value="${esc(c0.companyName||'')}"></div>
+ <div class="field"><label>Rechnungsland (ISO 2)</label><input id="ccountry" maxlength="2" value="${esc(c0.country||'')}"></div>
  <div class="field"><label>USt-IdNr. / Steuernummer</label><input id="ctax" value="${esc(c0.taxId||c0.ustId||'')}" placeholder="DE..."></div>
  <div class="field"><label>${t('custNo')}</label><input id="kd" value="${esc(c0.kdNr||c0.number||'')}"></div>
  <div class="field"><label>${t('phone')}</label><input id="ph" value="${esc(c0.phone||'')}"></div>
@@ -153,7 +154,7 @@ function customerModal(existing){
   const person=$('#n').value.trim();
   let c={id:c0.id||id('c'),companyId:c0.companyId||session.company.id,cloudId:c0.cloudId,
     type:$('#ctype').value, salutation:$('#csal')?$('#csal').value:'', name:firma||person, contact:person, companyName:firma,
-    taxId:$('#ctax').value.trim(), phone:$('#ph').value, email:$('#em').value, address:$('#ad').value, kdNr:$('#kd').value.trim()};
+    country:$('#ccountry').value.trim().toUpperCase(), taxId:$('#ctax').value.trim(), phone:$('#ph').value, email:$('#em').value, address:$('#ad').value, kdNr:$('#kd').value.trim()};
   if(!c.kdNr) c.kdNr=nextKdNr();
   if(!c.name)return toast(t('needName'));
   if(existing){

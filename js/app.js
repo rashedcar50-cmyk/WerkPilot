@@ -1121,7 +1121,7 @@ function journal(){
  $('#add').onclick=()=>simpleModal(t('newEntry'),[['date',t('date'),'date'],['account',t('account')],['debit',t('debit'),'number'],['credit',t('credit'),'number'],['note',t('statement')]],o=>{o.companyId=session.company.id;o.id=id('j');db.journal.push(o);save();audit('journal.create',o.account);render()});
 }
 function reports(){
- const inv=issuedInvoices(),exp=companyRows('expenses'),pur=companyRows('purchases');
+ const inv=issuedInvoices(),exp=companyRows('expenses'),pur=companyRows('purchases').filter(purchaseBooked);
  const sales=inv.reduce((a,x)=>a+Number(x.total||0),0);
  const purCost=pur.reduce((a,x)=>a+Number(x.total_amount||(x.qty||0)*(x.price||0)||0),0);
  const costs=exp.reduce((a,x)=>a+Number(x.amount||0),0)+purCost;

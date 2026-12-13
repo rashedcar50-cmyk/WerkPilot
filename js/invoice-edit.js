@@ -666,12 +666,7 @@ function previewInvoice(iid){
     const p=$('#pdfNow'); if(p) p.onclick=()=>{ try{ exportPDF('invoices', iid); }catch(e){ toast(String(e.message||e)); } };
     const d=$('#dlNow'); if(d) d.onclick=()=>downloadInvoiceFile(iid);
     const xr=$('#xrNow');
-    if(xr) xr.onclick=()=>{
-      const buyerReference=window.prompt('Käuferreferenz (BT-10 / Leitweg-ID)');
-      if(buyerReference===null) return;
-      const buyerEmail=window.prompt('Elektronische Adresse des Käufers (E-Mail)',invoiceModel(rowById('invoices',iid)).cust?.email||'');
-      if(buyerEmail!==null) downloadEInvoice(iid,{profile:'xrechnung',buyerReference,buyerEmail});
-    };
+    if(xr) xr.onclick=()=>downloadEInvoice(iid,{profile:'xrechnung'});
     const xb=$('#xmlNow'); if(xb) xb.onclick=()=>{ if(typeof downloadEInvoice==='function') downloadEInvoice(iid); };
     const m=$('#mailNow'); if(m) m.onclick=()=>{ try{ exportEmail('invoices', iid); }catch(e){ toast(String(e.message||e)); } };
   }catch(e){

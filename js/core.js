@@ -433,7 +433,13 @@ function mergeDbInto(mine, theirs){
         }
         return;
       }
-      if(r.updatedAt && String(r.updatedAt)>String(own.updatedAt||'')){ Object.assign(own,r); changed++; }
+      if(k==='invoices' && own.companyId===r.companyId && own.number===r.number && !own.issuedXml && r.issuedXml){
+        own.issuedXml=r.issuedXml; changed++;
+      }
+      if(r.updatedAt && String(r.updatedAt)>String(own.updatedAt||'')){
+        if(k==='purchases' && own.original?.void && !r.original?.void) return;
+        Object.assign(own,r); changed++;
+      }
     });
   });
   if(Array.isArray(theirs.katyCache)){
@@ -709,6 +715,9 @@ function upsertRow(key, incoming){
   const cid=incoming.companyId||session?.company?.id;
   const idx=list.findIndex(l=>{
     if((l.companyId||cid)!==cid) return false;
+    // Distinct archived purchases may legitimately share an invoice number.
+    if(key==='purchases' && (incoming.original || l.original) && incoming.cloudId && l.cloudId)
+      return incoming.cloudId===l.cloudId;
     return (incoming.cloudId && l.cloudId===incoming.cloudId) ||
       (incoming.number && incoming.number===l.number) ||
       (incoming.vin && incoming.vin===l.vin) ||
@@ -736,6 +745,9 @@ function upsertRow(key, incoming){
   }
   for(const field of Object.keys(incoming)){
     if(syncMetadata(field)) continue;
+    if(key==='purchases' && field==='original' && local.original?.void && !incoming.original?.void){
+      localWon=true; continue;
+    }
     if(ledger && ['payments','paid','paidAmount','openAmount','paymentStatus'].includes(field)) continue;
     if(issued && (!invoiceMergeMark(field) || (field==='status' && local.status==='storno'))) continue;
     if(local[field]===incoming[field]) continue;

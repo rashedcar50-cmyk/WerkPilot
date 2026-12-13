@@ -29,6 +29,7 @@ function newWorkshopModal(){
     co.profile=defaultWorkshopProfile(co, db.settings);
     co.profile.workshopBrand=brand||name;
     co.profile.workshopName=name||brand;
+    co.profile.workshopCountry=co.country;
     co.profile.workshopAccountHolder=name||brand;
     co.profile.workshopAddress=$('#nwAddr').value.trim();
     co.profile.invoiceSeq=0; co.profile.auftragSeq=0;
@@ -107,6 +108,7 @@ function settings(){
  <div class="field"><label>${t('hourly')}</label><input id="hrate" class="latnum" inputmode="decimal" lang="de" step="0.01" value="${w.hourlyRate||85}"></div>
  <div class="field span2"><label>${t('laborTextLbl')}</label><input id="wlabortext" maxlength="200" placeholder="Arbeitswert: Aus- und Einbau, Funktionsprüfung" value="${esc(w.laborText||'')}"><div class="hint">${t('laborTextHint')}</div></div>
  <div class="field"><label>${t('phone')}</label><input id="wphone" value="${esc(w.workshopPhone||'')}"></div>
+ <div class="field"><label>Rechnungsland (ISO 2)</label><input id="wcountry" maxlength="2" value="${esc(w.workshopCountry||'')}"></div>
  <div class="field span2"><label>${t('invAddr')}</label><input id="waddr" value="${esc(w.workshopAddress||'')}"></div>
  <div class="field span2"><label>${t('invTpl')}</label><select id="itpl">
   <option value="werkstatt" ${(w.invoiceTpl||'modern')==='werkstatt'?'selected':''}>${t('tplShop')}</option>
@@ -184,6 +186,7 @@ function settings(){
      laborText:$('#wlabortext')?$('#wlabortext').value.trim().slice(0,200):'',
      workshopPhone:$('#wphone').value,
      workshopAddress:$('#waddr').value,
+     workshopCountry:$('#wcountry').value.trim().toUpperCase(),
      workshopTaxId:$('#wtax').value,
      workshopIban:$('#wiban').value,
      invoiceTpl:$('#itpl')?$('#itpl').value:'modern',

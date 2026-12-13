@@ -41,7 +41,7 @@ function buildDocHTML(type, id){
     body = `<table><thead><tr><th>${t('supplier')}</th><th>${t('invNum')}</th><th>${t('date')}</th><th>${t('total')}</th><th>${t('status')}</th></tr></thead><tbody>` +
       rows.map(x=>{
         const total = Number(x.total_amount || (x.qty||0)*(x.price||0) || 0);
-        return `<tr><td>${esc(x.supplier||'')}</td><td>${esc(x.invoice_number||x.item||'')}</td><td>${esc(x.date||'')}</td><td>${money(total)}</td><td>${esc(x.payment_status||'')}</td></tr>`;
+        return `<tr><td>${esc(x.supplier||'')}</td><td>${esc(x.invoice_number||x.item||'')}</td><td>${esc(x.date||'')}</td><td>${money(total)}</td><td>${esc(x.original?.void?'Storniert':x.original?.review?'Manuelle Prüfung':x.payment_status||'')}</td></tr>`;
       }).join('') + `</tbody></table>`;
   } else if(type === 'invoices'){
     const L = WP_INV_DE;
