@@ -81,7 +81,8 @@ function isoDateToGerman(s){
 function captureSyncBase(table,row){
   return typeof syncFingerprints==='function' ? syncFingerprints(row,table) : null;
 }
-function markSyncOk(x,table,sent){
+function markSyncOk(x,table,sent,syncedAt){
+  if(syncedAt) x.updatedAt=syncedAt;
   // A local delete can race the response to the first insert.
   if(x?.cloudId && deletedDuringInsert.has(x)){
     const table=deletedDuringInsert.get(x);
@@ -98,19 +99,12 @@ function markSyncOk(x,table,sent){
   // Once nothing is left pending, the last recorded sync error is history and is cleared.
   try{ if(db && db.settings && db.settings.lastSyncError && pendingSyncCount()===0) delete db.settings.lastSyncError; }catch(e){}
 }
-// Repeated-conflict bugfix, part 2 (2026-11-13): fixing mergeByCompany()
-// to re-push a "local wins" record (above) still wasn't enough on its
-// own for the four tables whose conflict check tracks a real `updatedAt`
-// (invoices/purchases/appointments/expenses -- confirmed live: production's
-// invoices.updated_at is a plain column with no auto-touch-on-update
-// trigger, so it only ever gets set once, at insert). A push that never
-// sends updated_at leaves the cloud row's timestamp frozen at its
-// original value forever -- so even a successful, correct repush still
-// looks "older than local" on the very next pull, and the SAME conflict
-// fires again, endlessly, even though the content now genuinely matches.
-// Returns the single timestamp both sides must end up sharing: the
-// record's own pending edit time if it has one, else right now.
-function syncTimestamp(x){ return x.updatedAt || new Date().toISOString(); }
+// Send one timestamp and keep it locally on success. Editors that track pending
+// edit times pass the record. Customer, vehicle and inventory edits can retain the
+// last pull's timestamp, so those writes must take a fresh reading of the clock.
+function syncTimestamp(x){
+  return x?.updatedAt || new Date().toISOString();
+}
 function markSyncError(x, message){
   if(x){ x.syncError=message||'sync failed'; x.syncPending=false; save(); scheduleSyncRerender(); }
   if(db && db.settings){ db.settings.lastSyncError={message, at:new Date().toISOString()}; }
@@ -250,7 +244,8 @@ async function loadCompanyPages(query,table,pass){
   const local=reconcile ? new Set((db[table]||[]).filter(x=>x.companyId===cid && x.cloudId)) : null;
   const pending=reconcile ? new Set(cloudDeletes(cid,table)) : null;
   const scoped=cloudCompanyFilter(query).order('id');
-  if(pass?.since) scoped.gt('updated_at',pass.since);
+  // Client clocks can differ. Overlap the query, never the saved high-water mark.
+  if(pass?.since) scoped.gte('updated_at',new Date(Date.parse(pass.since)-10*60000).toISOString());
   const data=[], size=1000;
   let count;
   for(let from=0;;from+=size){
@@ -414,7 +409,7 @@ async function upsertPurchaseCloud(p){
 function customerToRow(c){
   const meta={};
   ['type','salutation','contact','companyName','taxId','kdNr'].forEach(k=>{ if(c[k]!==undefined && c[k]!==null) meta[k]=c[k]; });
-  return {name:c.name||'', phone:c.phone||'', email:c.email||'', address:c.address||'', company_id:c.companyId||session?.company?.id||'de',
+  return {updated_at:syncTimestamp(),name:c.name||'', phone:c.phone||'', email:c.email||'', address:c.address||'', company_id:c.companyId||session?.company?.id||'de',
           company_name:c.companyName||null, tax_id:c.taxId||null, customer_number:c.kdNr||null, metadata:meta};
 }
 function customerFromRow(r){
@@ -447,10 +442,10 @@ async function upsertCustomerCloud(c){
     const row=customerToRow(c);
     if(c.cloudId){
       const {error}=await sb.from('customers').update(row).eq('id',c.cloudId);
-      if(error){ console.warn('upsertCustomer',error.message); markSyncError(c,error.message); } else markSyncOk(c,'customers',sent);
+      if(error){ console.warn('upsertCustomer',error.message); markSyncError(c,error.message); } else markSyncOk(c,'customers',sent,row.updated_at);
     } else {
       const {data,error}=await sb.from('customers').insert(row).select('id').single();
-      if(!error && data?.id){ c.cloudId=data.id; markSyncOk(c,'customers',sent); save(); }
+      if(!error && data?.id){ c.cloudId=data.id; markSyncOk(c,'customers',sent,row.updated_at); save(); }
       else if(error){ console.warn('upsertCustomer',error.message); markSyncError(c,error.message); }
     }
   }catch(e){console.warn(e); markSyncError(c,e.message)}
@@ -473,13 +468,13 @@ async function upsertInventoryCloud(item){
   try{
     const sb=window.supabaseClient; if(!sb) return;
     const sent=captureSyncBase('inventory',item);
-    const row={sku:item.sku||'',name:item.name||'',qty:Number(item.qty||0),buy:Number(item.buy||0),sell:Number(item.sell||0),company_id:item.companyId||session?.company?.id||'de'};
+    const row={updated_at:syncTimestamp(),sku:item.sku||'',name:item.name||'',qty:Number(item.qty||0),buy:Number(item.buy||0),sell:Number(item.sell||0),company_id:item.companyId||session?.company?.id||'de'};
     if(item.cloudId){
       const {error}=await sb.from('inventory').update(row).eq('id',item.cloudId);
-      if(error){ console.warn('upsertInventory',error.message); markSyncError(item,error.message); } else markSyncOk(item,'inventory',sent);
+      if(error){ console.warn('upsertInventory',error.message); markSyncError(item,error.message); } else markSyncOk(item,'inventory',sent,row.updated_at);
     } else {
       const {data,error}=await sb.from('inventory').insert(row).select('id').single();
-      if(!error && data?.id){ item.cloudId=data.id; markSyncOk(item,'inventory',sent); save(); }
+      if(!error && data?.id){ item.cloudId=data.id; markSyncOk(item,'inventory',sent,row.updated_at); save(); }
       else if(error){ console.warn('upsertInventory',error.message); markSyncError(item,error.message); }
     }
   }catch(e){console.warn(e); markSyncError(item,e.message)}
@@ -522,7 +517,7 @@ async function upsertVehicleCloud(v){
     const customerCloudId = await resolveCloudId('customers', v.customerId, upsertCustomerCloud);
     const yearNum = v.year!=null && String(v.year).trim()!=='' ? (parseInt(v.year,10)||null) : null;
     const sent=captureSyncBase('vehicles',v);
-    const row={company_id:v.companyId||'de',customer_id:customerCloudId,plate:v.plate||'',vin:v.vin||'',make:v.make||'',model:v.model||'',year:yearNum,engine:v.engine||'',paint:v.paint||'',km:Number(v.km||0),next_service_km:Number(v.nextServiceKm||0),
+    const row={updated_at:syncTimestamp(),company_id:v.companyId||'de',customer_id:customerCloudId,plate:v.plate||'',vin:v.vin||'',make:v.make||'',model:v.model||'',year:yearNum,engine:v.engine||'',paint:v.paint||'',km:Number(v.km||0),next_service_km:Number(v.nextServiceKm||0),
       hsn:v.hsn||'', tsn:v.tsn||'', vsn:v.vsn||'', kba:v.kba||'', first_registration:toIsoDateOrNull(v.firstRegistration),
       engine_displacement_cm3:v.engine_displacement_cm3||'', engine_power_kw:v.engine_power_kw||'',
       rated_rpm:v.ratedRpm||'', fuel_type:v.fuel_type||'', max_weight:v.maxWeight||'',
@@ -539,7 +534,7 @@ async function upsertVehicleCloud(v){
     if(v.photo && v.photo.length<180000) row.photo=v.photo;
     if(v.cloudId){
       const {error}=await sb.from('vehicles').update(row).eq('id',v.cloudId);
-      if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); } else markSyncOk(v,'vehicles',sent);
+      if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); } else markSyncOk(v,'vehicles',sent,row.updated_at);
     } else {
       // Cross-device dedup bugfix (2026-11-12): a vehicle with no LOCAL
       // cloudId does not mean no CLOUD row exists for it -- the exact
@@ -563,10 +558,10 @@ async function upsertVehicleCloud(v){
       if(existingId){
         const {error}=await sb.from('vehicles').update(row).eq('id',existingId);
         if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); }
-        else{ v.cloudId=existingId; markSyncOk(v,'vehicles',sent); save(); }
+        else{ v.cloudId=existingId; markSyncOk(v,'vehicles',sent,row.updated_at); save(); }
       } else {
         const {data,error}=await sb.from('vehicles').insert(row).select('id').single();
-        if(!error&&data?.id){ v.cloudId=data.id; markSyncOk(v,'vehicles',sent); save(); }
+        if(!error&&data?.id){ v.cloudId=data.id; markSyncOk(v,'vehicles',sent,row.updated_at); save(); }
         else if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } console.warn('upsertVehicle',error.message); markSyncError(v,error.message); }
       }
     }
@@ -1097,7 +1092,8 @@ function syncAllCloud(manual){
     // No usable timestamp means read all rows, but only full passes may reconcile.
     const previous=cursors[table]||{}, now=Date.now();
     const full=manual || !previous.fullAt || now-previous.fullAt>=6*3600000;
-    const since=full?null:previous.newest;
+    // Repairs has no updated_at column, even if an old cached cursor is present.
+    const since=full || table==='repairs'?null:previous.newest;
     const pass={full,since,newest:since};
     const ok=await load(pass);
     if(ok && current()) cursors[table]={fullAt:full?now:previous.fullAt,newest:pass.newest};

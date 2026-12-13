@@ -603,7 +603,7 @@ module.exports=async function(assert, root){
   /* ---- P2-02 / P2-04 / P2-09: the real login, workshop selector, sync and restore on one device ---- */
   {
     const fake=require('./fakesupabase.js'), tables=['customers','vehicles','repairs','appointments','purchases','inventory','invoices','expenses'];
-    const server=fake.withNumbering(fake({workshop_profiles:['company_id']}));
+    const server=fake.withNumbering(fake({workshop_profiles:['company_id'],customers:['id'],vehicles:['id'],inventory:['id']}));
     const stamp=n=>'2026-12-0'+n+'T00:00:00.000Z';
     const app=read('js/app.js'), lookup=read('js/lookup.js'), edit=read('js/invoice-edit.js');
     function device(){
@@ -641,7 +641,7 @@ module.exports=async function(assert, root){
         const row={company_id,id,updated_at:stamp(1),name:marker,vin:marker,sku:marker,description:marker,notes:marker,
           supplier:'same',invoice_number:table==='invoices'?'RE-'+company_id.toUpperCase()+'-2026-0001':'same',item:marker,
           total_amount:10,customer_id:id,vehicle_id:id};
-        if(table==='inventory') delete row.updated_at;
+        if(table==='repairs') delete row.updated_at;
         return row;
       });
     }
@@ -689,43 +689,50 @@ module.exports=async function(assert, root){
 
     await s.login('manager');
     server.tables.customers.push({id:3,company_id:'a',name:'changed',updated_at:stamp(2)});
+    // A cached cursor must never make the client filter a column that repairs lacks.
+    s.store.settings.cloudPulls.a.repairs.newest=stamp(1);
     server.reads=[]; s.tick(); await s.waitSync();
     const queryFor=k=>server.reads.find(r=>r.table===k);
-    assert(queryFor('customers')?.gt?.join()==='updated_at,'+stamp(1) && queryFor('customers').returned===1 &&
-      s.companyRows('customers').length===2 && !queryFor('inventory').gt && queryFor('inventory').returned===1,
-      'P2-02: periodic sync reads changes only, keeps untouched rows and fully reads tables without timestamps');
-    assert(tables.filter(k=>k!=='inventory').every(k=>queryFor(k)?.gt?.[1]===stamp(1)),'P2-02: each timestamped table uses its own cursor');
-    server.tables.customers=server.tables.customers.filter(c=>c.id!==1);
+    const since=n=>new Date(Date.parse(stamp(n))-10*60000).toISOString();
+    assert(queryFor('customers')?.gte?.join()==='updated_at,'+since(1) && queryFor('customers').returned===2 &&
+      s.companyRows('customers').length===2,'P2-02: periodic sync overlaps the last ten minutes');
+    assert(!queryFor('repairs').gt && !queryFor('repairs').gte && queryFor('repairs').returned===1,
+      'P2-02: repairs has no updated_at column and always gets a full read, even with a stale cursor');
+    assert(tables.filter(k=>k!=='repairs').every(k=>queryFor(k)?.gte?.[1]===since(1)),'P2-02: each timestamped table uses its own cursor');
+    server.tables.customers=server.tables.customers.filter(c=>c.company_id!=='a');
     server.reads=[]; await s.syncAllCloud();
-    assert(queryFor('customers')?.gt?.[1]===stamp(2) && queryFor('invoices')?.gt?.[1]===stamp(1) &&
+    assert(queryFor('customers')?.gte?.[1]===since(2) && queryFor('invoices')?.gte?.[1]===since(1) &&
       s.companyRows('customers').length===2,'P2-02: empty deltas never reconcile deletes or advance unrelated cursors');
     server.reads=[]; await s.switchTo('b');
-    assert(queryFor('customers')?.company==='b' && queryFor('customers').gt?.[1]===stamp(1),'P2-02: switching back uses B’s own cursor');
+    assert(queryFor('customers')?.company==='b' && queryFor('customers').gte?.[1]===since(1),'P2-02: switching back uses B’s own cursor');
+    server.tables.customers.push({id:3,company_id:'a',name:'changed',updated_at:stamp(2)});
     await s.switchTo('a'); server.reads=[]; await s.syncAllCloud(true);
-    assert(!queryFor('customers').gt && s.companyRows('customers').length===1 && s.companyRows('customers')[0].cloudId===3,
+    assert(!queryFor('customers').gt && !queryFor('customers').gte && s.companyRows('customers').length===1 && s.companyRows('customers')[0].cloudId===3,
       'P2-02: a manual full pull reconciles confirmed remote deletions');
     vm.runInContext('Date.now=()=>new Date().getTime()+6*3600000+1000',s);
     server.reads=[]; await s.syncAllCloud();
-    assert(!queryFor('customers').gt,'P2-02: after six hours the periodic pass refreshes all rows');
+    assert(!queryFor('customers').gt && !queryFor('customers').gte,'P2-02: after six hours the periodic pass refreshes all rows');
     server.reads=[]; await s.syncAllCloud();
-    assert(queryFor('customers')?.gt?.[1]===stamp(2),'P2-02: after the scheduled full pass incremental reads resume');
+    assert(queryFor('customers')?.gte?.[1]===since(2),'P2-02: after the scheduled full pass incremental reads resume');
 
     server.tables.customers.find(r=>r.id===3).updated_at=stamp(3);
     server.failRead='customers'; await s.syncAllCloud(); server.failRead=null;
     server.reads=[]; await s.syncAllCloud();
-    assert(queryFor('customers')?.gt?.[1]===stamp(2) && queryFor('customers').returned===1,
+    assert(queryFor('customers')?.gte?.[1]===since(2) && queryFor('customers').returned===1,
       'P2-02: failed reads leave the previous cursor intact');
+    server.tables.customers.push({id:4,company_id:'a',name:'newer',updated_at:stamp(4)});
+    await s.syncAllCloud();
     s.companyRows('customers')[0].syncError='Failed to fetch';
     server.reads=[]; await s.syncAllCloud();
     assert(server.reads.some(q=>q.table==='customers' && q.company==='a' && q.ids?.join()==='3') &&
       !s.companyRows('customers')[0].syncError,'P2-02: unchanged pending updates are checked by ID before retry');
-    server.tables.inventory.push({id:9,company_id:'a',sku:'fallback'});
+    server.tables.repairs.push({id:9,company_id:'a',description:'fallback'});
     await s.syncAllCloud(true);
-    server.tables.inventory=server.tables.inventory.filter(x=>x.id!==9);
+    server.tables.repairs=server.tables.repairs.filter(x=>x.id!==9);
     await s.syncAllCloud();
-    assert(s.companyRows('inventory').some(x=>x.cloudId===9),'P2-02: periodic fallback reads do not prune missing IDs');
+    assert(s.companyRows('repairs').some(x=>x.cloudId===9),'P2-02: periodic fallback reads do not prune missing IDs');
     await s.syncAllCloud(true);
-    assert(!s.companyRows('inventory').some(x=>x.cloudId===9),'P2-02: full reads still reconcile tables without timestamps');
+    assert(!s.companyRows('repairs').some(x=>x.cloudId===9),'P2-02: full reads still reconcile tables without timestamps');
 
     server.tables.workshop_profiles.find(x=>x.company_id==='a').profile._updatedAt=stamp(1);
     const first=device(), second=device();
@@ -750,6 +757,63 @@ module.exports=async function(assert, root){
       await first.profileTimer(); await second.profileTimer(); await first.syncWorkshopProfile();
       assert(orders.marks()['456'] && orders.marks()['789'] && !orders.marks()['123'],
         'P2-04: independent offline marks from both devices converge without reviving cleared lines');
+    }
+
+    // Two devices with independent clocks. The fake server never stamps an UPDATE.
+    const writes=[
+      ['customers','upsertCustomerCloud','name','edited',{name:'old'}],
+      ['vehicles','upsertVehicleCloud','plate','edited',{plate:'old'}],
+      ['inventory','upsertInventoryCloud','qty',7,{name:'part',qty:1}]
+    ];
+    const writer=device(), reader=device();
+    const clock='2026-12-10T12:00:00.000Z';
+    for(const [table,,,,fields] of writes){
+      server.tables[table]=[{...fields,id:1,company_id:'a',updated_at:stamp(1)},
+        {...fields,id:2,company_id:'a',updated_at:clock}];
+    }
+    await writer.login('manager'); await reader.login('manager');
+    // Simulate A five minutes behind the latest row B has seen.
+    const behind='2026-12-10T11:55:00.000Z';
+    const clockAt=iso=>class extends Date {
+      constructor(...args){ super(...(args.length?args:[iso])); }
+      static now(){ return Date.parse(iso); }
+    };
+    writer.Date=clockAt(behind);
+    for(const [table,upsert,key,value] of writes){
+      const row=writer.companyRows(table).find(x=>x.cloudId===1);
+      row[key]=value;
+      await writer[upsert](row);
+      assert(server.tables[table][0].updated_at===behind && row.updatedAt===behind,
+        'P2-02: '+table+' update replaces a stale loaded timestamp on both sides');
+    }
+    server.reads=[]; reader.tick(); await reader.waitSync();
+    for(const [table,,key,value] of writes){
+      const q=queryFor(table);
+      assert(q?.gte?.[1]==='2026-12-10T11:50:00.000Z' && reader.companyRows(table).find(x=>x.cloudId===1)?.[key]===value,
+        'P2-02: B sees A’s '+table+' edit on the next delta even with five minutes of clock skew');
+    }
+    const previous=writes.map(([table])=>reader.companyRows(table)[0]);
+    const beforeWrites=server.log.length;
+    server.reads=[]; reader.tick(); await reader.waitSync();
+    assert(writes.every(([table],i)=>queryFor(table)?.gte?.[1]==='2026-12-10T11:50:00.000Z' &&
+      reader.companyRows(table)[0]===previous[i]) && !reader.store.conflicts?.length && server.log.length===beforeWrites,
+      'P2-02: replaying identical overlap rows preserves objects, cursor, conflict log and write count');
+    const ahead='2026-12-10T12:15:00.000Z';
+    writer.Date=clockAt(ahead);
+    for(const [table,upsert,key,value] of writes){
+      const row=writer.companyRows(table).find(x=>x.cloudId===1);
+      row[key]=typeof value==='number'?value+1:'newer';
+      await writer[upsert](row);
+    }
+    server.reads=[]; reader.tick(); await reader.waitSync();
+    assert(writes.every(([table,,key,value])=>queryFor(table)?.gte &&
+      reader.companyRows(table).find(x=>x.cloudId===1)?.[key]===(typeof value==='number'?value+1:'newer')),
+      'P2-02: all three later edits arrive in the next periodic delta without a full refresh');
+    for(const [table,upsert,,,fields] of writes){
+      const fresh={...fields,id:'fresh',companyId:'a'};
+      await writer[upsert](fresh);
+      assert(fresh.cloudId && fresh.updatedAt===ahead && server.tables[table].find(x=>x.id===fresh.cloudId)?.updated_at===ahead,
+        'P2-02: '+table+' insert also stores the same write time locally and remotely');
     }
   }
 
@@ -831,7 +895,7 @@ module.exports=async function(assert, root){
   /* ---- P1-12: all fields of a customer reach the other devices ---- */
   {
     const cl=read('js/cloud.js');
-    const f=new Function('session', fn(cl,'customerToRow')+fn(cl,'customerFromRow')+'; return {to:typeof customerToRow==="function"?customerToRow:null, from:typeof customerFromRow==="function"?customerFromRow:null};')({company:{id:'ws_1'}});
+    const f=new Function('session', fn(cl,'syncTimestamp')+fn(cl,'customerToRow')+fn(cl,'customerFromRow')+'; return {to:typeof customerToRow==="function"?customerToRow:null, from:typeof customerFromRow==="function"?customerFromRow:null};')({company:{id:'ws_1'}});
     assert(f.to && f.from, 'P1-12: customerToRow()/customerFromRow() exist');
     if(f.to && f.from){
       const c={id:'c1', companyId:'ws_1', type:'company', salutation:'Firma', name:'Müller GmbH', contact:'Hans Müller', companyName:'Müller GmbH', taxId:'DE123456789', phone:'040 1', email:'a@b.de', address:'Weg 1, 21493 Schwarzenbek', kdNr:'K-1007'};

@@ -625,7 +625,7 @@ function upsertRow(key, incoming){
   const issued=key==='invoices' && local.number && local.lifecycle!=='draft';
   const remote=syncFingerprints(incoming,key);
   const merged={...local,cloudId:local.cloudId||incoming.cloudId,companyId:local.companyId||cid};
-  let localWon=false;
+  let localWon=false, changed=false;
   for(const field of Object.keys(incoming)){
     if(syncMetadata(field)) continue;
     if(issued && (!invoiceMergeMark(field) || (field==='status' && local.status==='storno'))) continue;
@@ -645,12 +645,17 @@ function upsertRow(key, incoming){
     }
     else if(JSON.stringify(local[field])===JSON.stringify(incoming[field])) continue;
     if(keepLocal) localWon=true;
-    else merged[field]=incoming[field];
+    else { merged[field]=incoming[field]; changed=true; }
   }
   if(incoming.updatedAt && rt>=lt) merged.updatedAt=incoming.updatedAt;
   if(!localWon && local.syncError && !local.deleteRejected){
     merged.syncError=''; merged.syncPending=false;
   }
+  // Periodic overlap can return the same row many times. Keep the existing object
+  // (including any in-flight save) when neither its data nor the sync base changed.
+  if(base && !changed && !localWon && !local.syncError && merged.updatedAt===local.updatedAt &&
+     merged.companyId===local.companyId && merged.cloudId===local.cloudId &&
+     Object.keys(base).length===Object.keys(remote).length && Object.keys(remote).every(k=>base[k]===remote[k])) return null;
   list[idx]=merged;
   // Until a repush succeeds only the remote version is acknowledged.
   rememberSyncBase(key,merged,remote);
