@@ -1,0 +1,48 @@
+# WerkPilot schema for a fresh Supabase project
+
+Use the numbered SQL files here in ascending order, once per empty application schema. Each file has its own transaction. Stop on the first failure. Record the last committed file. Existing installations need a separate schema comparison before adopting this baseline. Do not replay the chain on production.
+
+Supabase supplies PostgreSQL, the public schema, auth.users, auth.uid(), the anon and authenticated roles, storage.buckets, storage.objects with RLS, and storage.foldername(). The migration owner needs privileges to create application objects and manage bucket policies. The security-definer functions require their owner to retain access to the underlying tables. A bare PostgreSQL installation lacks those platform dependencies.
+
+No workshop, membership, user or sample rows are seeded. Existing membership provisioning scripts, legacy repair scripts, rollbacks and the superseded root supabase-schema.sql are outside the chain.
+
+## Order and dependencies
+
+| File | Inputs and effects |
+| --- | --- |
+| 0001_workshop_tables.sql | Creates companies, memberships and the eight sync tables. Applies the final text company IDs from company-id-type-fix, repair photos from cloud-sync-fix and staff actor columns at creation. Enables RLS before allowing application writes. |
+| 0002_membership_and_staff.sql | Uses 0001 memberships for role lookup, directory, scoped access and actor triggers. Folds staff, accountant and the final activity permission matrix into one definition. |
+| 0003_numbering.sql | Uses 0001 invoices and 0002 billing authorization for the integrity counters, request IDs, numbering and cancellation RPCs. The two counter tables are RPC-only. |
+| 0004_cash.sql | Uses 0001 memberships and 0002 roles. Cash entries and closings have select and insert grants only for authenticated clients. |
+| 0005_workshop_backups.sql | Uses 0001 memberships and 0002 admin access. Includes the retention trigger. |
+| 0006_workshop_profiles.sql | Uses 0001 memberships and 0002 profile read and admin write permissions. |
+| 0007_private_storage.sql | Combines workshop-receipts, integrity backup files and accountant folder rules. Requires Storage and 0001–0002. |
+| 0008_activity.sql | Creates the activity log, employees and time entries. Attaches explicit triggers to existing targets from 0001, 0004, 0006 and this file, using 0002 staff helpers. |
+| 0009_vehicle_factory_data.sql | Adds the vehicle-factory-data JSONB field to 0001 vehicles. |
+| 0010_issued_invoices.sql | Protects 0001 invoices. The 0003 cancellation RPC uses permitted marks and a separate insert. Only ../rollback/issued-invoices.sql reverses this step. It removes the protection and leaves records untouched. |
+
+The historical rls-fix-proposal relied on JWT company lists. The chain uses its workshop scoping principle with the later cloud-sync-fix active membership checks. Membership reads are limited to the caller. The directory uses an authenticated RPC. Only staff roles allowed by the final matrix can perform each operation. Explicit policies and triggers replace conditional DDL loops and staff's runtime rewriting of RPC bodies. Optional historical targets outside the client schema are omitted. No unrestricted legacy policies are installed.
+
+## Source differences and assumptions
+
+The supplied customer and invoice column lists and the two repair exclusions take precedence. No live catalog comparison was performed.
+
+- The root file alters several missing base tables. Its customer patch lacks the structured name, contact, address, tax, metadata, timestamp and actor fields. Both legacy name/address and the structured fields are included.
+- Its invoices use number, issued_at, repair_id, lines and other flat totals and payment fields. The chain uses invoice_number, issue_date, work_order_id, due_date, the reported monetary columns and JSONB metadata. Client lines and payment history stay in metadata. No work_orders table or foreign key is inferred from the column name.
+- Repairs retain the legacy text jobs, parts and photos plus staff actors. They have neither updated_at nor metadata. They require a full pull. The other sync tables have updated_at for client timestamps.
+- The legacy appointment date/time and expense amount fields differ from the current payloads. The definitions follow js/cloud.js for start_at, title, notes, metadata and expense amounts. The root vehicle text fields are retained, including customer_id. No undocumented business foreign keys or delete cascades are assumed.
+- The historical type repair describes a bigint companies.id disconnected from text workshop identifiers. This fresh schema uses text for companies.id and membership/sync company_id. Membership creation does not require a separate company row. The original FK conversion and policy retirement steps are unnecessary on empty tables.
+- Apart from the reported JSONB types, the column lists do not establish production types, defaults, indexes or constraints. Bigint identity record IDs, numeric amounts, date fields, UUID actors and timestamp defaults are baseline choices based on the client and historical SQL. Confirm these choices before planning an upgrade.
+
+## Verification
+
+Run the following offline from the repository root.
+
+    node tests/run.js
+    TZ=Europe/Berlin node tests/run.js
+
+The review tests inspect SQL text. They discover the client tables, sync targets and RPCs, check RLS, reject unconditional policies and track public objects in statement order, including function bodies. Keep application references schema-qualified and DDL explicit. The checks cover this chain's conventions and do not compile SQL or simulate PostgreSQL permissions.
+
+For a separately authorized disposable Supabase verification, check that a clean installation completes in order, then compare the catalog with the column lists and policies. Verify isolation between two synthetic workshops, accountant read-only billing and cash access, blocked direct counter writes and private file paths. Confirm that drafts remain editable and deletable, issued deletes fail, and changing a number, totals, lines, snapshot, company or lifecycle fails even alongside a permitted mark. Confirm a payment, refund and cancellation succeed and a repeated cancellation request returns the same result. A full client update must preserve every protected field, including metadata the client did not originate. A changed or omitted protected key should fail. Verify rollback only in the disposable environment.
+
+For a release, run node tools/bump-version.js X.Y.Z once and rerun both test commands. It takes the current version from index.html and updates release references in index.html, sw.js and tests/run.js, including escaped regex literals. Historical comments and the recovery test's old-link version remain unchanged.

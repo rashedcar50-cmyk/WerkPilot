@@ -10,6 +10,121 @@ module.exports=async function(assert, root){
   }
   const fn=(src,name)=>{ const m=src.match(new RegExp('function '+name+'\\([^)]*\\)\\{[\\s\\S]*?\\n\\}')); return m?m[0]:''; };
 
+  // P0-04. The chain deliberately qualifies all application objects and expands DDL loops.
+  // Read SQL as text only, including references inside the PL/pgSQL function bodies.
+  {
+    const dir='supabase/migrations';
+    const files=fs.existsSync(path.join(root,dir))?fs.readdirSync(path.join(root,dir)).filter(x=>x.endsWith('.sql')).sort():[];
+    assert(files.length>0 && files.every((f,i)=>f.startsWith(String(i+1).padStart(4,'0')+'_')),
+      'P0-04: contiguous ordered migrations from 0001');
+    const strip=s=>s.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g,' ').replace(/\s+/g,' ').trim();
+    const parts=files.map(f=>strip(read(dir+'/'+f)));
+    const sql=parts.join(' ');
+    const tables=new Set(), rls=new Set(), functions=new Set(), required=new Set(), calls=new Set();
+    for(const name of ['cloud','cash','backup','numbering','auth']){
+      const js=read('js/'+name+'.js');
+      for(const m of js.matchAll(/(?<!\.storage)\.from\(\s*['"](\w+)['"]/g)) required.add(m[1]);
+      if(name==='cloud'){
+        const targets=js.match(/function cloudSyncTables\(\)\s*\{([\s\S]*?)\n\}/)?.[1]||'';
+        for(const m of targets.matchAll(/\[\s*['"](\w+)['"]\s*,/g)) required.add(m[1]);
+      }
+      for(const m of js.matchAll(/(?:\.rpc\(|\bcall\(sb,)\s*['"](\w+)['"]/g)) calls.add(m[1]);
+    }
+    function checkOrder(source){
+      const seen=new Set(), errors=[];
+      // A reference without its schema could otherwise evade the public.* scan.
+      const objects=new Set([...source.matchAll(/create (?:or replace )?(?:table|function|sequence|view|type)(?: if not exists)? public\.(\w+)/gi)].map(m=>m[1]));
+      for(const m of source.matchAll(/\b(?:from|join|references|update|insert into|alter table|on|execute function) (\w+)\b(?!\.)/gi)){
+        if(objects.has(m[1])) errors.push('unqualified '+m[1]);
+      }
+      for(const m of source.matchAll(/\bpublic\.(\w+)/gi)){
+        const key=m[1].toLowerCase(), before=source.slice(Math.max(0,m.index-70),m.index);
+        const create=/\bcreate (?:or replace )?(table|function|sequence|view|type)(?: if not exists)? $/i.exec(before);
+        if(create){
+          seen.add(key);
+          if(create[1]==='table' && /^\s*\(\s*id (?:bigserial|bigint generated always as identity)/i.test(source.slice(m.index+m[0].length))) seen.add(key+'_id_seq');
+        }else if(!seen.has(key)) errors.push(key);
+      }
+      return errors;
+    }
+    if(files.length){
+      assert(!/\bexecute (?:format|replace)\b|\bdo \$\$/i.test(sql) && parts.every(p=>/^begin; .*commit;$/i.test(p)),
+        'P0-04: transactional files with explicit DDL');
+      for(const m of sql.matchAll(/create table (?:if not exists )?public\.(\w+)/gi)) tables.add(m[1]);
+      for(const m of sql.matchAll(/alter table public\.(\w+) enable row level security/gi)) rls.add(m[1]);
+      for(const m of sql.matchAll(/create (?:or replace )?function public\.(\w+)/gi)) functions.add(m[1]);
+      for(const bucket of ['workshop-receipts','workshop-backup-files']){
+        assert(sql.includes("values ('"+bucket+"', '"+bucket+"', false,"),'P0-04: private storage bucket '+bucket);
+      }
+      assert(required.size>=13 && calls.size>=2,'P0-04: discover client relations and numbering RPCs');
+      for(const name of required){
+        const policies=new RegExp('create policy [^;]*? on public\\.'+name+'\\b','i');
+        assert(tables.has(name) && policies.test(sql),'P0-04: client table and policy '+name);
+      }
+      for(const name of calls) assert(functions.has(name),'P0-04: client RPC '+name);
+      for(const name of tables) assert(rls.has(name),'P0-04: RLS on '+name);
+      assert(!/disable row level security|(?:using|with check)\s*\(+\s*true\s*\)/i.test(sql),'P0-04: no unconditional policies or disabled RLS');
+      const errors=checkOrder(sql);
+      assert(!errors.length,'P0-04: objects defined before use '+errors.join(', '));
+      assert(checkOrder('alter table public.later enable row level security; create table public.later(id int);').length===1 &&
+        checkOrder('select public.later(); create function public.later()').length===1 &&
+        checkOrder('select * from later; create table public.later(id int);').length===1,'P0-04: reject forward table and function references');
+      function columns(table){
+        const body=sql.split(new RegExp('create table (?:if not exists )?public\\.'+table+' \\(','i'))[1]?.split(');')[0]||'';
+        return body.split(',').map(col=>col.trim().split(' ')[0]).sort().join(' ');
+      }
+      const common='id company_id metadata created_at updated_at created_by updated_by ';
+      for(const [name,extra] of Object.entries({
+        customers:'customer_number first_name last_name company_name phone mobile email street postal_code city country tax_id notes name address',
+        invoices:'customer_id vehicle_id work_order_id invoice_number status issue_date due_date subtotal tax_amount total_amount paid_amount notes'
+      })){
+        assert(columns(name)===(common+extra).split(' ').sort().join(' ') && new RegExp('public\\.'+name+' \\([^;]*metadata jsonb').test(sql),
+          'P0-04: reported '+name+' columns');
+      }
+      assert(!/\b(metadata|updated_at)\b/.test(columns('repairs')) && /\bphotos\b/.test(columns('repairs')),'P0-04: repair photos without metadata or updated_at');
+    }
+    // P1-10. Compare the entire row except the explicit marks, including future columns.
+    const guard=parts.find(p=>p.includes('wp_guard_issued_invoice'))||'';
+    assert(/before update or delete on public\.invoices for each row execute function public\.wp_guard_issued_invoice\(\)/i.test(guard),
+      'P1-10: issued invoice guard runs on updates and deletes');
+    if(guard){
+      assert(guard.includes("if coalesce(old.invoice_number, '') = '' or old.metadata ->> 'lifecycle' = 'draft' then if tg_op = 'DELETE' then return old; end if; return new; end if;") &&
+        /if tg_op = 'DELETE' then raise exception/.test(guard) && !/current_user|session_user|pg_trigger_depth|auth\.uid/.test(guard),
+        'P1-10: old row controls issue state and no privileged bypass');
+      const keys='payments paid paidAmount openAmount paymentStatus payment lifecycleStatus stornoAt stornoBy stornoById stornoRequest replacedBy replacedById'.split(' ');
+      const values=name=>[...(guard.match(new RegExp(name+' constant text\\[\\] := array\\[([^\\]]+)\\]'))?.[1]||'').matchAll(/'(\w+)'/g)].map(m=>m[1]).sort().join(' ');
+      assert(values('marks')===keys.sort().join(' ') && values('fields')==='metadata paid_amount status updated_at updated_by',
+        'P1-10: exact row and metadata allowlists');
+      assert(guard.includes('to_jsonb(new) - fields is distinct from to_jsonb(old) - fields') &&
+        guard.includes("coalesce(new.metadata, '{}'::jsonb) - marks is distinct from coalesce(old.metadata, '{}'::jsonb) - marks then raise exception"),
+        'P1-10: reject changes outside both allowlists');
+      const cancellation=sql.match(/function public\.cancel_invoice\([^$]+security definer[^$]+\$\$(.*?)end \$\$;/i)?.[1]||'';
+      const update=cancellation.match(/update public\.invoices set (.*?) where id = o.id;/)?.[1]||'';
+      assert(/^metadata = md \|\| jsonb_build_object\(.*\), updated_at = at_ts$/.test(update) &&
+        [...update.matchAll(/'(\w+)',/g)].every(m=>keys.includes(m[1]) || m[1]==='storno') && update.includes("'stornoRequest'"),
+        'P1-10: security definer cancellation uses permitted marks');
+      const rollback=strip(read('supabase/rollback/issued-invoices.sql'));
+      assert(rollback.includes('drop trigger if exists wp_guard_issued_invoice on public.invoices; drop function if exists public.wp_guard_issued_invoice();'),
+        'P1-10: separate rollback removes trigger before function');
+    }
+  }
+  {
+    const tool=path.join(root,'tools/bump-version.js');
+    assert(fs.existsSync(tool),'P3-02: release tool exists');
+    if(fs.existsSync(tool)){
+      const bump=require(tool);
+      const sources=['index.html','sw.js','tests/run.js'].map(read);
+      const version=sources[0].match(/CUR='([\d.]+)'/)[1];
+      assert(bump(sources[2],version,'8.90.123').includes("run('?v=1.70.0&th="),'P3-02: stale invitation fixture remains historical');
+      for(const source of sources){
+        const versions=s=>[...s.replace("run('?v=1.70.0&th=","run('?th=").replaceAll('\\.','.').matchAll(/(?:CUR='|baymeister-v|[?]v=|version )(\d+\.\d+\.\d+)/g)].map(m=>m[1]);
+        const current=versions(source), next=versions(bump(source,version,'8.90.123'));
+        assert(current.length>1 && current.every(v=>v===version) && next.length===current.length && next.every(v=>v==='8.90.123'),
+          'P3-02: release references agree and bump together in memory');
+      }
+    }
+  }
+
   /* P0-08: restart against the same fake disk, including a failure AFTER put succeeds. */
   {
     const disk=require('./fakeindexeddb')(), key='baymeister_v1', photo='p'.repeat(30000);
