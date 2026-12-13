@@ -6,15 +6,14 @@
  * law forbids, so "no provider" means "locked", never "record unsigned".
  *
  * Rules built in:
- *  - every cash movement is one entry with a gapless running number;
+ *  - each reserved number ends in a receipt or documented abort;
  *  - an entry is never changed or removed; a mistake is undone by a
  *    counter-entry that names the entry it reverses;
  *  - every entry carries the TSE data returned by the provider;
  *  - the day is closed with a closing report (opening balance, movements,
  *    expected cash, counted cash, difference); closed entries stay closed.
  *
- * Pure code (no DOM, no globals, no storage): the app decides where the
- * book is stored. Nothing here is wired into the invoice screens yet.
+ * Legacy helpers support installations that have not yet applied 0015.
  */
 (function(W){
   var WP = W.WP = W.WP || {};
@@ -80,7 +79,7 @@
   // Is cash recording possible right now? {enabled, reason}
   function status(settings, provider){
     if(!settings || settings.cashMode!=='tse') return {enabled:false, reason:'cash_off'};
-    if(!provider || typeof provider.sign!=='function') return {enabled:false, reason:'tse_missing'};
+    if(!adapter(provider) && typeof provider?.sign!=='function') return {enabled:false, reason:'tse_missing'};
     return {enabled:true, reason:''};
   }
 
@@ -106,7 +105,7 @@
 
   // Signs the entry with the TSE and appends it. Rejects without a provider
   // or when the provider's answer is incomplete; then nothing is appended.
-  function record(book, d, provider){
+  function legacyRecord(book, d, provider){
     return Promise.resolve().then(function(){
       if(!provider || typeof provider.sign!=='function') throw err('TSE_REQUIRED','Keine TSE verbunden: Barbuchung nicht möglich');
       var entry=buildEntry(book, d);
@@ -199,7 +198,7 @@
   function verify(book){
     var p=[], prevAt='';
     (book.entries||[]).forEach(function(e,i){
-      if(e.seq!==i+1) p.push('Lücke oder doppelte Nummer bei Position '+(i+1)+' (Nr. '+e.seq+')');
+      if(book.server ? e.seq<=(book.entries[i-1]?.seq||0) : e.seq!==i+1) p.push('Lücke oder doppelte Nummer bei Position '+(i+1)+' (Nr. '+e.seq+')');
       if(!Object.prototype.hasOwnProperty.call(TYPES,e.type) || !(Math.abs(e.amount)>0) || (TYPES[e.type]>0)!==(e.amount>0)) p.push('Buchung Nr. '+e.seq+': Art und Betrag passen nicht');
       if(!e.tse || TSE_FIELDS.some(function(k){ return !e.tse[k]; })) p.push('Buchung Nr. '+e.seq+': TSE-Daten fehlen');
       if(e.at<prevAt) p.push('Buchung Nr. '+e.seq+': Zeitpunkt vor der vorherigen Buchung');
@@ -209,7 +208,7 @@
     var next=1;
     (book.closings||[]).forEach(function(c,i){
       if(c.number!==i+1) p.push('Abschluss Nr. '+c.number+': Nummer nicht fortlaufend');
-      if(c.fromSeq!==next || c.toSeq<c.fromSeq || c.toSeq>(book.entries||[]).length) p.push('Abschluss Nr. '+c.number+': Bereich der Buchungen stimmt nicht');
+      if(c.fromSeq!==next || c.toSeq<c.fromSeq || c.toSeq>lastSeq(book)) p.push('Abschluss Nr. '+c.number+': Bereich der Buchungen stimmt nicht');
       else if(r2(c.expected)!==balance(book, c.toSeq)) p.push('Abschluss Nr. '+c.number+': Bestand weicht von den Buchungen ab');
       next=c.toSeq+1;
     });
@@ -250,6 +249,10 @@
   }
 
   function failed(table,error,book){
+    if(error?.code==='42501' || error?.status===403){
+      book.updateRequired=true;
+      if(typeof toast==='function') toast('Direkte Kassenbuchung verweigert. Bitte App aktualisieren.');
+    }
     WP.Diagnostics?.record('sync',table,error,book.companyId);
     return false;
   }
@@ -337,14 +340,233 @@
     });
   }
 
-  WP.Cash={ pushCloud:pushCloud, pullCloud:pullCloud, sameEntry:sameEntry, sameClosing:sameClosing, parseAmount:parseAmount, TYPES:Object.keys(TYPES), newBook:newBook, status:status, buildEntry:buildEntry, record:record, counterEntryData:counterEntryData,
+  // Only an absent API permits legacy writes. A timeout is an unknown outcome.
+  function missing(e){
+    return ['PGRST202','PGRST205','42P01','42883'].includes(e?.code);
+  }
+  const confirmedLegacy=new WeakSet();
+  const legacyWarning='Server-Migration 0015 fehlt. Lokaler Altbetrieb ohne atomare Buchung.';
+  function warnLegacy(){
+    if(typeof toast==='function') toast(legacyWarning);
+  }
+  function adapter(p){
+    return !!(p?.name && ['begin','finish','status','abort'].every(k=>typeof p[k]==='function'));
+  }
+  function businessDate(instant=new Date()){
+    return new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'}).format(instant);
+  }
+  async function persist(){
+    if(typeof save==='function' && await save(true)===false) throw Error('Speichern fehlgeschlagen. Kasse abgleichen.');
+  }
+  async function rpc(name,args){
+    const res=await W.supabaseClient.rpc(name,args);
+    if(res?.error) throw res.error;
+    if(!res?.data) throw Error('Serverantwort fehlt. Kasse abgleichen.');
+    return res.data;
+  }
+  function pendingArgs(op){
+    return {p_company:op.company_id,p_register:op.register_id,p_kind:op.kind,p_amount:Math.abs(op.amount),
+      p_invoice:op.invoice_id,p_idempotency_key:op.idempotency_key,p_note:op.note,p_reverses:op.reverses};
+  }
+  function forget(book,item){
+    book.pending=book.pending.filter(x=>x.args.p_idempotency_key!==item.args.p_idempotency_key);
+  }
+  function rememberReceipt(book,item,receipt){
+    if(!receipt?.operationId || receipt.companyId!==book.companyId || receipt.registerId!==book.registerId)
+      throw Error('Falscher Kassenbeleg');
+    if(!book.entries.some(x=>x.operationId===receipt.operationId))
+      book.entries.push(receipt);
+    book.entries.sort((a,b)=>a.seq-b.seq);
+    if(receipt.payment && typeof db!=='undefined'){
+      const inv=db.invoices.find(x=>x.companyId===book.companyId && x.cloudId===receipt.invoiceId);
+      if(inv){
+        inv.payments=WP.Payments.combine(WP.Payments.history(inv),[receipt.payment]);
+        inv.paymentLedger=true;
+        WP.Payments.apply(inv);
+      }
+    }
+    forget(book,item);
+    return receipt;
+  }
+  const running=new Set();
+  // Never start a second fiscal transaction after an uncertain result, even after reload.
+  async function resolve(book,item,provider,mode,reason){
+    const key=item.args.p_idempotency_key;
+    if(running.has(key)) throw Error('Buchung läuft noch.');
+    running.add(key);
+    try{
+      const op=await rpc('wp_cash_begin',item.args);
+      item.op=op;
+      if(op.state==='finished') return rememberReceipt(book,item,op.receipt);
+      if(op.state==='aborted'){ forget(book,item); throw Error('Reservierung abgebrochen'); }
+      if(mode==='start' && !op.fresh) mode='reconcile';
+      if(op.state!=='reserved' || op.company_id!==book.companyId || op.register_id!==book.registerId)
+        throw Error('Reservierung prüfen');
+      await persist();
+      if(mode==='abort'){
+        if(!reason?.trim() || item.evidence || !adapter(provider)) throw Error('Abbruch nicht möglich.');
+        const status=await provider.status(op);
+        if(status?.state!=='aborted' && status?.state!=='not_started'){
+          if(status?.state!=='started' || (await provider.abort(op))?.state!=='aborted')
+            throw Error('TSE-Abbruch nicht bestätigt.');
+        }
+        await rpc('wp_cash_abort',{p_operation:op.id,p_reason:reason});
+        forget(book,item);
+        return;
+      }
+      if(!item.evidence){
+        let response;
+        if(mode==='reconcile'){
+          if(!adapter(provider)) throw Error('TSE-Status beim Anbieter prüfen. Nicht erneut buchen.');
+          response=await provider.status(op);
+        }else if(adapter(provider)){
+          await provider.begin(op);
+          response=await provider.finish(op);
+        }else{
+          const tx=await provider.sign({...op,type:op.kind,at:op.created_at,invoiceNumber:op.invoice_number});
+          response={provider:provider.name,processType:op.kind,state:'finished',...tx};
+          for(const k of ['start','finish']){
+            if(typeof response[k]==='number'){
+              const epoch=response[k];
+              response[k]=new Date(epoch<1e12?epoch*1000:epoch).toISOString();
+            }
+          }
+        }
+        const txs=response?.transactions || (Array.isArray(response)?response:[response]);
+        if(!txs.length || txs.some(t=>t?.state!=='finished' || !t.signature))
+          throw Error('TSE-Status unklar. Reservierung abgleichen.');
+        item.evidence=txs;
+        await persist();
+      }
+      const receipt=await rpc('wp_cash_finish',{p_operation:op.id,p_tse:item.evidence});
+      return rememberReceipt(book,item,receipt);
+    }finally{
+      running.delete(key);
+      await persist();
+    }
+  }
+  async function record(book,d,provider){
+    if(!adapter(provider) && typeof provider?.sign!=='function') throw err('TSE_REQUIRED','Keine TSE verbunden');
+    const sb=W.supabaseClient;
+    const legacy=()=>legacyRecord(book,d,adapter(provider)?{name:provider.name,sign:async op=>{
+      await provider.begin(op);
+      const result=await provider.finish(op);
+      return result?.transactions?.[0]||result;
+    }}:provider);
+    if(!sb && !book.server && !d.requireServer) return legacy();
+    if(!sb) throw Error('Server nicht erreichbar');
+    if(!book.registerId && !book.server){
+      const available=await discover(sb,book);
+      if(available) book=selected(book);
+      else if(d.requireServer) throw Error('Server-Kasse erforderlich.');
+      else return legacy();
+    }
+    if(!book.registerId || book.info?.valid_to) throw Error('Aktive Kasse auswählen.');
+    if(!provider.name) throw Error('Name des TSE-Anbieters fehlt.');
+    if(d.invoiceId && !d.cloudId && !d.reverses) throw Error('Rechnung zuerst synchronisieren.');
+    book.pending ||= [];
+    const key=d.idempotencyKey || W.crypto.randomUUID();
+    const previous=book.pending.find(x=>x.args.p_idempotency_key===key);
+    const args={p_company:book.companyId,p_register:book.registerId,p_kind:d.type,p_amount:d.amount,
+      p_invoice:d.cloudId||(d.reverses && d.invoiceId)||null,p_idempotency_key:key,p_note:d.note||'',p_reverses:d.reverses||0};
+    if(previous){
+      if(JSON.stringify(previous.args)!==JSON.stringify(args)) throw Error('Idempotenzkonflikt');
+      return resolve(book,previous,provider,'reconcile');
+    }
+    if(book.pending.length && !d.idempotencyKey) throw Error('Offene Reservierung zuerst abgleichen.');
+    const item={args};
+    book.pending.push(item);
+    try{
+      await persist();
+      return await resolve(book,item,provider,'start');
+    }catch(e){
+      if(!item.op && (missing(e) || ['P0001','23505','42501','23514'].includes(e.code))){
+        forget(book,item);
+        await persist();
+        if(missing(e)) throw Error('Server-RPC fehlt. Bitte Migration 0015 prüfen.');
+      }
+      if(book.pending.includes(item)) throw Error('Buchung unklar. Im Kassenbuch abgleichen, nicht erneut buchen.');
+      throw e;
+    }
+  }
+  async function closeRegister(book,date,counted){
+    if(!Number.isFinite(counted) || counted<0) throw Error('Zählbestand fehlt');
+    const report=await rpc('wp_cash_close',{p_company:book.companyId,p_register:book.registerId,p_business_date:date,p_counted:counted});
+    if(!book.closings.some(c=>c.number===report.number)) book.closings.push(report);
+    await persist();
+    return report;
+  }
+  function selected(root){
+    return root.registers?.['id:'+root.activeRegister] || root;
+  }
+  async function discover(sb,root){
+    const res=sb?.rpc?await cashPages(sb.from('cash_registers').select('*').eq('company_id',root.companyId).order('valid_from')):{error:{code:'PGRST202'}};
+    if(missing(res?.error) && !root.server){
+      if(!confirmedLegacy.has(root)) warnLegacy();
+      confirmedLegacy.add(root);
+      root.legacy=true;
+      return false;
+    }
+    if(!res?.data) throw res?.error || Error('Kassenregister nicht verfügbar');
+    confirmedLegacy.delete(root);
+    root.server=true;
+    root.legacy=false;
+    root.registers ||= {};
+    root.options=res.data.filter(r=>!r.valid_to);
+    for(const r of res.data){
+      const b=root.registers['id:'+r.register_id] ||= {...newBook(root.companyId),server:true,registerId:r.register_id,pending:[]};
+      b.info=r;
+    }
+    root.sync ||= {entries:0,closings:0};
+    if(root.activeRegister===undefined && root.options.length===1) root.activeRegister=root.options[0].register_id;
+    return true;
+  }
+  async function refresh(sb,root){
+    if(!await discover(sb,root)) return pullCloud(sb,root);
+    const legacy=await cashPages(sb.from('cash_entries').select('*').eq('company_id',root.companyId).eq('register_id','legacy').order('seq'));
+    if(!legacy?.data) throw legacy?.error || Error('Altbestand fehlt');
+    for(const row of legacy.data){
+      if(row.seq===root.entries.length+1) root.entries.push(entryOf(row));
+      else if(!sameEntry(root.entries[row.seq-1],entryOf(row))){ root.conflict={seq:row.seq}; break; }
+      root.sync.entries=row.seq;
+    }
+    const result=await cashPages(sb.from('cash_operations').select('*').eq('company_id',root.companyId).order('register_id').order('seq'));
+    const reports=await cashPages(sb.from('cash_closings').select('*').eq('company_id',root.companyId).order('register_id').order('number'));
+    if(!result?.data || !reports?.data) throw result?.error || reports?.error || Error('Abruf fehlgeschlagen');
+    for(const c of reports.data.filter(c=>c.register_id==='legacy')){
+      if(c.number===root.closings.length+1) root.closings.push(c.report);
+      else if(!sameClosing(root.closings[c.number-1],c.report)){ root.conflict={closing:c.number}; break; }
+      root.sync.closings=c.number;
+    }
+    for(const op of result.data){
+      const b=root.registers['id:'+op.register_id];
+      if(!b) continue;
+      const item=b.pending.find(x=>x.args.p_idempotency_key===op.idempotency_key);
+      if(op.state==='reserved'){
+        if(!item && !b.entries.some(e=>e.operationId===op.id)) b.pending.push({op,args:pendingArgs(op)});
+      }else{
+        if(item && op.receipt) rememberReceipt(b,item,op.receipt);
+        else if(item) forget(b,item);
+        if(op.receipt && !b.entries.some(e=>e.operationId===op.id)) b.entries.push(op.receipt);
+        if(op.state==='aborted') (b.aborted ||= {})[op.seq]=op.abort_reason;
+      }
+    }
+    for(const b of Object.values(root.registers)){
+      b.entries.sort((a,b)=>a.seq-b.seq);
+      b.closings=reports.data.filter(c=>c.register_id===b.registerId).map(c=>c.report);
+    }
+    return true;
+  }
+
+  function receiptText(entry){ return JSON.stringify(entry,null,2); }
+  WP.Cash={ missing,warnLegacy,businessDate,resolve,closeRegister,refresh,receiptText, pushCloud:pushCloud, pullCloud:pullCloud, sameEntry:sameEntry, sameClosing:sameClosing, parseAmount:parseAmount, TYPES:Object.keys(TYPES), newBook:newBook, status:status, buildEntry:buildEntry, record:record, counterEntryData:counterEntryData,
             balance:balance, buildClosing:buildClosing, autoClose:autoClose, localCutoff:localCutoff, verify:verify, receiptLines:receiptLines, closedUpTo:closedUpTo, lastSeq:lastSeq };
 
   /* ---------------- glue to the app (browser only) ---------------- */
   if(typeof document==='undefined') return;
   var C=WP.Cash;
 
-  W.cashBook=function(){
+  function rootBook(){
     try{
       var cid=session && session.company && session.company.id; if(!cid) return null;
       db.cashBooks=db.cashBooks||{};
@@ -353,7 +575,8 @@
       return b;
     }catch(e){ return null; }
   };
-  // A TSE adapter registers itself as WP.CashTse = {name, sign(entry) -> Promise<tse data>}.
+  W.cashBook=function(){ const root=rootBook(); return root?selected(root):null; };
+  // Fiscal adapters implement begin, finish, status and abort, or legacy sign.
   W.cashStatus=function(){ return C.status(typeof workshop==='function'?workshop():{}, WP.CashTse||null); };
 
   // Staff without the cash book (mechanic, warehouse) never close, push or pull it on their device.
@@ -363,18 +586,25 @@
   W.cashPushCloud=async function(){
     if(!cashWriteAllowed()) return false;
     var b=W.cashBook(); if(!W.supabaseClient || !b || (typeof navigator!=='undefined' && navigator.onLine===false)) return false;
+    if(b.server || !confirmedLegacy.has(b)) return false;
     var ok=await C.pushCloud(W.supabaseClient, b); save(); return ok;
   };
   W.cashPullCloud=async function(){
     if(!cashAllowed()) return false;
     var b=W.cashBook(); if(!W.supabaseClient || !b || (typeof navigator!=='undefined' && navigator.onLine===false)) return false;
-    var ok=await C.pullCloud(W.supabaseClient, b); save(); return ok;
+    const root=rootBook();
+    try{
+      const ok=await refresh(W.supabaseClient,root);
+      save();
+      if(session?.page==='cashbook') cashPage();
+      return ok;
+    }catch(e){ return failed('cash_entries',e,b); }
   };
 
   // 23:00 closing: checked every minute while the app is open and once at start.
   W.cashAutoClose=function(){
     if(!cashWriteAllowed()) return [];
-    var b=W.cashBook(); if(!b || !b.entries.length) return [];
+    var b=W.cashBook(); if(!b || b.server || (W.supabaseClient && !confirmedLegacy.has(b)) || !b.entries.length) return [];
     var tz=(typeof workshop==='function' && workshop().cashTimeZone) || 'Europe/Berlin';
     var made=[]; try{ made=C.autoClose(b, new Date().toISOString(), {timeZone:tz}); }catch(e){ made=[]; }
     if(made.length){
@@ -393,29 +623,92 @@
   var TYPE_DE={opening:'Anfangsbestand', sale:'Barverkauf', deposit:'Einlage', refund:'Erstattung', withdrawal:'Entnahme'};
   function eur(n){ return (typeof money==='function') ? money(n) : Number(n).toFixed(2)+' €'; }
   function when(iso){ try{ return new Date(iso).toLocaleString('de-DE',{dateStyle:'short', timeStyle:'short'}); }catch(e){ return iso; } }
+  function controls(root,b){
+    if(!root.server) return '<button id="cashRefresh">Aktualisieren</button>'+(root.legacy?'<p role="alert">'+legacyWarning+'</p>':'');
+    const options=Object.values(root.registers).map(x=>'<option value="'+esc(x.registerId)+'"'+(x===b?' selected':'')+'>'+
+      esc(x.info.name+' · '+x.info.location+' · '+x.info.serial+(x.info.valid_to?' (Archiv)':''))+'</option>');
+    return '<label>Kasse <select id="cashRegister"><option value="">Bitte wählen</option>'+options.join('')+'</select></label>'+
+      '<button id="cashRefresh">Aktualisieren</button>'+
+      (root.conflict || root.entries.length>root.sync.entries || root.closings.length>root.sync.closings?
+        '<p role="alert">Nicht synchronisierter Altbestand. Bitte App aktualisieren und Altbestand prüfen.</p>':'')+
+      (b.pending||[]).map((item,i)=>'<p>Reserviert · '+esc(item.op?.seq||'?')+' · '+eur(item.args.p_amount)+
+        (cashWriteAllowed()?'<button data-resolve="'+i+'">Abgleichen</button><button data-abort="'+i+'">Abbruch prüfen</button>':'')+'</p>').join('')+
+      Object.entries(b.aborted||{}).map(([seq,reason])=>'<p>Abbruch Nr. '+esc(seq)+' · '+esc(reason)+'</p>').join('');
+  }
+  function bindControls(root,b,el){
+    const select=document.getElementById('cashRegister');
+    if(select) select.onchange=()=>{ root.activeRegister=select.value; save(true); cashPage(); };
+    const refreshBtn=document.getElementById('cashRefresh');
+    if(refreshBtn) refreshBtn.onclick=async()=>{ await W.cashPullCloud(); cashPage(); };
+    el.querySelectorAll('[data-resolve],[data-abort]').forEach(btn=>btn.onclick=async()=>{
+      if(!cashWriteAllowed()) return;
+      const abort=btn.dataset.abort!==undefined;
+      const reason=abort?W.prompt('Grund des Abbruchs'):'';
+      if(abort && !reason?.trim()) return;
+      try{ await resolve(b,b.pending[btn.dataset.abort??btn.dataset.resolve],WP.CashTse,abort?'abort':'reconcile',reason); }
+      catch(e){ toast(e.message); }
+      cashPage();
+    });
+    el.querySelectorAll('[data-correct]').forEach(btn=>btn.onclick=async()=>{
+      if(!cashWriteAllowed() || !W.cashStatus().enabled) return;
+      const reason=W.prompt('Grund der Gegenbuchung');
+      if(!reason?.trim()) return;
+      try{
+        const data=C.counterEntryData(b,Number(btn.dataset.correct),new Date().toISOString(),session.user.name);
+        data.note+=' · '+reason.trim();
+        await C.record(b,data,WP.CashTse);
+        cashPage();
+      }catch(e){ toast(e.message); }
+    });
+    el.querySelectorAll('[data-receipt]').forEach(btn=>btn.onclick=()=>{
+      const entry=b.entries.find(e=>e.seq===Number(btn.dataset.receipt));
+      const popup=W.open('','_blank');
+      if(!popup) return toast('Druckfenster freigeben');
+      const pre=popup.document.createElement('pre');
+      pre.style.whiteSpace='pre-wrap';
+      pre.textContent='Kassenbeleg · Kopie\n'+receiptText(entry);
+      popup.document.body.appendChild(pre);
+      popup.print();
+    });
+  }
   function cashPage(){
     var b=W.cashBook(), st=W.cashStatus(), el=document.getElementById('content'); if(!el) return;
     if(!b){ el.innerHTML=head('Kassenbuch'); return; }
-    var open=b.entries.length-C.closedUpTo(b), problems=C.verify(b);
+    const root=rootBook(), unclosed=b.entries.filter(e=>e.seq>C.closedUpTo(b));
+    const open=unclosed.length, problems=C.verify(b);
+    if(b.updateRequired) problems.push('Bitte App aktualisieren.');
     var lock = st.enabled ? '' : '<div class="card" style="border-left:4px solid #c62828;padding:12px;margin:0 0 12px"><b>Bargeld ist gesperrt.</b> '+
       (st.reason==='tse_missing' ? 'Es ist keine zertifizierte TSE verbunden. Ohne TSE wird keine Barbuchung angenommen.' : 'Das Kassenbuch ist für diese Werkstatt nicht eingeschaltet.')+'</div>';
     var warn = (problems.length||b.conflict) ? '<div class="card" style="border-left:4px solid #c62828;padding:12px;margin:0 0 12px"><b>Prüfung des Kassenbuchs:</b><br>'+
       problems.concat(b.conflict?['Zwei Geräte haben unterschiedliche Buchungen unter derselben Nummer ('+(b.conflict.seq||('Abschluss '+b.conflict.closing))+'). Nichts wurde überschrieben; neue Buchungen sind gesperrt, bis dies geklärt ist.']:[]).map(esc).join('<br>')+'</div>' : '';
-    var entries=b.entries.slice(-200).reverse().map(function(e){
-      return [String(e.seq), esc(when(e.at)), esc(TYPE_DE[e.type]||e.type)+(e.reverses?' (Storno von Nr. '+e.reverses+')':''), eur(e.amount), esc(e.invoiceNumber||e.note||''), esc(e.user||''), esc((e.tse&&e.tse.txNumber)||'')];
+    const reversed=new Set(b.entries.map(e=>e.reverses));
+    var entries=b.entries.slice().reverse().map(function(e){
+      return [String(e.seq), esc(when(e.at)), esc(TYPE_DE[e.type]||e.type)+(e.reverses?' (Storno von Nr. '+e.reverses+')':''), eur(e.amount), esc(e.invoiceNumber||e.note||''), esc(e.user||''), esc((e.tse&&e.tse.txNumber)||'')+' <button data-receipt="'+Number(e.seq)+'">Nachdruck</button>'+
+        (e.operationId && st.enabled && cashWriteAllowed() && !e.reverses && !reversed.has(e.seq)?
+          '<button data-correct="'+Number(e.seq)+'">Gegenbuchung</button>':'')];
     });
     var closings=b.closings.slice(-60).reverse().map(function(c){
       return [String(c.number)+(c.auto?' · automatisch':''), esc(when(c.at)), c.fromSeq+'–'+c.toSeq, eur(c.openingBalance), eur(c.expected), c.counted===null?'nicht gezählt':eur(c.counted), c.difference===null?'—':eur(c.difference)];
     });
     el.innerHTML=head('Kassenbuch', !cashWriteAllowed()?'':'<div class="toolbar"><input id="cashCounted" inputmode="decimal" placeholder="Gezählter Bestand in €" style="max-width:190px"><button class="btn primary" id="cashClose"'+(open>0?'':' disabled')+'>Tagesabschluss</button></div>')+
-      lock+warn+
-      '<div class="card" style="padding:12px;margin:0 0 12px">Kassenbestand laut Buch: <b>'+eur(C.balance(b))+'</b> · offene Buchungen seit dem letzten Abschluss: <b>'+open+'</b> · Der Abschluss erfolgt täglich um 23:00 Uhr automatisch (ohne gezählten Bestand), auch ohne Internet, sobald die App geöffnet ist.</div>'+
+      controls(root,b)+lock+warn+
+      '<div class="card" style="padding:12px;margin:0 0 12px">Kassenbestand laut Buch: <b>'+eur(C.balance(b))+'</b> · offene Buchungen seit dem letzten Abschluss: <b>'+open+'</b> · '+(b.server?'Gezählter Serverabschluss · '+esc(unclosed[0]?.businessDate||'—'):'Altbetrieb · Automatischer Abschluss 23:00 Uhr')+'</div>'+
       '<h3>Tagesabschlüsse</h3>'+table(['Nr.','Zeitpunkt','Buchungen','Anfangsbestand','Soll','Gezählt','Differenz'], closings)+
       '<h3>Buchungen</h3>'+table(['Nr.','Zeitpunkt','Art','Betrag','Beleg / Text','Benutzer','TSE-Transaktion'], entries);
+    bindControls(root,b,el);
     var btn=document.getElementById('cashClose');
-    if(btn) btn.onclick=function(){
+    if(btn) btn.onclick=async function(){
       var v=document.getElementById('cashCounted').value;
       try{
+        if(b.server){
+          const parsed=parseAmount(v);
+          if(!parsed.ok || !v.trim() || !b.registerId) throw Error('Bitte Kasse und Zählbestand prüfen.');
+          const report=await closeRegister(b,unclosed[0].businessDate,parsed.value);
+          await W.cashPullCloud();
+          toast('Differenz '+eur(report.difference));
+          return;
+        }
+        if(W.supabaseClient && !confirmedLegacy.has(b)) throw Error('Zuerst Kassenregister abrufen.');
         var c=C.buildClosing(b, {counted:v, at:new Date().toISOString(), user:(session.user&&session.user.name)||''});
         save(true); if(typeof audit==='function') audit('cash.close', String(c.number)); W.cashPushCloud(); cashPage();
         if(typeof toast==='function') toast('Tagesabschluss Nr. '+c.number+' · Differenz '+eur(c.difference));

@@ -66,8 +66,8 @@
     }).sort(function(a,b){ return a.date.localeCompare(b.date); });
   }
   function cashRows(book, p){
-    return ((book&&book.entries)||[]).filter(function(e){ return inPeriod(e.at, p); }).map(function(e){
-      return {seq:e.seq, date:String(e.at).slice(0,10), time:String(e.at).slice(11,16), type:e.type, amount:r2(e.amount), invoice:e.invoiceNumber||'', text:e.note||'', reverses:e.reverses||0};
+    return ((book&&book.entries)||[]).filter(function(e){ return inPeriod(e.businessDate||e.at, p); }).map(function(e){
+      return {seq:e.registerId?e.registerId+" / "+e.seq:e.seq, date:String(e.businessDate||e.at).slice(0,10), time:String(e.at).slice(11,16), type:e.type, amount:r2(e.amount), invoice:e.invoiceNumber||'', text:e.note||'', reverses:e.reverses||0};
     });
   }
   function sum(rows, k){ return r2((rows||[]).reduce(function(a,x){ return a+Number(x[k]||0); },0)); }
@@ -243,6 +243,8 @@
   function collect(key){
     var p=T.period(key), cid=session.company.id;
     var book=(typeof cashBook==='function')?cashBook():null;
+    const root=db.cashBooks?.[cid];
+    if(root?.server) book={entries:[...root.entries,...Object.values(root.registers).flatMap(b=>b.entries)]};
     var prof=(typeof workshop==='function')?workshop():{};
     var wi=Object.assign({}, (typeof workshopInfo==='function')?workshopInfo():{}, {taxLegalForm:prof.taxLegalForm||'', taxVaPeriod:prof.taxVaPeriod||'', taxMethod:prof.taxMethod||''});
     var d={period:p, createdAt:new Date().toISOString(), workshop:wi,

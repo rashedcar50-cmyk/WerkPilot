@@ -965,10 +965,15 @@ function paymentModal(iid){
  const cash=roleCan('cashbook') && window.cashStatus?.().enabled;
  const edit=canEdit() && (balance.openAmount>0 || balance.paidAmount>0);
  const methods=[['bank',t('payBank')],['card',t('payCard')]];
- if(cash) methods.push(['cash',t('payCash')]);
+ if(cash){
+   const book=window.cashBook();
+   const label=book?.info ? ' · '+book.info.name+' / '+book.info.serial : '';
+   methods.push(['cash',t('payCash')+label]);
+ }
  const method=methods.some(m=>m[0]===inv.payment)?inv.payment:'';
  const history=records.map(p=>[esc(p.date),esc(payLabel(p.method)),money(p.amount),esc(p.note||'')]);
- const summary=`<p>${t('paid')} · ${money(balance.paidAmount)} &nbsp; ${L('Offen','المتبقي')} · ${money(balance.openAmount)}</p>`+
+ const review=[...records.filter(p=>p.conflict),...(inv.paymentReview||[])];
+ const summary=(review.length?'<p role="alert">Zahlungskonflikt prüfen · '+review.map(p=>esc(p.date)+' '+money(p.amount)+' '+esc(p.method)).join(' / ')+'</p>':'')+`<p>${t('paid')} · ${money(balance.paidAmount)} &nbsp; ${L('Offen','المتبقي')} · ${money(balance.openAmount)}</p>`+
    (records.length?table([t('date'),t('payment'),L('Betrag','المبلغ'),L('Notiz','ملاحظة')],history):'');
  if(!edit) return modal(label,summary);
  modal(label+' · '+esc(inv.number),summary+`<div class="form-grid">
@@ -976,7 +981,7 @@ function paymentModal(iid){
    ${balance.openAmount>0?`<option value="1">${L('Zahlung','دفعة')}</option>`:''}
    ${balance.paidAmount>0?`<option value="-1">${L('Erstattung','استرداد')}</option>`:''}</select></div>
    <div class="field"><label>${L('Betrag EUR','المبلغ باليورو')}</label><input id="pmAmount" inputmode="decimal" value="${balance.openAmount||balance.paidAmount}"></div>
-   <div class="field"><label>${t('date')}</label><input id="pmDate" type="date" max="${todayISO()}" value="${todayISO()}"></div>
+   <div class="field"><label>${t('date')}</label><input id="pmDate" type="date" max="${P.today()}" value="${P.today()}"></div>
    <div class="field"><label>${t('payment')}</label><select id="pmMethod"><option value="" disabled ${method?'':'selected'}>—</option>${methods.map(([key,text])=>`<option value="${key}" ${key===method?'selected':''}>${esc(text)}</option>`).join('')}</select></div>
    <div class="field full"><label>${L('Notiz','ملاحظة')}</label><input id="pmNote" maxlength="500"></div>
    ${cash?'':`<p class="hint">${L('Barbuchungen erfordern eine aktive TSE.','الدفع النقدي يتطلب TSE مفعّلاً.')}</p>`}
@@ -989,6 +994,7 @@ function paymentModal(iid){
    const saved=await save(true);
    closeModal(); render();
    if(!saved || session?.company?.id!==updated.companyId) return;
+   if(updated.paymentLedger) return;
    if(method==='cash') window.cashPushCloud();
    await upsertInvoiceCloud(updated);
  });

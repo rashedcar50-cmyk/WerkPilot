@@ -692,6 +692,13 @@ async function loadInvoicesFromCloud(pass){
         createdBy:r.created_by||'', updatedBy:r.updated_by||''
       });
       if(Array.isArray(meta.payments)) invoice.payments=meta.payments;
+      if(r.payment_ledger && invoice.number && invoice.lifecycle!=='draft'){
+        invoice.paymentLedger=true;
+        invoice.payments=window.WP.Payments.history(invoice);
+        const requests=db.settings.paymentRequests;
+        const key=JSON.stringify([invoice.companyId,invoice.cloudId]);
+        if(requests?.[key] && invoice.payments.some(p=>p.id===requests[key].id)) delete requests[key];
+      }
       return window.WP.Payments.apply(invoice);
     }));
     linkRepairInvoices();
