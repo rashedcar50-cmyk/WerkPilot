@@ -109,6 +109,8 @@ module.exports = async (assert, root) => {
       assert(imp.includes('inv,') === false && imp.includes("p.inv && (db.invoices||[]).find(x=>x.id===p.inv && x.companyId===session.company.id && x.lifecycle==='draft')") && imp.includes('target.lines=(target.lines||[]).concat(lines)'),
         'X36b: a cart carrying an invoice id is added to that draft only (same company, still a draft)');
     }
+    // X37: payment method of a new invoice or draft defaults to cash
+    assert(src.includes("existing.payment!=='open'&&existing.payment)||'cash')===v"), 'X37: a new invoice (or a draft still on open) starts with cash; the owner can change it');
     // X34: the preview button shows the invoice without saving anything
     assert(src.includes("id='mpreview'") && src.includes('window.__invPreview=true') &&
       src.indexOf('if(previewMode){ showInvoiceDraftPreview') > 0 &&
