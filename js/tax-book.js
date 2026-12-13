@@ -18,7 +18,15 @@
     if((m=key.match(/^(\d{4})$/))) return {key:key, kind:'year', from:key+'-01-01', to:key+'-12-31', label:'Jahr '+key};
     return null;
   }
-  function inPeriod(date, p){ var d=String(date||'').slice(0,10); return !!p && d>=p.from && d<=p.to; }
+  const berlin=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  function localStamp(value){
+    // SQL dates and older offset-free local times are already calendar values.
+    if(/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$/.test(value)) return value;
+    const instant=new Date(value||'');
+    return Number.isFinite(+instant)?berlin.format(instant):'';
+  }
+  function businessDay(value){ return localStamp(value).slice(0,10); }
+  function inPeriod(date, p){ var d=businessDay(date); return !!p && d>=p.from && d<=p.to; }
   function recentPeriods(todayIso){
     var y=+todayIso.slice(0,4), mo=+todayIso.slice(5,7), out={month:[],quarter:[],year:[]};
     for(var i=0;i<18;i++){ var d=new Date(Date.UTC(y,mo-1-i,1)); out.month.push(d.getUTCFullYear()+'-'+pad(d.getUTCMonth()+1)); }
@@ -45,7 +53,7 @@
         total=Number(x.total||0); var rate=Number(x.tax==null?19:x.tax);
         net=r2(total/(1+rate/100)); vat=r2(total-net); if(rate===19){ vat19=vat; net19=net; } else if(rate===7){ vat7=vat; net7=net; } else if(rate===0) net0=net;
       }
-      return {id:x.id, date:String(x.date||'').slice(0,10), service:String(x.serviceDate||x.date||'').slice(0,10), number:x.number||'', type:x.type||'', customer:customerName?customerName(x):'',
+      return {id:x.id, date:businessDay(x.date), service:businessDay(x.serviceDate||x.date), number:x.number||'', type:x.type||'', customer:customerName?customerName(x):'',
         net:r2(net), net0:net0, vat0:0, net19:r2(net19), net7:r2(net7), vat19:r2(vat19), vat7:r2(vat7), vat:r2(vat), total:r2(total), payment:x.payment||'', paid:WP.Payments?WP.Payments.balance(x,total).paid:!!x.paid||['cash','card'].indexOf(x.payment)>=0,
         storno:x.status==='storno'||!!x.stornoOf, stornoOf:x.stornoOfNumber||''};
     }).sort(function(a,b){ return (a.date+a.number).localeCompare(b.date+b.number); });
@@ -54,20 +62,20 @@
     return (purchases||[]).filter(function(x){ return !x.original?.review && !x.original?.void && inPeriod(x.date, p); }).map(function(x){
       var total=Number(x.total_amount || (Number(x.qty||0)*Number(x.price||0)) || 0), vat=Number(x.tax_amount||0);
       var net=vat?r2(total-vat):Number(x.subtotal||total);
-      return {id:x.id, date:String(x.date||'').slice(0,10), supplier:x.supplier||'', number:x.invoice_number||'', net:r2(net), vat:r2(vat), total:r2(total),
-        vatKnown:vat!==0||x.taxRate===0, status:x.payment_status||'', receipt:x.receipt_url||''};
+      return {id:x.id, date:businessDay(x.date), supplier:x.supplier||'', number:x.invoice_number||'', net:r2(net), vat:r2(vat), total:r2(total),
+        vatKnown:vat!==0||x.taxRate===0, status:x.payment_status||'', receipt:x.receipt_url||x.original?.ref||''};
     }).sort(function(a,b){ return (a.date+a.number).localeCompare(b.date+b.number); });
   }
   function expenseRows(expenses, p){
     return (expenses||[]).filter(function(x){ return inPeriod(x.date, p); }).map(function(x){
       var total=Number(x.total_amount||x.amount||0), vat=Number(x.tax_amount||0), net=x.net_amount!==undefined&&x.net_amount!==''?Number(x.net_amount):r2(total-vat);
-      return {id:x.id, date:String(x.date||'').slice(0,10), supplier:x.supplier_name||'', number:x.receipt_number||'', text:x.note||'', category:x.category||'',
-        net:r2(net), vat:r2(vat), total:r2(total), vatKnown:vat>0||x.taxRate===0, payment:x.payment_method||'', receipt:x.receipt_url||''};
+      return {id:x.id, date:businessDay(x.date), supplier:x.supplier_name||'', number:x.receipt_number||'', text:x.note||'', category:x.category||'',
+        net:r2(net), vat:r2(vat), total:r2(total), vatKnown:vat>0||x.taxRate===0, payment:x.payment_method||'', receipt:x.receipt_url||x.original?.ref||''};
     }).sort(function(a,b){ return a.date.localeCompare(b.date); });
   }
   function cashRows(book, p){
-    return ((book&&book.entries)||[]).filter(function(e){ return inPeriod(e.businessDate||e.at, p); }).map(function(e){
-      return {seq:e.registerId?e.registerId+" / "+e.seq:e.seq, date:String(e.businessDate||e.at).slice(0,10), time:String(e.at).slice(11,16), type:e.type, amount:r2(e.amount), invoice:e.invoiceNumber||'', text:e.note||'', reverses:e.reverses||0};
+    return ((book&&book.entries)||[]).filter(function(e){ return inPeriod(e.business_date||e.businessDate||e.at, p); }).map(function(e){
+      return {seq:e.registerId?e.registerId+" / "+e.seq:e.seq, date:businessDay(e.business_date||e.businessDate||e.at), time:localStamp(e.at).slice(11,16), type:e.type, amount:r2(e.amount), invoice:e.invoiceNumber||'', text:e.note||'', reverses:e.reverses||0};
     });
   }
   function sum(rows, k){ return r2((rows||[]).reduce(function(a,x){ return a+Number(x[k]||0); },0)); }
@@ -165,6 +173,7 @@
     var crc=0xFFFFFFFF; for(var i=0;i<u8.length;i++) crc=CRC[(crc^u8[i])&0xFF]^(crc>>>8); return (crc^0xFFFFFFFF)>>>0; }
   function utf8(s){ return new TextEncoder().encode(String(s)); }
   function zip(files, when){
+    if(files.length>=65535) throw Error('ZIP32: Zu viele Dateien. Kürzeren Zeitraum wählen.');
     var d=when||new Date(), time=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1), date=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate();
     var parts=[], central=[], offset=0;
     var u16=function(n){ return [n&255,(n>>>8)&255]; }, u32=function(n){ return [n&255,(n>>>8)&255,(n>>>16)&255,(n>>>24)&255]; };
@@ -180,6 +189,7 @@
       var h=[].concat(u32(0x02014b50),u16(20),u16(20),u16(0x0800),u16(0),u16(time),u16(date),u32(c.crc),u32(c.size),u32(c.size),u16(c.name.length),u16(0),u16(0),u16(0),u16(0),u32(0),u32(c.offset));
       parts.push(new Uint8Array(h), c.name); cdSize+=h.length+c.name.length;
     });
+    if(cdStart+cdSize+22>=0xffffffff) throw Error('ZIP32: Paket zu groß. Kürzeren Zeitraum wählen.');
     parts.push(new Uint8Array([].concat(u32(0x06054b50),u16(0),u16(0),u16(central.length),u16(central.length),u32(cdSize),u32(cdStart),u16(0))));
     var total=parts.reduce(function(a,p){ return a+p.length; },0), out=new Uint8Array(total), pos=0;
     parts.forEach(function(p){ out.set(p,pos); pos+=p.length; });
@@ -198,7 +208,7 @@
     var s=d.summary, p=d.period, w=d.workshop||{}, typ={opening:'Anfangsbestand',sale:'Bareinnahme',deposit:'Einlage',refund:'Erstattung',withdrawal:'Entnahme/Ausgabe'};
     var lines=['Unterlagen für die Steuerberatung', 'Werkstatt: '+(w.name||w.brand||''), (w.address||''), 'Steuernummer: '+(w.steuerNr||'-')+'   USt-IdNr.: '+(w.taxId||'-'),
       'Rechtsform: '+(taxSetup(w).legalLabel||'nicht angegeben')+'   Voranmeldung: '+({month:'monatlich',quarter:'vierteljährlich',year:'jährlich'})[taxSetup(w).vaPeriod]+'   Versteuerung: '+(taxSetup(w).method==='ist'?'Ist':'Soll'),
-      'Zeitraum: '+p.label+' ('+deDate(p.from)+' – '+deDate(p.to)+')', 'Erstellt: '+deDate(d.createdAt)+' mit WerkPilot', '',
+      'Zeitraum: '+p.label+' ('+deDate(p.from)+' – '+deDate(p.to)+')', 'Erstellt: '+deDate(businessDay(d.createdAt))+' mit WerkPilot', '',
       'AUSGANGSRECHNUNGEN ('+s.salesCount+')', '  Netto:            '+de(s.salesNet)+' EUR', '  Umsatzsteuer 19 %: '+de(s.salesVat19)+' EUR', '  Umsatzsteuer 7 %:  '+de(s.salesVat7)+' EUR', '  Brutto:           '+de(s.salesTotal)+' EUR', '',
       'EINGANGSRECHNUNGEN / WARENEINKAUF ('+s.purCount+')', '  Netto:    '+de(s.purNet)+' EUR', '  Vorsteuer: '+de(s.purVat)+' EUR', '  Brutto:   '+de(s.purTotal)+' EUR', '',
       'AUSGABEN / SONSTIGES ('+s.expCount+')', '  Netto:    '+de(s.expNet)+' EUR', '  Vorsteuer: '+de(s.expVat)+' EUR', '  Brutto:   '+de(s.expTotal)+' EUR', '',
@@ -220,7 +230,7 @@
     ];
   }
 
-  WP.TaxBook={period:period, inPeriod:inPeriod, recentPeriods:recentPeriods, salesRows:salesRows, purchaseRows:purchaseRows, expenseRows:expenseRows, cashRows:cashRows,
+  WP.TaxBook={businessDay, period:period, inPeriod:inPeriod, recentPeriods:recentPeriods, salesRows:salesRows, purchaseRows:purchaseRows, expenseRows:expenseRows, cashRows:cashRows,
     summary:summary, receiptName:receiptName, elster:elster, taxSetup:taxSetup, FORMS:FORMS, numberGaps:numberGaps, checks:checks, csv:csv, de:de, deDate:deDate, zip:zip, crc32:crc32, packageFiles:packageFiles, safeName:safeName, r2:r2};
   if(typeof module!=='undefined' && module.exports) module.exports=WP.TaxBook;
   if(typeof document==='undefined') return;
@@ -231,7 +241,7 @@
     tbCash:'حركة الصندوق',tbNet:'الصافي',tbVat:'ضريبة المبيعات',tbInVat:'ضريبة المشتريات (Vorsteuer)',tbGross:'الإجمالي',tbDue:'المستحق للمالية (تقديري)',tbResult:'الفائض الصافي (تقريبي)',
     tbCheck:'الفحص: ما ينقص أو يحتاج مراجعة',tbOk:'لا توجد نواقص في هذه الفترة.',tbPack:'ملف المحاسب (ZIP)',tbDownload:'تنزيل الملف',tbSend:'إرسال بالإيميل',tbAdvisor:'بريد المحاسب / Steuerberater',
     tbHint:'تحضير للمحاسب وليس إقراراً ضريبياً. الأرقام تُحسب تلقائياً من كل ما سُجّل في البرنامج.',tbNone:'لا شيء في هذه الفترة.',tbOpenExp:'افتح المصروفات',tbOpenPur:'افتح المشتريات',
-    tbCount:'العدد',tbBuilding:'جارٍ تجهيز الملف …',tbPackHint:'يحتوي تلقائياً على: كل فواتير المبيعات في الفترة (الفاتورة + E-Rechnung)، كل فواتير المشتريات والمصروفات مع صور إيصالاتها، حركة الصندوق والملخص.',tbSetup:'البيانات الضريبية لهذه الورشة',tbForm:'الشكل القانوني',tbChoose:'اختر',tbEinzel:'مؤسسة فردية (Einzelunternehmen)',tbPerson:'شركة أشخاص (GbR, OHG, KG)',tbKapital:'شركة أموال (UG, GmbH)',
+    tbCount:'العدد',tbBuilding:'جارٍ تجهيز الملف …',tbPackHint:'المعاينة من الجهاز. يعتمد التصدير على الخادم عند توفر سجل الدفعات، ويشمل ملفات XML المحفوظة فقط. راجع MANIFEST/problems.txt. التصدير غير معتمد وفق DSFinV-K.',tbSetup:'البيانات الضريبية لهذه الورشة',tbForm:'الشكل القانوني',tbChoose:'اختر',tbEinzel:'مؤسسة فردية (Einzelunternehmen)',tbPerson:'شركة أشخاص (GbR, OHG, KG)',tbKapital:'شركة أموال (UG, GmbH)',
     tbVa:'الإقرار الضريبي الدوري',tbMonthly:'شهرياً',tbQuarterly:'كل ربع سنة',tbYearly:'سنوياً فقط',tbMethod:'طريقة احتساب الضريبة',tbSoll:'Soll (حسب تاريخ الفاتورة)',tbIst:'Ist (حسب تاريخ الدفع)',
     tbSetupHint:'كل ورشة تختار بياناتها بنفسها، وتسري على كل أجهزتها.',tbEuer:'السنة: كشف الإيرادات والمصروفات (Anlage EÜR) – تقديري',tbEuerIn:'الإيرادات الصافية',tbEuerOut:'المصروفات الصافية (مشتريات + مصروفات)',tbEuerRes:'الفائض',
     tbEuerHint:'تقدير حسب تاريخ الفاتورة؛ الـ EÜR تحسب الدفعات الفعلية، والإهلاك غير محسوب هنا.',tbBilanz:'السنة: الميزانية الختامية (UG/GmbH)',tbBilanzHint:'شركات UG/GmbH ملزمة بميزانية وحساب أرباح وخسائر مع E-Bilanz ونشر؛ الـ EÜR غير مسموح بها. الأرقام هنا تحضير فقط.',tbElster:'قيم ELSTER – الإقرار الضريبي الشهري (Umsatzsteuer-Voranmeldung)',tbKz81:'المبيعات بنسبة 19 % (صافي، يورو كامل)',tbKz86:'المبيعات بنسبة 7 % (صافي، يورو كامل)',
@@ -251,33 +261,49 @@
       sales:T.salesRows(companyRows('invoices'), p, typeof computeInvoiceTotals==='function'?computeInvoiceTotals:null, custName),
       purchases:T.purchaseRows(companyRows('purchases'), p), expenses:T.expenseRows(companyRows('expenses'), p), cash:T.cashRows(book, p),
       allInvoices:companyRows('invoices'), cashEnabled:(typeof cashStatus==='function')?!!cashStatus().enabled:false, companyId:cid};
+    d.documents={purchases:companyRows('purchases'),expenses:companyRows('expenses')};
     d.summary=T.summary(d.sales,d.purchases,d.expenses,d.cash); d.elster=T.elster(d.summary); d.checks=T.checks(d);
     return d;
   }
-  // The whole package as one ZIP: overview, four lists, the outgoing invoices as documents (HTML + E-Rechnung XML).
-  // Receipts (photos/PDF) of incoming invoices and expenses are fetched and put into the package too.
-  async function addReceipts(d, files){
-    var used={}, missing=0, groups=[['Eingangsrechnungen/Belege/',d.purchases],['Ausgaben/Belege/',d.expenses]];
-    for(var g=0; g<groups.length; g++){
-      for(var i=0;i<groups[g][1].length;i++){
-        var r=groups[g][1][i]; if(!r.receipt) continue;
-        var blob=(typeof receiptFile==='function')?await receiptFile(r.receipt):null;
-        if(!blob){ missing++; continue; }
-        files.push({name:groups[g][0]+T.receiptName(r, blob.type, used), data:new Uint8Array(await blob.arrayBuffer())});
+  // The screen is a device preview. Download and share use the same checked export.
+  function approve(messages){
+    const text=messages.join('\n')+'\n\nUnvollständiges Paket ausdrücklich exportieren?';
+    if(typeof HTMLDialogElement==='undefined') return W.confirm(text);
+    return new Promise(resolve=>{
+      const dialog=document.createElement('dialog'), list=document.createElement('pre');
+      list.style.cssText='max-height:55vh;white-space:pre-wrap;overflow:auto';
+      list.textContent=text;
+      dialog.appendChild(list);
+      for(const label of ['Abbrechen','Unvollständig exportieren']){
+        const btn=document.createElement('button');
+        btn.textContent=label;
+        btn.onclick=()=>dialog.close(label);
+        dialog.appendChild(btn);
       }
-    }
-    return missing;
+      dialog.onclose=()=>{ dialog.remove(); resolve(dialog.returnValue==='Unvollständig exportieren'); };
+      document.body.appendChild(dialog);
+      dialog.showModal();
+    });
   }
   async function buildPackage(key){
-    var d=collect(key), files=T.packageFiles(d);
-    var missing=await addReceipts(d, files);
-    if(missing) files[0].data=files[0].data.replace(/\r\n$/,'\r\n  [PRÜFEN] '+missing+' Beleg(e) konnten nicht geladen werden (keine Verbindung oder gelöscht).\r\n');
-    d.sales.forEach(function(r){
-      try{ if(typeof printDocMarkup==='function') files.push({name:'Ausgangsrechnungen/'+T.safeName(r.number||r.id)+'.html', data:printDocMarkup('invoices', r.id)}); }catch(e){}
-      try{ if(typeof eInvoiceFor==='function'){ var e=eInvoiceFor(r.id); if(e&&e.ok) files.push({name:'Ausgangsrechnungen/E-Rechnung/'+T.safeName(e.fileName||((r.number||r.id)+'.xml')), data:e.xml}); } }catch(e2){}
+    const cid=session.company.id;
+    const guard=()=>{
+      if(session?.company?.id!==cid || !roleCan('taxbook')) throw Error('Werkstatt oder Berechtigung geändert.');
+    };
+    guard();
+    const result=await WP.TaxExport.prepare({
+      sb:W.supabaseClient,cid,period:T.period(key),guard,local:()=>collect(key),
+      // Device references are discrepancy checks only, never a source of server amounts/files.
+      knownInvoices:()=>companyRows('invoices').map(x=>({number:x.number,date:x.date,lifecycle:x.lifecycle,sha256:x.issuedXml?.sha256})),
+      totals:computeInvoiceTotals,hash:WP.Backup.sha256,receipt:receiptFile,approve,
+      localPrint:id=>printDocMarkup('invoices',id),
+      category:(label,kind)=>W.prompt(label+' – '+kind+' oder Geldtransit. Leer = '+(kind==='Einzahlung'?kind:'offen')+'.')
     });
-    var name='Steuerberatung_'+T.safeName((d.workshop.brand||d.workshop.name||'Werkstatt'))+'_'+d.period.key+'.zip';
-    return {name:name, bytes:T.zip(files), files:files.map(function(f){ return f.name; }), data:d};
+    guard();
+    if(!result) return null;
+    const {d,files}=result;
+    const name='Steuerberatung_'+T.safeName(d.workshop.brand||d.workshop.name||'Werkstatt')+'_'+d.period.key+'.zip';
+    return {name,bytes:T.zip(files),files:files.map(f=>f.name),data:d};
   }
   WP.TaxBook.collect=collect; WP.TaxBook.buildPackage=buildPackage;
   function download(pkg){
@@ -305,7 +331,7 @@
     var c=$('#content'); if(!c||session.page!=='taxbook') return;
     var ts=T.taxSetup(workshop());
     if(!state.kindSet){ state.kind=ts.vaPeriod; state.kindSet=true; }
-    var rec=T.recentPeriods(todayISO()); if(!state.key||rec[state.kind].indexOf(state.key)<0) state.key=rec[state.kind][state.kind==='month'?0:0];
+    var rec=T.recentPeriods(businessDay(new Date())); if(!state.key||rec[state.kind].indexOf(state.key)<0) state.key=rec[state.kind][state.kind==='month'?0:0];
     var d=collect(state.key), s=d.summary, m=function(n){ return money(n); };
     var kindOpt=[['month',L('tbMonth','Monat')],['quarter',L('tbQuarter','Quartal')],['year',L('tbYear','Jahr')]].map(function(o){ return '<option value="'+o[0]+'" '+(state.kind===o[0]?'selected':'')+'>'+o[1]+'</option>'; }).join('');
     var keyOpt=rec[state.kind].map(function(k){ return '<option value="'+k+'" '+(k===state.key?'selected':'')+'>'+esc(T.period(k).label)+'</option>'; }).join('');
@@ -339,7 +365,7 @@
           .map(function(r){ return '<tr><td><b>Kz '+r[0]+'</b></td><td>'+r[1]+'</td><td class="tb-kz" dir="ltr"><span>'+r[2]+'</span> <button type="button" class="btn small" data-copy="'+r[2]+'">'+L('tbCopy','Kopieren')+'</button></td></tr>'; }).join('')+
         '</tbody></table><div class="hint" style="margin-top:6px">'+L('tbElsterHint','Rechnungen zählen im Monat ihres Datums (Sollversteuerung). Nur Kz 81, 86 und 66 eintragen; die Steuer und Kz 83 rechnet ELSTER.')+(d.elster.other?' '+esc('Umsätze zu anderen Sätzen: '+T.de(d.elster.other)+' € – nicht in Kz 81/86 enthalten.'):'')+'</div></div>'+
       '<div class="card"><b>'+L('tbPack','Paket für die Steuerberatung (ZIP)')+'</b><div class="form-grid" style="margin-top:8px"><div class="field span2"><label>'+L('tbAdvisor','E-Mail der Steuerberatung')+'</label><input id="tbMail" type="email" dir="ltr" autocomplete="off" value="'+esc(workshop().taxAdvisorEmail||'')+'" placeholder="kanzlei@example.de"></div></div>'+
-        '<div class="hint" style="margin-top:6px">'+L('tbPackHint','Enthält automatisch: alle Ausgangsrechnungen des Zeitraums (Dokument + E-Rechnung), alle Eingangsrechnungen und Ausgaben mit ihren Belegfotos, das Kassenbuch und die Übersicht.')+'</div>'+
+        '<div class="hint" style="margin-top:6px">'+L('tbPackHint','Lokale Vorschau. Export mit Server-Zahlungsjournal aus Serverdaten, nur archivierte XML. MANIFEST/problems.txt prüfen. Kein zertifizierter DSFinV-K-Export.')+'</div>'+
         '<div class="toolbar" style="margin-top:8px"><button class="btn primary" id="tbDl">⬇ '+L('tbDownload','Paket herunterladen')+'</button><button class="btn" id="tbSend">✉ '+L('tbSend','Per E-Mail senden')+'</button></div></div>'+
       '<div class="card"><b>'+L('tbCheck','Prüfung: was fehlt oder geprüft werden sollte')+'</b>'+(real.length?'':'<div class="okbox" style="margin-top:8px">'+L('tbOk','Keine Lücken in diesem Zeitraum.')+'</div>')+
         '<ul class="tb-checks">'+d.checks.map(function(x){ return '<li><span class="badge '+lv[x.level]+'">'+(x.level==='bad'?'FEHLT':x.level==='warn'?'PRÜFEN':'INFO')+'</span> '+esc(x.text)+'</li>'; }).join('')+'</ul></div>'+
@@ -361,8 +387,18 @@
     var saveMail=function(){ var v=$('#tbMail').value.trim(); if(v!==(workshop().taxAdvisorEmail||'')) patchWorkshop({taxAdvisorEmail:v}); };
     $('#tbMail').onchange=saveMail;
     var busy=function(on){ ['#tbDl','#tbSend'].forEach(function(q){ var b=$(q); if(b) b.disabled=on; }); if(on) toast(L('tbBuilding','Paket wird erstellt …')); };
-    $('#tbDl').onclick=async function(){ saveMail(); busy(true); try{ var p=await buildPackage(state.key); download(p); toast(L('tbBuilt','Paket erstellt')+': '+p.name); }catch(e){ console.error(e); toast(t('errorGeneric')); } busy(false); };
-    $('#tbSend').onclick=async function(){ saveMail(); busy(true); try{ await send(await buildPackage(state.key)); }catch(e){ console.error(e); toast(t('errorGeneric')); } busy(false); };
+    async function run(share){
+      saveMail(); busy(true);
+      try{
+        const pkg=await buildPackage(state.key);
+        if(!pkg) return;
+        if(share) await send(pkg);
+        else { download(pkg); toast(L('tbBuilt','Paket erstellt')+' · '+pkg.name); }
+      }catch(e){ W.alert('Export abgebrochen. '+(e.message||t('errorGeneric'))); }
+      finally{ busy(false); }
+    }
+    $('#tbDl').onclick=()=>run(false);
+    $('#tbSend').onclick=()=>run(true);
   }
   // Teiltool invoices of this workshop are booked as purchases before the figures are shown (once per session).
   var ttDone=false;
