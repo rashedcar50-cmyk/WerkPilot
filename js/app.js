@@ -661,6 +661,7 @@ function page(){
  // A page the role may not open (link, old state, typed call) falls back to the start page.
  if(session.page && session.page!=='dashboard' && typeof roleCan==='function' && !roleCan(session.page)) session.page='dashboard';
  const fn = m[session.page]||dashboard;
+ WP.Fiscal?.observe();
  WP.run('beforeRender', session);
  fn();
  if(typeof scrubUiLang==='function'){ scrubUiLang($('#app')); scrubUiLang($('#modalRoot')); }
@@ -994,7 +995,14 @@ function paymentModal(iid){
    const saved=await save(true);
    closeModal(); render();
    if(!saved || session?.company?.id!==updated.companyId) return;
-   if(updated.paymentLedger) return;
+   if(updated.paymentLedger){
+     if(method==='cash' && WP.Fiscal){
+       const entry=window.cashBook()?.entries.slice().reverse().find(e=>e.operationId && e.invoiceId===updated.cloudId &&
+         updated.payments.some(p=>p.operationId===e.operationId));
+       if(entry) WP.Fiscal.print(entry);
+     }
+     return;
+   }
    if(method==='cash') window.cashPushCloud();
    await upsertInvoiceCloud(updated);
  });

@@ -242,5 +242,6 @@ function settings(){
   render();
   toast(t(ok?'synced':'cloudDataErrorTitle'));
  };
+ WP.Fiscal?.mount();
  $('#reset').onclick=()=>{askConfirm(t('resetConfirm'),'',()=>{db=clone(seed);save();toast(t('resetDone'));render()});};
 }

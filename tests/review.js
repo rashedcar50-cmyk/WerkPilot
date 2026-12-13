@@ -4,6 +4,7 @@ const fs=require('fs'), vm=require('vm'), path=require('path');
 module.exports=async function(assert, root){
   await require('./server-cash')(assert,root);
   await require('./tax-export')(assert,root);
+  await require('./fiscal')(assert,root);
   // Keep the older VM fixtures runnable against the pre-ledger application too.
   const read=f=>f==='js/payments.js' && !fs.existsSync(path.join(root,f))?'':fs.readFileSync(path.join(root,f),'utf8');
   function core(){

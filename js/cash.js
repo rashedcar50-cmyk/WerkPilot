@@ -388,6 +388,33 @@
     forget(book,item);
     return receipt;
   }
+  async function resolveFiscal(book,item,provider,mode,reason){
+    if(provider.company!==book.companyId) throw Error('Werkstatt gewechselt.');
+    let result;
+    if(!item.op){
+      // A lost begin response is retried under the same business key and the same tx UUID.
+      result=await provider.begin(item);
+      if(result.op){
+        item.op=result.op;
+        await persist();
+      }
+    }
+    if(!result || result.state==='started'){
+      const op=item.op;
+      if(mode==='abort') result=await provider.abort(op,reason);
+      else if(mode==='outage'){
+        result=await provider.outage(op,reason);
+        item.op=result.op;
+        return;
+      }else if(mode==='reconcile') result=await provider.reconcile(op);
+      else result=await provider.finish(op);
+    }
+    if(result.state==='aborted'){ forget(book,item); throw Error('Reservierung abgebrochen.'); }
+    if(result.state!=='finished') throw Error('TSE-Status prüfen.');
+    const receipt=rememberReceipt(book,item,result.receipt);
+    if(mode==='abort') toast('Bereits signiert. Bei Bedarf Gegenbuchung anlegen.');
+    return receipt;
+  }
   const running=new Set();
   // Never start a second fiscal transaction after an uncertain result, even after reload.
   async function resolve(book,item,provider,mode,reason){
@@ -395,6 +422,8 @@
     if(running.has(key)) throw Error('Buchung läuft noch.');
     running.add(key);
     try{
+      if(provider?.edge) return await resolveFiscal(book,item,provider,mode,reason);
+      if(item.edge || item.op?.fiscal_client_id) throw Error('TSE-Dienst erforderlich.');
       const op=await rpc('wp_cash_begin',item.args);
       item.op=op;
       if(op.state==='finished') return rememberReceipt(book,item,op.receipt);
@@ -448,6 +477,8 @@
   async function record(book,d,provider){
     if(!adapter(provider) && typeof provider?.sign!=='function') throw err('TSE_REQUIRED','Keine TSE verbunden');
     const sb=W.supabaseClient;
+    if(provider.edge && (!sb || provider.company!==book.companyId || !book.server))
+      throw Error('TSE-Register zuerst aktualisieren.');
     const legacy=()=>legacyRecord(book,d,adapter(provider)?{name:provider.name,sign:async op=>{
       await provider.begin(op);
       const result=await provider.finish(op);
@@ -474,13 +505,13 @@
       return resolve(book,previous,provider,'reconcile');
     }
     if(book.pending.length && !d.idempotencyKey) throw Error('Offene Reservierung zuerst abgleichen.');
-    const item={args};
+    const item={args,edge:!!provider.edge};
     book.pending.push(item);
     try{
       await persist();
       return await resolve(book,item,provider,'start');
     }catch(e){
-      if(!item.op && (missing(e) || ['P0001','23505','42501','23514'].includes(e.code))){
+      if(!item.op && (missing(e) || ['P0001','23505','42501','23514','VAT_REVIEW','REFUND_REVIEW','VERSION_UNSUPPORTED','RESERVATION_REFUSED'].includes(e.code))){
         forget(book,item);
         await persist();
         if(missing(e)) throw Error('Server-RPC fehlt. Bitte Migration 0015 prüfen.');
@@ -543,6 +574,7 @@
       if(!b) continue;
       const item=b.pending.find(x=>x.args.p_idempotency_key===op.idempotency_key);
       if(op.state==='reserved'){
+        if(item) item.op=op;
         if(!item && !b.entries.some(e=>e.operationId===op.id)) b.pending.push({op,args:pendingArgs(op)});
       }else{
         if(item && op.receipt) rememberReceipt(b,item,op.receipt);
@@ -577,7 +609,7 @@
   };
   W.cashBook=function(){ const root=rootBook(); return root?selected(root):null; };
   // Fiscal adapters implement begin, finish, status and abort, or legacy sign.
-  W.cashStatus=function(){ return C.status(typeof workshop==='function'?workshop():{}, WP.CashTse||null); };
+  W.cashStatus=function(){ if(WP.Fiscal && (!WP.CashTse || WP.CashTse.edge)) return WP.Fiscal.status(); return C.status(typeof workshop==='function'?workshop():{}, WP.CashTse||null); };
 
   // Staff without the cash book (mechanic, warehouse) never close, push or pull it on their device.
   function cashAllowed(){ try{ return typeof roleCan!=='function' || typeof session==='undefined' || !session || !session.user || roleCan('cashbook'); }catch(e){ return true; } }
@@ -632,6 +664,9 @@
       (root.conflict || root.entries.length>root.sync.entries || root.closings.length>root.sync.closings?
         '<p role="alert">Nicht synchronisierter Altbestand. Bitte App aktualisieren und Altbestand prüfen.</p>':'')+
       (b.pending||[]).map((item,i)=>'<p>Reserviert · '+esc(item.op?.seq||'?')+' · '+eur(item.args.p_amount)+
+        (WP.Fiscal && item.op?.fiscal_client_id && cashWriteAllowed()?(item.op?.outage_at?
+          '<button data-outage-print="'+i+'">TSE ausgefallen · Beleg</button>':
+          '<button data-outage="'+i+'">Ausfall dokumentieren</button>'):'')+
         (cashWriteAllowed()?'<button data-resolve="'+i+'">Abgleichen</button><button data-abort="'+i+'">Abbruch prüfen</button>':'')+'</p>').join('')+
       Object.entries(b.aborted||{}).map(([seq,reason])=>'<p>Abbruch Nr. '+esc(seq)+' · '+esc(reason)+'</p>').join('');
   }
@@ -639,7 +674,7 @@
     const select=document.getElementById('cashRegister');
     if(select) select.onchange=()=>{ root.activeRegister=select.value; save(true); cashPage(); };
     const refreshBtn=document.getElementById('cashRefresh');
-    if(refreshBtn) refreshBtn.onclick=async()=>{ await W.cashPullCloud(); cashPage(); };
+    if(refreshBtn) refreshBtn.onclick=async()=>{ await WP.Fiscal?.observe(true); await W.cashPullCloud(); cashPage(); };
     el.querySelectorAll('[data-resolve],[data-abort]').forEach(btn=>btn.onclick=async()=>{
       if(!cashWriteAllowed()) return;
       const abort=btn.dataset.abort!==undefined;
@@ -648,6 +683,25 @@
       try{ await resolve(b,b.pending[btn.dataset.abort??btn.dataset.resolve],WP.CashTse,abort?'abort':'reconcile',reason); }
       catch(e){ toast(e.message); }
       cashPage();
+    });
+    el.querySelectorAll('[data-outage]').forEach(btn=>btn.onclick=async()=>{
+      if(!cashWriteAllowed()) return;
+      const reason=W.prompt('Ausfall der TSE dokumentieren – Ursache');
+      if(!reason?.trim()) return;
+      try{
+        const item=b.pending[btn.dataset.outage];
+        const data=await WP.Fiscal.outage(b.companyId,item.op,reason);
+        item.op=data.op; item.environment=data.environment;
+        await persist();
+      }
+      catch(e){ toast(e.message); }
+      cashPage();
+    });
+    el.querySelectorAll('[data-outage-print]').forEach(btn=>btn.onclick=()=>{
+      const op=b.pending[btn.dataset.outagePrint].op;
+      WP.Fiscal.print({seq:op.seq,at:op.created_at,amount:op.amount,type:op.kind,invoiceNumber:op.invoice_number,
+        registerId:b.registerId,registerSerial:b.info.serial,tse:{environment:b.pending[btn.dataset.outagePrint].environment||WP.CashTse?.environment},
+        outage:{at:op.outage_at,reason:op.outage_reason}});
     });
     el.querySelectorAll('[data-correct]').forEach(btn=>btn.onclick=async()=>{
       if(!cashWriteAllowed() || !W.cashStatus().enabled) return;
@@ -662,6 +716,7 @@
     });
     el.querySelectorAll('[data-receipt]').forEach(btn=>btn.onclick=()=>{
       const entry=b.entries.find(e=>e.seq===Number(btn.dataset.receipt));
+      if(WP.Fiscal && entry.tse?.provider==='fiskaly') return WP.Fiscal.print(entry,true);
       const popup=W.open('','_blank');
       if(!popup) return toast('Druckfenster freigeben');
       const pre=popup.document.createElement('pre');
@@ -677,7 +732,7 @@
     const root=rootBook(), unclosed=b.entries.filter(e=>e.seq>C.closedUpTo(b));
     const open=unclosed.length, problems=C.verify(b);
     if(b.updateRequired) problems.push('Bitte App aktualisieren.');
-    var lock = st.enabled ? '' : '<div class="card" style="border-left:4px solid #c62828;padding:12px;margin:0 0 12px"><b>Bargeld ist gesperrt.</b> '+
+    var lock = st.enabled || st.label ? '' : '<div class="card" style="border-left:4px solid #c62828;padding:12px;margin:0 0 12px"><b>Bargeld ist gesperrt.</b> '+
       (st.reason==='tse_missing' ? 'Es ist keine zertifizierte TSE verbunden. Ohne TSE wird keine Barbuchung angenommen.' : 'Das Kassenbuch ist für diese Werkstatt nicht eingeschaltet.')+'</div>';
     var warn = (problems.length||b.conflict) ? '<div class="card" style="border-left:4px solid #c62828;padding:12px;margin:0 0 12px"><b>Prüfung des Kassenbuchs:</b><br>'+
       problems.concat(b.conflict?['Zwei Geräte haben unterschiedliche Buchungen unter derselben Nummer ('+(b.conflict.seq||('Abschluss '+b.conflict.closing))+'). Nichts wurde überschrieben; neue Buchungen sind gesperrt, bis dies geklärt ist.']:[]).map(esc).join('<br>')+'</div>' : '';
@@ -691,7 +746,7 @@
       return [String(c.number)+(c.auto?' · automatisch':''), esc(when(c.at)), c.fromSeq+'–'+c.toSeq, eur(c.openingBalance), eur(c.expected), c.counted===null?'nicht gezählt':eur(c.counted), c.difference===null?'—':eur(c.difference)];
     });
     el.innerHTML=head('Kassenbuch', !cashWriteAllowed()?'':'<div class="toolbar"><input id="cashCounted" inputmode="decimal" placeholder="Gezählter Bestand in €" style="max-width:190px"><button class="btn primary" id="cashClose"'+(open>0?'':' disabled')+'>Tagesabschluss</button></div>')+
-      controls(root,b)+lock+warn+
+      (st.label?'<h2 id="fiscalState">'+esc(st.label)+'</h2>':'')+controls(root,b)+lock+warn+
       '<div class="card" style="padding:12px;margin:0 0 12px">Kassenbestand laut Buch: <b>'+eur(C.balance(b))+'</b> · offene Buchungen seit dem letzten Abschluss: <b>'+open+'</b> · '+(b.server?'Gezählter Serverabschluss · '+esc(unclosed[0]?.businessDate||'—'):'Altbetrieb · Automatischer Abschluss 23:00 Uhr')+'</div>'+
       '<h3>Tagesabschlüsse</h3>'+table(['Nr.','Zeitpunkt','Buchungen','Anfangsbestand','Soll','Gezählt','Differenz'], closings)+
       '<h3>Buchungen</h3>'+table(['Nr.','Zeitpunkt','Art','Betrag','Beleg / Text','Benutzer','TSE-Transaktion'], entries);
