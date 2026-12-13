@@ -99,6 +99,9 @@ module.exports = async (assert, root) => {
     assert(pv.plate === 'HH AB 1' && pv.make === '', 'X33f: a typed plate becomes a vehicle with the plate only');
     assert(src.includes('materializeParties()') && src.indexOf('const issue=async ()=>{\n      materializeParties();') > 0 && src.includes('if(draftMode){\n      materializeParties();') &&
       src.includes('newCustName') && src.includes('window.__invPendingVehicle'), 'X33g: new customer and vehicle are created only when the invoice is saved or issued');
+    // X35: a part number typed in an invoice row fills the row
+    assert(src.includes("classList.contains('c-sku')) return;\n      const tr=el.closest('tr')") && src.includes('WP.Teiltool.article(sku,tax).then(a=>{\n        if(!a || !tr.isConnected'),
+      'X35: a part number typed in an invoice row fills name and price (local list, then Teiltool)');
     // X34: the preview button shows the invoice without saving anything
     assert(src.includes("id='mpreview'") && src.includes('window.__invPreview=true') &&
       src.indexOf('if(previewMode){ showInvoiceDraftPreview') > 0 &&
