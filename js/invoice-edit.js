@@ -286,10 +286,45 @@ function numberInvoiceRows(){
     const p=tr.querySelector('.c-pos'); if(p) p.textContent=i+1;
   });
 }
+// Issue and pay in one step: the invoice is issued first (number, server copy), then the payment is booked the same way
+// as in the payments dialog. Cash goes through the signed cash book; if that is refused (closed day, no TSE, offline) the
+// invoice stays issued and open and the reason is shown.
+async function settleOnIssue(inv){
+  const ar=db.settings.uiLang==='ar', method=inv.payment;
+  const amount=Math.round(Number(inv.total)*100)/100;
+  if(!['cash','bank'].includes(method) || !(amount>0)) return;
+  const open=ar?'الفاتورة صدرت لكن الدفع لم يُسجَّل، وهي مفتوحة. سجّله من «الدفعات».':'Die Rechnung ist ausgestellt, die Zahlung wurde nicht gebucht. Unter Zahlungen buchen.';
+  try{
+    if(!inv.cloudId && typeof upsertInvoiceCloud==='function') await upsertInvoiceCloud(inv);
+    const target=db.invoices.find(x=>x.id===inv.id)||inv;
+    const updated=await WP.Payments.record(target,{amount,date:WP.Payments.today(),method,note:''});
+    audit('invoice.payment',updated.number);
+    const saved=await save(true);
+    if(saved!==false && session?.company?.id===updated.companyId){
+      if(updated.paymentLedger){
+        if(method==='cash' && WP.Fiscal){
+          const entry=window.cashBook()?.entries.slice().reverse().find(e=>e.operationId && e.invoiceId===updated.cloudId &&
+            updated.payments.some(p=>p.operationId===e.operationId));
+          if(entry) WP.Fiscal.print(entry);
+        }
+      }else{
+        if(method==='cash' && window.cashPushCloud) window.cashPushCloud();
+        await upsertInvoiceCloud(updated);
+      }
+    }
+    render();
+    toast(ar?'صدرت الفاتورة وسُجّل الدفع.':'Rechnung ausgestellt und Zahlung gebucht.');
+  }catch(e){
+    render();
+    toast(((e&&e.message)||'')+'\n'+open);
+  }
+}
+window.settleOnIssue=settleOnIssue;
 function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId='', template=null){
   const title = existing ? (t('editInvoice')+' '+(existing.number||'')) : (kind==='bar' ? t('cashSale') : t('createInv'));
   const rate=workshop().hourlyRate||db.settings.hourlyRate||100;
   if(existing){ customerId=customerId||existing.customerId||''; vehicleId=vehicleId||existing.vehicleId||''; }
+  const issueLabel=db.settings.uiLang==='ar'?'إصدار الفاتورة':'Rechnung ausstellen';
   modal(title, `<div class="hy-desk">
     <div class="hy-bar">
       <label class="hy-f hy-f-w"><span>${t('customer')}</span><select id="fcust"><option value="walkin" ${!customerId?'selected':''}>${t('walkIn')||t('cashSale')}</option>${companyRows('customers').map(c=>`<option value="${c.id}" ${c.id===customerId?'selected':''}>${esc(c.kdNr||'')} · ${esc(c.companyName||c.name)}</option>`).join('')}</select></label>
@@ -378,9 +413,13 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     const custIdFinal=custId||veh.customerId||'';
     // Drafts (js/invoice-drafts.js): "save as draft" keeps number and Leistungsdatum; issuing needs working time.
     const draftMode=!!window.__invDraftMode; window.__invDraftMode=false;
+    const payLater=!!window.__invPayLater; window.__invPayLater=false;                 // "Zahlung später": issued, nothing paid
+    const payMethod=payLater?'open':payCode($('#pay')&&$('#pay').value);
+    if(!draftMode && !payLater && payMethod==='open' && !(existing&&existing.lifecycle!=='draft'))
+      return toast(db.settings.uiLang==='ar'?'اختر طريقة الدفع، أو اضغط «الدفع الآجل».':'Bitte Zahlungsart wählen oder „Zahlung später“ drücken.');
     const wasDraft=!!(existing && existing.lifecycle==='draft');
     const obj={id:existing?existing.id:id('i'),cloudId:existing&&existing.cloudId,companyId:session.company.id,vehicleId:$('#fv').value,km:veh.km||existing&&existing.km||'',customerId:custIdFinal,parts,labor,discount,tax,net,total,date:existing?existing.date:new Date().toISOString(),
-      type:kind==='bar'?'Barverkauf':'Rechnung', payment:payCode($('#pay')&&$('#pay').value), paid:payCode($('#pay')&&$('#pay').value)==='card',
+      type:kind==='bar'?'Barverkauf':'Rechnung', payment:payMethod, paid:payMethod==='card',
       number:existing?existing.number:'', lines, repairId:existing?existing.repairId:(template&&template.repairId)||undefined, auftrag:existing?existing.auftrag:(template&&template.auftrag)||undefined, updatedAt:new Date().toISOString()};
     if(!existing){ const sd=$('#fsd')&&$('#fsd').value; if(sd) obj.serviceDate=sd; if(template&&template.km) obj.km=template.km; }
     if(wasDraft){ obj.serviceDate=existing.serviceDate; obj.draftAt=existing.draftAt; if(existing.source) obj.source=existing.source; }
@@ -452,23 +491,28 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       }
       archiveBeleg(obj);
       save(); closeModal(); render();
-      if(obj.payment==='cash') toast(arUi?'الفاتورة مفتوحة. سجّل النقد من الدفعات عبر TSE.':'Rechnung offen. Barzahlung unter Zahlungen mit TSE buchen.');
+      const settle=(!existing||wasDraft) && !payLater && ['cash','bank'].includes(obj.payment);
+      if(settle) await settleOnIssue(obj);
       setTimeout(()=>previewInvoice(obj.id), 200);
     };
     if(existing && !wasDraft) return issue();
     // Nothing gets a number before this confirmation: an issued invoice can
     // no longer be changed, only cancelled.
     const cName=(()=>{ const c=db.customers.find(x=>x.id===custIdFinal); return c?(c.companyName||c.name||''):(t('walkIn')||''); })();
-    askConfirm(t('reviewIssue'),
+    askConfirm(issueLabel,
       [cName, t('serviceDate')+': '+(obj.serviceDate?deDate(obj.serviceDate):'-'), t('netTotal')+': '+money(net), t('tax')+': '+money(total-net), t('total')+': '+money(total), '', t('issueHint')].filter((x,i)=>x||i===5).join('\n'),
       issue);
-  }, existing&&existing.lifecycle!=='draft'?t('saveEdit'):t('reviewIssue'));
+  }, existing&&existing.lifecycle!=='draft'?t('saveEdit'):issueLabel);
   // "Save as draft": next to the issue button for a new invoice or a draft.
   if((!existing || existing.lifecycle==='draft') && $('#msave')){
     const b=document.createElement('button'); b.type='button'; b.className='btn'; b.id='mdraft';
     b.textContent=db.settings.uiLang==='ar'?'حفظ كمسودة (بدون إصدار)':'Als Entwurf speichern';
-    b.onclick=()=>{ window.__invDraftMode=true; $('#msave').click(); };
+    b.onclick=()=>{ window.__invDraftMode=true; try{ $('#msave').click(); } finally{ window.__invDraftMode=false; } };   // the flag lives only for this click, even when validation stops the save
     $('#msave').insertAdjacentElement('afterend', b);
+    const lb=document.createElement('button'); lb.type='button'; lb.className='btn'; lb.id='mlater';
+    lb.textContent=db.settings.uiLang==='ar'?'الدفع الآجل':'Zahlung später';
+    lb.onclick=()=>{ window.__invPayLater=true; try{ $('#msave').click(); } finally{ window.__invPayLater=false; } };
+    $('#msave').insertAdjacentElement('afterend', lb);
   }
   guardUnsavedInvoice(!existing);
   if(existing && existing.lines && existing.lines.length){
