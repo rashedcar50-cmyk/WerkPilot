@@ -110,12 +110,17 @@ function assignKdNr(custId){
 window.assignKdNr=assignKdNr;
 // Shared by print, CII and the tax book. Keep amounts in cents through allocation.
 // Round ties symmetrically so reversing all quantities and the discount reverses every cent.
-function computeInvoiceTotals(lines, discount, defaultRate){
+// Calculation rule of an invoice (review 14.12.2026, H14). Rule 2 rounds every VAT amount commercially (half a cent up:
+// 42,50 at 19 % = 8,08). Invoices issued before it carry no mark and keep the amounts they were issued with (8,07):
+// an issued invoice is never recalculated. Drafts and documents without a number always use rule 2.
+function invoiceCalcExact(x){ return !!x && (Number(x.calc)>=2 || x.lifecycle==='draft' || !x.number); }
+window.invoiceCalcExact=invoiceCalcExact;
+function computeInvoiceTotals(lines, discount, defaultRate, exact){
   const round=n=>Math.sign(n)*Math.round(Math.abs(n)+Number.EPSILON*Math.abs(n));
   const buckets=new Map();
   const disc=round(Number(discount||0)*100);
   const rates=[...new Set((lines||[]).map(ln=>taxRate(ln.tax,defaultRate)))].sort((a,b)=>b-a);
-  const preservePrint=rates.length===1 && !disc;
+  const preservePrint=!exact && rates.length===1 && !disc;
   let parts=0, labor=0;
   const lineRows=(lines||[]).map(ln=>{
     const raw=lineSum(ln)*100, rate=taxRate(ln.tax,defaultRate);
@@ -183,7 +188,7 @@ function invoiceModel(x){
   let cust=(hasSnapCust?snap.customer:null) || customerOfVehicle(x.vehicleId) || db.customers.find(c=>c.id===x.customerId) || {};
   const veh=(hasSnapVeh?snap.vehicle:null) || vehicleOf(x.vehicleId) || {};
   const lines=(x.lines&&x.lines.length)?x.lines:[{sku:'',name:'Arbeitswert',qty:1,price:x.labor||0,tax:19}].filter(l=>lineSum(l)||l.name);
-  const {teile,leist,net,vat,vat19s,vat7s,total,lineRows}=computeInvoiceTotals(lines,x.discount,x.tax);
+  const {teile,leist,net,vat,vat19s,vat7s,total,lineRows}=computeInvoiceTotals(lines,x.discount,x.tax,invoiceCalcExact(x));
   const filled=lines.map((ln,i)=>{
     const labor=isLaborLine(ln);
     return {

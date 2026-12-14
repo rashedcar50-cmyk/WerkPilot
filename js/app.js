@@ -154,7 +154,8 @@ async function completeLogin(user){
   // of leaving them skipped until an extra explicit "sync now" tap.
   syncAllCloud(true).finally(async ()=>{
     WP.run("afterLogin", session);
-    if(/share=1/.test(location.search) || await consumeSharedWhatsApp()){
+    const shared=await consumeSharedWhatsApp();   // always emptied, also with ?share=1 (review 14.12.2026, H20)
+    if(shared){
       session.page='customers';
       render();
       setTimeout(()=>{
@@ -353,11 +354,12 @@ function bindShellEvents(){
  if($('#shopBtnTop')) $('#shopBtnTop').onclick=()=>{ closeMobileMenus(); openPartsShop(); };
  if($('#backBtn')) $('#backBtn').onclick=()=>{ closeMobileMenus(); goBack(); };
  const lo=$('#logout');
- if(lo) lo.onclick=async ()=>{audit('logout'); try{ if(WP.Team&&WP.Team.autoClockOut) await WP.Team.autoClockOut(); }catch(e){} try{ if(WP.Activity) await WP.Activity.flush(); }catch(e){} try{ await WP.CloudAuth.signOutCloud(); }catch(e){} session=null; const f=$('#devFab'); if(f)f.remove(); const p=$('#devPanel'); if(p)p.remove(); login()};
+ if(lo) lo.onclick=async ()=>{audit('logout'); try{ if(WP.Team&&WP.Team.autoClockOut) await WP.Team.autoClockOut(); }catch(e){} try{ if(WP.Activity) await WP.Activity.flush(); }catch(e){} try{ await WP.CloudAuth.signOutCloud(); }catch(e){} try{ if(typeof clearHandovers==='function') await clearHandovers(); }catch(e){} try{ if(typeof clearOpenAI==='function'){ clearOpenAI(); await save(true); } }catch(e){} session=null; const f=$('#devFab'); if(f)f.remove(); const p=$('#devPanel'); if(p)p.remove(); login()};
  if($('#company')) $('#company').onchange=e=>{
    const next=visibleCompanies().find(c=>c.id===e.target.value);
    if(!next) return;
    closeMobileMenus();
+   try{ if(window.WP&&WP.TeiltoolImport) WP.TeiltoolImport._resume=null; }catch(e){}   // a cart waiting for a vehicle stays with its workshop
    session.company=next;
    session.user.role=roleForCompany(session.user,next.id);
    db.settings.lastCompanyId=next.id;
@@ -737,7 +739,7 @@ function modal(title,body,onSave,saveText){
    const fail=e=>{ console.error(e); toast((e&&e.message)||'Save'); };
    try{
      const r=onSave && onSave();
-     if(r && typeof r.then==='function'){ const b=$('#msave'); if(b){ b.dataset.busy='1'; b.disabled=true; } r.catch(fail).finally(()=>{ const c=$('#msave'); if(c){ delete c.dataset.busy; c.disabled=false; } }); }
+     if(r && typeof r.then==='function'){ const b=$('#msave'); if(b){ b.dataset.busy='1'; b.disabled=true; } r.catch(fail).finally(()=>{ if(b && b.isConnected){ delete b.dataset.busy; b.disabled=false; } }); }   // only the button of this modal: a newer modal keeps its own state (review 14.12.2026, H02)
    }catch(e){ fail(e); }
  };
 }
@@ -1179,9 +1181,11 @@ function integrations(){
  <div class="card"><b>TSE / Kasse</b><p class="muted">${t('tseHint')}</p></div>
  <div class="card"><b>OpenAI / Schlüssel-Server</b>
   <p class="muted">Der Schlüssel liegt auf dem Supabase-Server (Funktion schein-ocr). Das Handy schickt nur das Bild, nicht den Schlüssel. Notfall-Schlüssel nur für den Entwickler:</p>
-  <div class="field"><label>Notfall-Schlüssel (Gerät)</label><input id="oaKey" type="password" autocomplete="off" value="${esc((typeof readOpenAI==='function'?readOpenAI():'')||db.settings.openaiKey||'')}" placeholder="sk-… nur falls Server fehlt"></div>
+  <div class="field"><label>Notfall-Schlüssel (Gerät)</label><input id="oaKey" type="password" autocomplete="off" value="" placeholder="sk-… nur falls Server fehlt"></div>
   <p class="hint" id="oaState">${(function(){ const k=typeof readOpenAI==='function'?readOpenAI():(db.settings.openaiKey||''); return k?('Gerät · …'+k.slice(-4)):'Server zuerst — Gerät leer'; })()}</p>
   <button type="button" class="btn primary full" id="oaSave">Notfall-Schlüssel speichern</button>
+  <button type="button" class="btn ghost full" id="oaDel" style="margin-top:6px">Notfall-Schlüssel vom Gerät löschen</button>
+  <p class="hint">Der gespeicherte Schlüssel wird hier nicht angezeigt und beim Abmelden vom Gerät gelöscht.</p>
  </div>
  <div class="card"><b>Autosiastik Fahrzeugschein-Scanner</b>
   <p class="muted">Primäre Dokumenten-Erkennung für Fahrzeugschein-Scans (<a href="https://api.fahrzeugschein-scanner.de/redoc" target="_blank" rel="noopener">api.fahrzeugschein-scanner.de</a>). Der Zugangsschlüssel liegt ausschließlich als Supabase-Secret <code>AUTOSIASTIK_ACCESS_KEY</code> auf dem Server (Funktion <code>autosiastik-scan</code>) — er wird nie im Browser, im Code oder in Git gespeichert. Kein Schlüsselfeld hier, bewusst.</p>
@@ -1231,6 +1235,7 @@ function integrations(){
    }
  }
  if($('#oaSave')) $('#oaSave').onclick=e=>{ e.preventDefault(); persistIntegrations(); };
+ if($('#oaDel')) $('#oaDel').onclick=async e=>{ e.preventDefault(); clearOpenAI(); if($('#oaKey')) $('#oaKey').value=''; await save(true); if($('#oaState')) $('#oaState').textContent='Server zuerst — Gerät leer'; toast('Notfall-Schlüssel gelöscht'); };
  if($('#oaKey')){
    const keep=()=>{ const v=$('#oaKey').value.trim(); if(v.indexOf('sk-')===0){ writeOpenAI(v); if($('#oaState')) $('#oaState').textContent='Dauerhaft gespeichert · …'+v.slice(-4); } };
    $('#oaKey').addEventListener('change', keep);

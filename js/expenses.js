@@ -10,7 +10,7 @@ $('#content').innerHTML=head(t('expensesTitle'),`<button class="btn primary" id=
    <div class="card"><div class="muted">${T('Vorsteuer','ضريبة المشتريات')}</div><div class="metric">${money(sum('tax'))}</div></div>
    <div class="card"><div class="muted">${T('Brutto','الإجمالي')}</div><div class="metric">${money(sum('total'))}</div></div>
  </div>`+
- table([t('date'),T('Empfänger','المستلم'),t('statement'),t('category'),T('Netto','الصافي'),T('USt','الضريبة'),T('Brutto','الإجمالي'),t('action')],rows.map(x=>{ const a=expenseAmounts(x); return [esc(x.date),esc(x.supplier_name||'—'),(x.cashPending?'⚠ '+T('Kasse offen','الصندوق معلّق')+' · ':'')+esc(x.note)+(x.receipt_number?' · '+esc(x.receipt_number):'')+originalButton(x,'expenses')+(x.receipt_url?` <button class="btn small" onclick="viewReceipt('${esc(x.receipt_url)}')">📄</button>`:''),esc(x.category),money(a.net),(x.taxRate===undefined&&!a.tax)?'<span class="badge warn">?</span>':money(a.tax),money(a.total),
+ table([t('date'),T('Empfänger','المستلم'),t('statement'),t('category'),T('Netto','الصافي'),T('USt','الضريبة'),T('Brutto','الإجمالي'),t('action')],rows.map(x=>{ const a=expenseAmounts(x); return [esc(x.date),esc(x.supplier_name||'—'),(x.cashPending?'⚠ '+T('Kasse offen','الصندوق معلّق')+' · ':'')+esc(x.note)+(x.receipt_number?' · '+esc(x.receipt_number):'')+originalButton(x,'expenses')+(x.receipt_url?` <button class="btn small" data-rc="${esc(x.receipt_url)}" onclick="viewReceipt(this.dataset.rc)">📄</button>`:''),esc(x.category),money(a.net),(x.taxRate===undefined&&!a.tax)?'<span class="badge warn">?</span>':money(a.tax),money(a.total),
    canEditBooks()?`<button class="btn small" onclick="editExpense('${x.id}')">${t('edit')}</button> <button class="btn small bad" onclick="deleteExpense('${x.id}')">${t('deleteBtn')}</button>`:'']; }),'expenses');
  $('#add').onclick=()=>expenseModal();
 $('#scanExpense').onclick=scanExpenseDocument;
@@ -59,9 +59,17 @@ async function deletePendingExpense(x){
   if(state==='finished') return toast(T('Die Entnahme ist in der Kasse gebucht. Ausgabe erneut speichern, nicht löschen.','السحب مسجل في الصندوق. أعد حفظ النفقة ولا تحذفها.'));
   askConfirm(t('deleteBtn')+': '+(x.note||''), money(expenseAmounts(x).total), ()=>{
     if(session?.company?.id!==x.companyId || !canEditBooks()) return;
+    expenseJournalOut(x);
     deleteExpenseCloud(x);
     audit('expense.delete',(x.date||'')+' '+(x.note||'')+' '+expenseAmounts(x).total+' (Kassenbuchung '+state+')'); save(); render(); toast(t('deleted'));
   });
+}
+// A deleted expense leaves the journal with a reversing entry; the first entry stays (review 14.12.2026, B06).
+// A draft that never reached the journal (noJournal) has nothing to reverse.
+function expenseJournalOut(x){
+  const total=Math.round(Number(expenseAmounts(x).total||0)*100)/100;
+  if(x.noJournal || !total) return;
+  db.journal.push({id:id('j'),companyId:x.companyId,date:todayISO(),account:t('expenses'),debit:0,credit:total,note:'Gelöscht: '+(x.note||'')});
 }
 function editExpense(xid){ const x=db.expenses.find(e=>e.id===xid); if(x) expenseModal(x); }
 function deleteExpense(xid){
@@ -71,6 +79,7 @@ function deleteExpense(xid){
   if(x.cashOperation) return toast(db.settings.uiLang==='ar'?'هذه النفقة مسجلة في الصندوق ولا تُحذف. أنشئ قيد تصحيح في الصندوق.':'In der Kasse gebucht: kann nicht gelöscht werden. Bitte in der Kasse korrigieren.');
   askConfirm(t('deleteBtn')+': '+(x.note||''), money(expenseAmounts(x).total), ()=>{
     if(session?.company?.id!==x.companyId || !canEditBooks()) return;
+    expenseJournalOut(x);
     deleteExpenseCloud(x);
     audit('expense.delete',(x.date||'')+' '+(x.note||'')+' '+expenseAmounts(x).total); save(); render(); toast(t('deleted'));
   });
@@ -93,7 +102,7 @@ function expenseModal(existing){
     <div class="field"><label>${T('Umsatzsteuer','ضريبة القيمة المضافة')}</label><select id="xRate"><option value="19" ${rate===19?'selected':''}>19 %</option><option value="7" ${rate===7?'selected':''}>7 %</option><option value="0" ${rate===0?'selected':''}>0 % / ${T('keine','بدون')}</option></select></div>
     <div class="field"><label>${T('Zahlungsart','طريقة الدفع')}</label><select id="xPay">${(existing&&!x.payment_method?[['',T('— bitte wählen —','— اختر —')]]:[]).concat([['bank',T('Überweisung / Lastschrift','تحويل بنكي')],['card',T('Karte','بطاقة')],['cash',T('Bar','نقداً')]]).map(o=>`<option value="${o[0]}" ${(x.payment_method||(existing?'':'bank'))===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select></div>
     <div class="field"><label>${T('Netto / Vorsteuer','الصافي / الضريبة')}</label><div class="hint" id="xSplit" style="padding-top:10px">—</div></div>
-    ${x.receipt_url?`<div class="field span2"><button type="button" class="btn small" onclick="viewReceipt('${esc(x.receipt_url)}')">📄 ${T('Beleg ansehen','عرض الإيصال')}</button></div>`:''}
+    ${x.receipt_url?`<div class="field span2"><button type="button" class="btn small" data-rc="${esc(x.receipt_url)}" onclick="viewReceipt(this.dataset.rc)">📄 ${T('Beleg ansehen','عرض الإيصال')}</button></div>`:''}
     ${x.original?originalButton(x,'expenses'):originalField()}
     ${receiptField('xRc')}
   </div>`,async ()=>{
@@ -107,6 +116,9 @@ function expenseModal(existing){
       supplier_name:$('#xSupp').value.trim(), receipt_number:$('#xNo').value.trim(), taxRate:Number($('#xRate').value), amount:sp.total, total_amount:sp.total, net_amount:sp.net, tax_amount:sp.tax, payment_method:$('#xPay').value});
     const stored=db.expenses.find(e=>e.id===o.id);          // also a draft saved by an earlier attempt
     const before=stored||x, isNew=!stored;
+    // Stored by an earlier attempt that ended before the journal entry (receipt upload or cash booking failed):
+    // the entry is written now, once (review 14.12.2026, H03).
+    const unbooked=isNew || !!before.noJournal;
     const put=()=>{ const i=db.expenses.findIndex(e=>e.id===o.id); if(i>=0) db.expenses[i]=o; else db.expenses.push(o); };
     if($('#xPay').value==='cash' && window.cashStatus && window.cashStatus().known===false && WP.Fiscal && WP.Fiscal.observe){ try{ await WP.Fiscal.observe(true); }catch(e){} }
     const cashState=expenseCashState(window.cashStatus&&window.cashStatus(),db.settings,window.cashBook&&window.cashBook());
@@ -122,6 +134,7 @@ function expenseModal(existing){
       // The expense is stored on the device before anything is signed. If the app closes in between, the draft
       // keeps its id and booking text, and saving it again completes the same withdrawal instead of a second one.
       o.cashPending=before.cashPending||{note:'Barausgabe: '+note,key:'expense:'+o.id+':'+Date.now()};   // the key travels with the draft: a restored copy has another id
+      if(unbooked) o.noJournal=true;
       put(); save();
       try{
         const entry=await WP.Cash.record(book,{type:'withdrawal',amount:o.total_amount,at:new Date().toISOString(),user:session.user.name,
@@ -159,16 +172,19 @@ function expenseModal(existing){
     await saveOriginal(o);
     if(o.original) touch(o);
     const rf=getExpReceipt&&getExpReceipt();
-    if(rf){ try{ $('#msave').disabled=true; o.receipt_url=await uploadReceipt(rf,'expense'); }catch(e){ $('#msave').disabled=false; put(); save(); return toast((t('errorGeneric')||'Fehler')+': '+(e.message||'')); } }
+    if(rf){ try{ $('#msave').disabled=true; o.receipt_url=await uploadReceipt(rf,'expense'); }catch(e){ $('#msave').disabled=false; if(unbooked) o.noJournal=true; put(); save(); return toast((t('errorGeneric')||'Fehler')+': '+(e.message||'')); } }
+    delete o.noJournal;
     put();
-    if(isNew){ db.journal.push({id:id('j'),companyId:session.company.id,date:o.date,account:t('expenses'),debit:sp.total,credit:0,note:o.note}); audit('expense.create',o.note); }
+    if(unbooked){ db.journal.push({id:id('j'),companyId:session.company.id,date:o.date,account:t('expenses'),debit:sp.total,credit:0,note:o.note}); audit('expense.create',o.note); }
     else{
       // The journal is never rewritten: a changed amount gets a correcting entry (review 14.12.2026, B06).
       const was=Math.round(Number(before.total_amount!=null?before.total_amount:before.amount||0)*100), now=Math.round(Number(sp.total||0)*100), diff=(now-was)/100;
       if(diff) db.journal.push({id:id('j'),companyId:session.company.id,date:todayISO(),account:t('expenses'),debit:diff>0?diff:0,credit:diff<0?-diff:0,note:'Korrektur: '+o.note});
       audit('expense.update',o.note+' '+o.total_amount);
     }
-    save(); if(typeof upsertExpenseCloud==='function') upsertExpenseCloud(o); closeModal(); render();
+    // The editor closes only after the device has stored the expense (review 14.12.2026, H06).
+    if(await save(true)===false) return;
+    if(typeof upsertExpenseCloud==='function') upsertExpenseCloud(o); closeModal(); render();
   });
   const getExpReceipt=bindReceiptField('xRc');
   const show=()=>{ const v=parseAmount($('#xTotal').value), sp=splitGross(v, Number($('#xRate').value)); if($('#xSplit')) $('#xSplit').textContent=money(sp.net)+' / '+money(sp.tax); };
@@ -253,7 +269,9 @@ notes:ai.notes||''
 
 try{ expense.receipt_url=await uploadReceipt(f,'expense'); }catch(e){ console.warn('receipt',e); toast((db.settings.uiLang==='ar'?'لم يُحفظ الإيصال: ':'Beleg nicht gespeichert: ')+(e.message||'')); }
 db.expenses.push(expense);
-save();
+// Same journal entry as a typed expense (review 14.12.2026, H04).
+if(amount>0) db.journal.push({id:id('j'),companyId:session.company.id,date:expense.date,account:t('expenses'),debit:Math.round(amount*100)/100,credit:0,note:expense.note});
+if(await save(true)===false) return;
 if(typeof upsertExpenseCloud==='function')upsertExpenseCloud(expense);
 audit('expense.create',expense.note);
 closeModal();

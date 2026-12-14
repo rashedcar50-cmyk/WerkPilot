@@ -129,6 +129,8 @@ function partsMarkup(){ const v=workshop().partsMarkup; if(v==null||v==='') retu
 function invDefTax(){ const el=document.querySelector('#ft'); const raw=el?String(el.value).trim():''; if(raw==='') return 19; const v=latNum(raw); return Number.isFinite(v)&&v>=0&&v<=100?v:19; }
 // One issue at a time: the confirmation runs after the modal's own save guard has ended (review 14.12.2026, B01).
 let invIssuing=false;
+// Rule 2 (commercial rounding) for everything written now; an invoice issued under the earlier rule keeps it (H14).
+let invCalcExact=true;
 function applyMarkup(buy,m){ return Math.round(Number(buy||0)*(1+(Number(m)||0)/100)*100)/100; }
 function setPartsMarkup(v){
   let m=latNum(v); if(!Number.isFinite(m)||m<0) m=0; if(m>500) m=500;
@@ -177,7 +179,7 @@ function refreshInvoiceSums(){
   // per-line-tax computation the save and print paths use, via
   // computeInvoiceTotals (js/invoice-print.js), so the number on screen
   // never disagrees with what gets saved or printed for mixed-rate lines.
-  const totals=computeInvoiceTotals(lines, disc);
+  const totals=computeInvoiceTotals(lines, disc, undefined, invCalcExact);
   const net=totals.net, gross=totals.total;
   const fmt=n=>(Number(n)||0).toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2});
   if($('#hySub')) $('#hySub').textContent=fmt(totals.teile+totals.leist);
@@ -358,6 +360,7 @@ async function settleOnIssue(inv){
 }
 window.settleOnIssue=settleOnIssue;
 function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId='', template=null){
+  invCalcExact=!(existing && existing.number && existing.lifecycle!=='draft' && !(Number(existing.calc)>=2));
   const title = existing ? (t('editInvoice')+' '+(existing.number||'')) : (kind==='bar' ? t('cashSale') : t('createInv'));
   const rate=workshop().hourlyRate||db.settings.hourlyRate||100;
   if(existing){ customerId=customerId||existing.customerId||''; vehicleId=vehicleId||existing.vehicleId||''; }
@@ -451,7 +454,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     // Correctness fix (audit 2026-11-08): computeInvoiceTotals (js/invoice-print.js)
     // derives net/total per line's own tax rate, exactly like the print/preview
     // path -- so a mixed-rate invoice books the same total here that it prints.
-    const totals=computeInvoiceTotals(lines, discount);
+    const totals=computeInvoiceTotals(lines, discount, undefined, invCalcExact);
     const parts=totals.teile, labor=totals.leist, net=totals.net, total=totals.total;
     // A normal invoice never ends below zero; a credit goes through the cancellation (review 14.12.2026, B03).
     if(!(total>=0) || !(net>=0)) return toast((typeof db!=='undefined'&&db.settings&&db.settings.uiLang==='ar')?'المجموع سالب: الخصم أكبر من قيمة البنود. صحّح الخصم أو الأسعار.':'Der Rechnungsbetrag ist negativ: Der Rabatt ist höher als die Positionen. Bitte Rabatt oder Preise korrigieren.');
@@ -466,7 +469,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     const wasDraft=!!(existing && existing.lifecycle==='draft');
     const obj={id:existing?existing.id:id('i'),cloudId:existing&&existing.cloudId,companyId:session.company.id,vehicleId:$('#fv').value,km:veh.km||existing&&existing.km||'',customerId:custIdFinal,parts,labor,discount,tax,net,total,date:existing?existing.date:new Date().toISOString(),
       type:kind==='bar'?'Barverkauf':'Rechnung', payment:payMethod, paid:payMethod==='card',
-      number:existing?existing.number:'', lines, repairId:existing?existing.repairId:(template&&template.repairId)||undefined, auftrag:existing?existing.auftrag:(template&&template.auftrag)||undefined, updatedAt:new Date().toISOString()};
+      number:existing?existing.number:'', calc:invCalcExact?2:undefined, lines, repairId:existing?existing.repairId:(template&&template.repairId)||undefined, auftrag:existing?existing.auftrag:(template&&template.auftrag)||undefined, updatedAt:new Date().toISOString()};
     if(!existing){ const sd=$('#fsd')&&$('#fsd').value; if(sd) obj.serviceDate=sd; if(template&&template.km) obj.km=template.km; }
     if(wasDraft){ obj.serviceDate=existing.serviceDate; obj.draftAt=existing.draftAt; if(existing.source) obj.source=existing.source; }
     const arUi=db.settings.uiLang==='ar';

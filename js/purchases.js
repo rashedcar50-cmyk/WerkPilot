@@ -54,7 +54,7 @@ function purchases(){
         money(total),
         `<span class="status ${statusClass}">${esc(statusLabel)}</span>`,
         originalButton(x,'purchases')+(x.receipt_url
-          ? `<button class="btn small primary" onclick="viewReceipt('${esc(x.receipt_url)}')">📄 ${t('viewDoc')}</button>`
+          ? `<button class="btn small primary" data-rc="${esc(x.receipt_url)}" onclick="viewReceipt(this.dataset.rc)">📄 ${t('viewDoc')}</button>`
           : ''),
         `<button class="btn small" onclick="exportPrint('purchases','${x.id}')">🖨️</button>
          <button class="btn small" onclick="exportPDF('purchases','${x.id}')">📄</button>

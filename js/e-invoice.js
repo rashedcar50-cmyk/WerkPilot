@@ -136,7 +136,7 @@
     }
     if(errors.length && source.some(l=>!l || typeof l!=='object')) return {ok:false,errors,rules:['BR-16']};
     // CII type 381 uses positive amounts. Change signs only at this serialization boundary.
-    var totals=W.computeInvoiceTotals(source,inv.discount,inv.tax);
+    var totals=W.computeInvoiceTotals(source,inv.discount,inv.tax,W.invoiceCalcExact?W.invoiceCalcExact(inv):false);
     var lines=source.map(function(l,i){
       var qty=sign*Number(l.qty==null||l.qty===''?1:l.qty), price=Number(l.price||0);
       if(price<0) errors.push('Position '+(i+1)+': negativer Einzelpreis');

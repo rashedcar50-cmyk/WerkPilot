@@ -224,6 +224,11 @@ function writeOpenAI(key){
   if(typeof db!=='undefined' && db && db.settings) db.settings.openaiKey=k;
   return k;
 }
+// The emergency key leaves the device: on request in the settings and at logout (review 14.12.2026, H19).
+function clearOpenAI(){
+  try{ localStorage.removeItem(OA_VAULT); localStorage.removeItem('werkivo_openai'); }catch(e){}
+  if(typeof db!=='undefined' && db && db.settings) delete db.settings.openaiKey;
+}
 function restoreOpenAI(store){
   const target=store|| (typeof db!=='undefined'?db:null);
   if(!target) return '';

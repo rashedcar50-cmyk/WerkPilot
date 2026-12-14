@@ -57,7 +57,8 @@
     if(!canCancel(inv)) return null;
     var lines=(inv.lines||[]).map(function(l){
       var c={}; for(var k in l) c[k]=l[k];
-      c.qty = neg(Number(l.qty===undefined||l.qty===''?1:l.qty));
+      // The quantity is mirrored exactly, not rounded to cents: 0,125 l stays 0,125 l (review 14.12.2026, M16).
+      c.qty = (function(q){ return q===0 ? 0 : -q; })(Number(l.qty===undefined||l.qty===''?1:l.qty));
       return c;
     });
     return {
@@ -66,7 +67,7 @@
       stornoOf: inv.id, stornoOfNumber: inv.number, stornoOfDate: inv.date||'',
       vehicleId: inv.vehicleId||'', customerId: inv.customerId||'', km: inv.km||'',
       repairId: inv.repairId||'', auftrag: inv.auftrag||'',
-      lines: lines, tax: inv.tax, discount: neg(inv.discount),
+      lines: lines, tax: inv.tax, calc: inv.calc, discount: neg(inv.discount),
       parts: neg(inv.parts), labor: neg(inv.labor), net: neg(inv.net), total: neg(inv.total),
       // Nothing is owed on a cancellation document. Whether money that was
       // already received is paid back is a separate matter.
@@ -138,7 +139,7 @@
   }
   function docRole(x){ return isStornoDoc(x) ? 'storno' : (x.replaces || x.replacesNumber ? 'replacement' : 'invoice'); }
 
-  var META_KEYS=['stornoAt','stornoBy','stornoById','stornoOf','stornoOfNumber','stornoOfDate','serviceDate','km','auftrag','replaces','replacesNumber','replacesDate','replacedBy','replacedById','stornoRequest','lifecycle','draftAt','voidReason','voidAt','source'];
+  var META_KEYS=['stornoAt','stornoBy','stornoById','stornoOf','stornoOfNumber','stornoOfDate','serviceDate','km','auftrag','replaces','replacesNumber','replacesDate','replacedBy','replacedById','stornoRequest','lifecycle','draftAt','voidReason','voidAt','source','calc'];
   // Fields that travel in the cloud row's metadata, so a second device
   // sees the same lifecycle state.
   function toMeta(inv){

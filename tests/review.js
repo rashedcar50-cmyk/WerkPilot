@@ -971,7 +971,7 @@ module.exports=async function(assert, root){
     vm.runInContext(read('js/cloud.js'),s);
     let finish, delay=true;
     s.window.supabaseClient={from:()=>({
-      update(row){ writes.push(row); return {eq:()=>delay?new Promise(resolve=>{finish=resolve;}):Promise.resolve({error:null})}; },
+      update(row){ writes.push(row); const done=delay?new Promise(resolve=>{finish=resolve;}):Promise.resolve({error:null}); done.eq=()=>done; return {eq:()=>done}; },
       select(){return this;}, eq(){return this;}, order(){return this;},
       range:async()=>({data:[{id:7,company_id:'w',name:'New',phone:'3',updated_at:'2026-03-01'}],count:1})
     })};
