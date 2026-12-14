@@ -1,4 +1,4 @@
-# TABAH AUTO / WerkPilot
+# TABAH AUTO / Tabah Werkstatt
 
 PWA لإدارة ورشة. البنية موثّقة في `ARCHITECTURE.md`.
 
@@ -12,7 +12,7 @@ PWA لإدارة ورشة. البنية موثّقة في `ARCHITECTURE.md`.
 - `WP.registerPage` و `WP.hook` لإضافة شاشات بدون تعديل الملف الكامل
 - عزل بيانات كل ورشة + ملف قانوني مستقل
 
-# WerkPilot Pro v0.2
+# Tabah Werkstatt Pro v0.2
 
 نظام إدارة ورشة سيارات (عربي / RTL) — نسخة تشغيلية.
 

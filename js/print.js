@@ -18,7 +18,7 @@ function listShareBar(type){
 }
 
 function buildDocHTML(type, id){
-  const co = session?.company?.name || 'WerkPilot';
+  const co = session?.company?.name || 'Tabah Werkstatt';
   const now = new Date().toLocaleString(typeof uiLocale==='function'?uiLocale():'de-DE',{numberingSystem:'latn'});
   let title = '', body = '';
 

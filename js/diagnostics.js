@@ -59,7 +59,7 @@
       refresh(); // include problems recorded in other tabs
       const row=push(new Date().toISOString(),id,version,kind,table,reason(kind,detail));
       if(!row) return;
-      console.warn('[WerkPilot]',row.message);
+      console.warn('[Tabah Werkstatt]',row.message);
       const raw=JSON.stringify(ordered());
       W.localStorage.setItem(key,raw);
       lastSaved=raw;

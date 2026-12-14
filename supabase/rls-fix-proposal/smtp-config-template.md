@@ -16,7 +16,7 @@ provider is required before the "Forgot password?" flow built in
 
 ## Provider options researched (none purchased)
 
-WerkPilot's realistic email volume is tiny: password resets for ~5
+Tabah Werkstatt's realistic email volume is tiny: password resets for ~5
 staff accounts, used occasionally. At that volume, a provider's free
 tier should cover this indefinitely.
 
@@ -26,7 +26,7 @@ tier should cover this indefinitely.
 | **Resend** | 3,000 emails/month | $20/mo for 50,000 emails |
 | **Postmark** | Trial/sandbox only, no ongoing free production tier | $15/mo for 10,000 emails |
 
-**Recommendation: Brevo's free tier**, given WerkPilot's volume — this
+**Recommendation: Brevo's free tier**, given Tabah Werkstatt's volume — this
 should cost **$0/month** unless usage grows far beyond 5 staff accounts
 occasionally resetting a password. This is a recommendation, not a
 decision made on the owner's behalf: creating any account, verifying a
@@ -35,11 +35,11 @@ Supabase dashboard are all steps only the owner should do, with their
 own login.
 
 **Important — keep this separate from any other project's email
-setup.** Use a distinct sender account/credentials for WerkPilot, not
+setup.** Use a distinct sender account/credentials for Tabah Werkstatt, not
 whatever BusinessPilot/Firmenkraft may already use — this was not
 checked (per the standing instruction that app must remain untouched),
 so there is no way to know here whether reusing the same sender would
-create a conflict. A separate account for WerkPilot avoids that
+create a conflict. A separate account for Tabah Werkstatt avoids that
 question entirely.
 
 ## What to actually enter in Supabase, once a provider account exists

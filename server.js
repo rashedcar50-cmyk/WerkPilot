@@ -13,4 +13,4 @@ http.createServer((req,res)=>{
     res.writeHead(200, {'Content-Type': types[path.extname(file)] || 'application/octet-stream'});
     res.end(data);
   });
-}).listen(4173, '127.0.0.1', ()=> console.log('WerkPilot: http://127.0.0.1:4173'));
+}).listen(4173, '127.0.0.1', ()=> console.log('Tabah Werkstatt: http://127.0.0.1:4173'));

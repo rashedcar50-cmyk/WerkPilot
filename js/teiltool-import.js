@@ -1,6 +1,6 @@
-// Teiltool -> WerkPilot cart hand-over.
+// Teiltool -> Tabah Werkstatt cart hand-over.
 //
-// The Teiltool cart opens WerkPilot with "#tt=<base64url JSON>". The payload
+// The Teiltool cart opens Tabah Werkstatt with "#tt=<base64url JSON>". The payload
 // carries parts and the vehicle TYPE only (no customer, no VIN, no plate).
 // After login it is opened as an invoice DRAFT in the editor: nothing gets a
 // number, nothing is booked, until the workshop reviews and issues it.

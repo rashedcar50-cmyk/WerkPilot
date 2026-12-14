@@ -1,4 +1,4 @@
-/* WerkPilot i18n
+/* Tabah Werkstatt i18n
    UI follows selected language.
    Invoices/print for DE companies stay German. */
 window.WP_RTL = ['ar','fa','ur','he','ps','sd','ug','dv','yi'];

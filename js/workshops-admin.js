@@ -1,4 +1,4 @@
-// Owner page "Werkstätten": the workshops that use WerkPilot and their own details.
+// Owner page "Werkstätten": the workshops that use Tabah Werkstatt and their own details.
 // Answered by the cloud function `workshop-admin` for the platform owner only. It never returns
 // customers, vehicles, orders or invoices of a workshop, no bank data and no password -- only what a
 // workshop prints on its letterhead, its login e-mail, its last sign-in and the date of its last backup.

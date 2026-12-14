@@ -208,7 +208,7 @@
     var s=d.summary, p=d.period, w=d.workshop||{}, typ={opening:'Anfangsbestand',sale:'Bareinnahme',deposit:'Einlage',refund:'Erstattung',withdrawal:'Entnahme/Ausgabe'};
     var lines=['Unterlagen für die Steuerberatung', 'Werkstatt: '+(w.name||w.brand||''), (w.address||''), 'Steuernummer: '+(w.steuerNr||'-')+'   USt-IdNr.: '+(w.taxId||'-'),
       'Rechtsform: '+(taxSetup(w).legalLabel||'nicht angegeben')+'   Voranmeldung: '+({month:'monatlich',quarter:'vierteljährlich',year:'jährlich'})[taxSetup(w).vaPeriod]+'   Versteuerung: '+(taxSetup(w).method==='ist'?'Ist':'Soll'),
-      'Zeitraum: '+p.label+' ('+deDate(p.from)+' – '+deDate(p.to)+')', 'Erstellt: '+deDate(businessDay(d.createdAt))+' mit WerkPilot', '',
+      'Zeitraum: '+p.label+' ('+deDate(p.from)+' – '+deDate(p.to)+')', 'Erstellt: '+deDate(businessDay(d.createdAt))+' mit Tabah Werkstatt', '',
       'AUSGANGSRECHNUNGEN ('+s.salesCount+')', '  Netto:            '+de(s.salesNet)+' EUR', '  Umsatzsteuer 19 %: '+de(s.salesVat19)+' EUR', '  Umsatzsteuer 7 %:  '+de(s.salesVat7)+' EUR', '  Brutto:           '+de(s.salesTotal)+' EUR', '',
       'EINGANGSRECHNUNGEN / WARENEINKAUF ('+s.purCount+')', '  Netto:    '+de(s.purNet)+' EUR', '  Vorsteuer: '+de(s.purVat)+' EUR', '  Brutto:   '+de(s.purTotal)+' EUR', '',
       'AUSGABEN / SONSTIGES ('+s.expCount+')', '  Netto:    '+de(s.expNet)+' EUR', '  Vorsteuer: '+de(s.expVat)+' EUR', '  Brutto:   '+de(s.expTotal)+' EUR', '',

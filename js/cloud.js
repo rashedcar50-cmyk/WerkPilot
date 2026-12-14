@@ -6,7 +6,7 @@ async function sbReady(){
 
 /* ===== Relation helpers =====
    The real tables use numeric bigint ids for relations (customer_id,
-   vehicle_id, ...), but WerkPilot's local records use string ids
+   vehicle_id, ...), but Tabah Werkstatt's local records use string ids
    (e.g. "c_abc123"). resolveCloudId looks up the related local
    record's cloudId, syncing it first (recursively) if it hasn't
    synced yet -- this makes relation order self-healing instead of

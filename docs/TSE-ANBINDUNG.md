@@ -1,4 +1,4 @@
-# WerkPilot und fiskaly SIGN DE v2
+# Tabah Werkstatt und fiskaly SIGN DE v2
 
 Stand der Implementierung 1.77.20 für den geplanten Start im Januar 2027. Vor der ersten echten Barzahlung müssen der Betreiber, die Steuerberatung und fiskaly die TEST-Abnahme abschließen. Die Software enthält weder Anbieterzugänge noch einen TSE-Simulator. Ohne funktionsfähige Anbindung bleibt Bargeld gesperrt. Die Umsatzsteuerdateien sind Arbeitsunterlagen ohne DSFinV-K-Zertifizierung.
 
@@ -15,7 +15,7 @@ Stand der Implementierung 1.77.20 für den geplanten Start im Januar 2027. Vor d
 
 Für jede rechtlich selbstständige Werkstatt im fiskaly HUB die zugehörige Organisation bzw. verwaltete Organisation und das richtige Steuerpflichtigenkonto prüfen. Die Werkstatt benötigt eigene Zugänge, eine eigene TSS und je elektronischem Aufzeichnungssystem einen eigenen Client. TEST und LIVE strikt trennen. Mit fiskaly die zulässige Mandantenstruktur, Kosten, Zertifizierung, Standorte und Aufbewahrung vereinbaren.
 
-Im Supabase Dashboard unter **Edge Functions → Secrets** das passende Paar hinterlegen. Niemals Schlüssel in WerkPilot, Git, Chat, Screenshots oder der Shell-Historie ablegen.
+Im Supabase Dashboard unter **Edge Functions → Secrets** das passende Paar hinterlegen. Niemals Schlüssel in Tabah Werkstatt, Git, Chat, Screenshots oder der Shell-Historie ablegen.
 
 | Geltungsbereich | Secret-Namen |
 |---|---|
@@ -27,14 +27,14 @@ Im Supabase Dashboard unter **Edge Functions → Secrets** das passende Paar hin
 
 Beide Werte zusammen aktualisieren. Bei Rotation aktive Function-Instanzen neu bereitstellen, damit alte Bearer-Token aus dem Speicher verschwinden. Vor dem Wechsel alle offenen Vorgänge aufarbeiten. TEST oder LIVE folgt aus dem Anmeldeergebnis von fiskaly. Es gibt keinen Umschalter, der einen Testschlüssel zu einem Live-Schlüssel macht.
 
-## 3. Einrichtung in WerkPilot
+## 3. Einrichtung in Tabah Werkstatt
 
 1. Als Manager oder Entwickler der richtigen Werkstatt anmelden, Steuerdaten, vollständigen Firmennamen und Anschrift prüfen. **Einstellungen → TSE → TSE-Status aktualisieren** aufrufen. Die Umgebung muss vor der Abnahme deutlich als TEST gekennzeichnet sein.
 2. **TSS anlegen / PUK abrufen** bestätigen. Die Admin-PUK sofort in einem geeigneten externen Passworttresor der Werkstatt sichern. Keine Ablage in einer Werkstattnotiz. Bei abgerissener Antwort denselben Schritt wiederholen. Die TSS-ID ist bereits reserviert. Solange die TSS im Zustand CREATED ist, erlaubt fiskaly die Wiederherstellung der PUK. Nach der Bereitstellung ist dies nicht mehr möglich.
 3. Erst nach bestätigter Sicherung **Bereitstellen** wählen. Der Wechsel nach UNINITIALIZED kann länger als 30 Sekunden dauern. Bei Unterbrechung Status neu laden und den angebotenen Schritt fortsetzen.
-4. Über **PIN setzen / zurücksetzen** PUK und neue Admin-PIN mit mindestens sechs Zeichen eingeben. PIN außerhalb der App sicher verwahren. WerkPilot speichert weder PIN noch PUK. Danach **Initialisieren** mit der PIN wählen. Nach fehlgeschlagener Anmeldung keine PIN durchprobieren. Nach fünf Fehlversuchen kann eine Entsperrung mit der PUK nötig sein.
+4. Über **PIN setzen / zurücksetzen** PUK und neue Admin-PIN mit mindestens sechs Zeichen eingeben. PIN außerhalb der App sicher verwahren. Tabah Werkstatt speichert weder PIN noch PUK. Danach **Initialisieren** mit der PIN wählen. Nach fehlgeschlagener Anmeldung keine PIN durchprobieren. Nach fünf Fehlversuchen kann eine Entsperrung mit der PUK nötig sein.
 5. **Kasse anlegen / ersetzen** wählen. Stabile interne Kassen-ID, tatsächliche eindeutige Seriennummer des Aufzeichnungssystems, Name, Standort und PIN eintragen. Im Status REGISTERED und die Zuordnung zur richtigen Kasse prüfen. Bei Unterbrechung **Registrierung fortsetzen** mit unveränderten Daten. Eine andere physische Kasse braucht eine eigene Zuordnung.
-6. **Signierten Test ausführen** nur in TEST. Das ist ein Trainingsvorgang mit eigener stabiler UUID, ohne Rechnungszahlung oder Kassenumsatz. Ein erneuter Aufruf zeigt den gespeicherten Testbeleg. Nummer, beide Seriennummern, Signaturzähler, Zeitformat, Signatur, öffentlichen Schlüssel und QR-Code mit fiskaly prüfen. Echte Belege niemals im TEST-System erfassen. Normale Barbuchungen im TEST-System verändern dessen WerkPilot-Daten. Dafür ausschließlich ein getrenntes Testprojekt mit Testrechnungen verwenden.
+6. **Signierten Test ausführen** nur in TEST. Das ist ein Trainingsvorgang mit eigener stabiler UUID, ohne Rechnungszahlung oder Kassenumsatz. Ein erneuter Aufruf zeigt den gespeicherten Testbeleg. Nummer, beide Seriennummern, Signaturzähler, Zeitformat, Signatur, öffentlichen Schlüssel und QR-Code mit fiskaly prüfen. Echte Belege niemals im TEST-System erfassen. Normale Barbuchungen im TEST-System verändern dessen Tabah Werkstatt-Daten. Dafür ausschließlich ein getrenntes Testprojekt mit Testrechnungen verwenden.
 7. Zusätzlich im Testprojekt eine aktuelle Barverkaufsrechnung, eine ältere offene Rechnung, Gegenbuchung, zwei Kassen, Zählabschluss, Ausfall und Wiederaufnahme sowie einen Nachdruck prüfen. Einen gedruckten QR-Code mit dem Prüfwerkzeug des Anbieters lesen. Erst nach Abnahme Bargeld freigeben.
 
 ## 4. Betrieb und Fehlerfälle
@@ -42,7 +42,7 @@ Beide Werte zusammen aktualisieren. Bei Rotation aktive Function-Instanzen neu b
 - Im Kassenbuch vor jeder Buchung die richtige Kasse und Umgebung prüfen. Bei mehreren Kassen die Kasse des Geräts auswählen. Der Tagesabschluss erfordert einen gezählten Bestand und darf keine offene Reservierung haben.
 - Bei unklarem Ergebnis keine zweite Zahlung anlegen. Kassenbuch aktualisieren und die vorhandene Reservierung **Abgleichen**. Die ursprüngliche UUID bleibt erhalten. Bei ACTIVE setzt der Abgleich denselben Vorgang fort, bei FINISHED übernimmt er die vorhandene Signatur. Bei unklarer Antwort bleibt die Reservierung offen. Ein bereits signierter Vorgang kann nur über eine fachlich zulässige Gegenbuchung berichtigt werden.
 - **Abbruch prüfen** nur mit dokumentiertem Grund. Erst die bestätigte Stornierung beim Anbieter erlaubt den lokalen Abschluss als abgebrochen. Bei widersprüchlichem Status die Kasse sperren und den Betreiber einschalten.
-- Für eine vorhandene Reservierung bei erreichbarem WerkPilot-Server **Ausfall dokumentieren** wählen. Beginn, Ursache, betroffene Kasse und Maßnahmen festhalten. Der vorläufige Beleg zeigt „TSE ausgefallen“. Nach Wiederherstellung abgleichen, Abschluss und Ausfallnachweis gemeinsam aufbewahren. Diese Funktion ersetzt weder eine vollständige Offline-Kasse noch ein genehmigtes Notverfahren. Bei Ausfall des WerkPilot-Servers oder ohne Reservierung keine ungesicherte Zahlung in WerkPilot erfassen. Vorab mit Steuerberatung und Anbieter ein Ersatzverfahren vereinbaren.
+- Für eine vorhandene Reservierung bei erreichbarem Tabah Werkstatt-Server **Ausfall dokumentieren** wählen. Beginn, Ursache, betroffene Kasse und Maßnahmen festhalten. Der vorläufige Beleg zeigt „TSE ausgefallen“. Nach Wiederherstellung abgleichen, Abschluss und Ausfallnachweis gemeinsam aufbewahren. Diese Funktion ersetzt weder eine vollständige Offline-Kasse noch ein genehmigtes Notverfahren. Bei Ausfall des Tabah Werkstatt-Servers oder ohne Reservierung keine ungesicherte Zahlung in Tabah Werkstatt erfassen. Vorab mit Steuerberatung und Anbieter ein Ersatzverfahren vereinbaren.
 - Beim Kassenwechsel offene Vorgänge und Zählabschluss erledigen. In den Einstellungen die alte Kasse mit Grund und PIN stilllegen. Danach neue Seriennummer registrieren. Die alte Zuordnung und Belege bleiben erhalten. Bei Stilllegung der letzten Kasse die TSS nur mit ausdrücklicher Freigabe, nach Export und Sicherung, dauerhaft deaktivieren. Das ist unwiderruflich. Bei unterbrochenem Vorgang denselben Schritt fortsetzen.
 
 ## 5. Von TEST zu LIVE und neue Kunden
@@ -57,7 +57,7 @@ Für jeden neuen Werkstattkunden die interne ID und Mitgliedschaften prüfen, ei
 
 ## 6. Finanzamt und fachliche Abnahme
 
-Für 2027 gilt nach [§ 146a Abs. 4 AO](https://www.gesetze-im-internet.de/ao_1977/__146a.html) grundsätzlich die elektronische Mitteilung **innerhalb eines Monats nach Anschaffung oder Außerbetriebnahme**. Je Steuerpflichtigem und Betriebsstätte in Mein ELSTER das Formular „Mitteilung über elektronische Aufzeichnungssysteme (§ 146a Absatz 4 AO)“ verwenden. Die vollständige Zuordnung aller betroffenen Systeme der Betriebsstätte prüfen und das Übertragungsprotokoll aufbewahren. WerkPilot meldet nichts automatisch.
+Für 2027 gilt nach [§ 146a Abs. 4 AO](https://www.gesetze-im-internet.de/ao_1977/__146a.html) grundsätzlich die elektronische Mitteilung **innerhalb eines Monats nach Anschaffung oder Außerbetriebnahme**. Je Steuerpflichtigem und Betriebsstätte in Mein ELSTER das Formular „Mitteilung über elektronische Aufzeichnungssysteme (§ 146a Absatz 4 AO)“ verwenden. Die vollständige Zuordnung aller betroffenen Systeme der Betriebsstätte prüfen und das Übertragungsprotokoll aufbewahren. Tabah Werkstatt meldet nichts automatisch.
 
 Benötigt werden insbesondere Name, Steuernummer, Betriebsstätte, Art und Anzahl der Aufzeichnungssysteme, deren Seriennummern, Anschaffungs- und gegebenenfalls Außerbetriebnahmedaten sowie TSE-Art, Seriennummer und Zertifizierungsangaben aus den Anbieterunterlagen. Miet- und Leasingfälle, Fristbeginn, Änderungen und die aktuellen Formularanforderungen mit der Steuerberatung klären.
 

@@ -43,7 +43,7 @@ function downloadWorkshopFile(cid, tag){
   const pack=workshopPack(cid);
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([JSON.stringify(pack,null,2)],{type:'application/json'}));
-  a.download='werkpilot-werkstatt-'+cid+'-'+(tag?tag+'-':'')+new Date().toISOString().slice(0,10)+'.json';
+  a.download='tabah-werkstatt-'+cid+'-'+(tag?tag+'-':'')+new Date().toISOString().slice(0,10)+'.json';
   a.click();
 }
 // Settings > "Cloud-Sicherungen": the daily snapshots of this workshop, save now, restore one.
@@ -232,7 +232,7 @@ function settings(){
   const a=document.createElement('a');
   a.href=URL.createObjectURL(blob);
   db.settings.lastBackup=new Date().toISOString(); save();
-  a.download='werkpilot-backup-'+new Date().toISOString().slice(0,10)+'.json';
+  a.download='tabah-werkstatt-backup-'+new Date().toISOString().slice(0,10)+'.json';
   a.click();
   toast(t('exported'));
  };
