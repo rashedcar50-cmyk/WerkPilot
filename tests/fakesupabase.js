@@ -31,13 +31,17 @@ module.exports=function makeServer(pks){
               }
             };
           }
-          return {eq:async(k,v)=>{
+          // .update(row).eq('id',x).eq('company_id',y): every filter must match; the write runs when awaited.
+          const filters=[]; let first;
+          const run=async()=>{
             if(server.offline) throw new Error('network');
-            const target=table(n).find(r=>r[k]===v);
+            const target=table(n).find(r=>filters.every(([k,v])=>r[k]===v));
             if(target) Object.assign(target,JSON.parse(JSON.stringify(row)));
-            server.log.push(['update',n,v]);
+            server.log.push(['update',n,first]);
             return {error:null};
-          }};
+          };
+          const chain={eq(k,v){ if(!filters.length) first=v; filters.push([k,v]); return chain; }, then:(res,rej)=>run().then(res,rej)};
+          return chain;
         },
         insert(row){
           if(row.id==null && pks[n]?.[0]==='id'){

@@ -30,7 +30,7 @@ WP.loadScript = function(src){
     const s=document.createElement('script');
     s.src=src; s.async=true;
     s.onload=function(){ resolve(true); };
-    s.onerror=function(){ reject(new Error('load '+src)); };
+    s.onerror=function(){ delete WP._loading[src]; s.remove(); reject(new Error('load '+src)); };   // a failed load is not remembered (review 14.12.2026, M01)
     document.head.appendChild(s);
   });
   return WP._loading[src];

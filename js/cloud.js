@@ -397,7 +397,7 @@ async function upsertPurchaseCloud(p){
     let error;
     if(p.original) row.original_invoice=p.original;
     if(p.cloudId){
-      ({ error } = await sb.from('purchases').update(row).eq('id', p.cloudId));
+      ({ error } = await sb.from('purchases').update(row).eq('id', p.cloudId).eq('company_id',row.company_id));
     } else {
       const res = await sb.from('purchases').insert(row).select('id').single();
       error = res.error;
@@ -450,7 +450,7 @@ async function upsertCustomerCloud(c){
     const sent=captureSyncBase('customers',c);
     const row=customerToRow(c);
     if(c.cloudId){
-      const {error}=await sb.from('customers').update(row).eq('id',c.cloudId);
+      const {error}=await sb.from('customers').update(row).eq('id',c.cloudId).eq('company_id',row.company_id);
       if(error){ markSyncError(c,error.message,'customers'); } else markSyncOk(c,'customers',sent,row.updated_at);
     } else {
       const {data,error}=await sb.from('customers').insert(row).select('id').single();
@@ -481,7 +481,7 @@ async function upsertInventoryCloud(item){
     if(item.cloudId){
       // A stale price edit must not put back stock booked by another device.
       if(sent && syncBase('inventory',item)?.qty===sent.qty) delete row.qty;
-      const {error}=await sb.from('inventory').update(row).eq('id',item.cloudId);
+      const {error}=await sb.from('inventory').update(row).eq('id',item.cloudId).eq('company_id',row.company_id);
       if(error){ markSyncError(item,error.message,'inventory'); } else markSyncOk(item,'inventory',sent,row.updated_at);
     } else {
       const {data,error}=await sb.from('inventory').insert(row).select('id').single();
@@ -544,7 +544,7 @@ async function upsertVehicleCloud(v){
     // an empty photo is never sent: it would delete the picture already in the cloud
     if(v.photo && v.photo.length<180000) row.photo=v.photo;
     if(v.cloudId){
-      const {error}=await sb.from('vehicles').update(row).eq('id',v.cloudId);
+      const {error}=await sb.from('vehicles').update(row).eq('id',v.cloudId).eq('company_id',row.company_id);
       if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } markSyncError(v,error.message,'vehicles'); } else markSyncOk(v,'vehicles',sent,row.updated_at);
     } else {
       // Cross-device dedup bugfix (2026-11-12): a vehicle with no LOCAL
@@ -567,7 +567,7 @@ async function upsertVehicleCloud(v){
         }catch(e){ window.WP?.Diagnostics?.record('sync','vehicles',e); }
       }
       if(existingId){
-        const {error}=await sb.from('vehicles').update(row).eq('id',existingId);
+        const {error}=await sb.from('vehicles').update(row).eq('id',existingId).eq('company_id',row.company_id);
         if(error){ if(/factory_data/.test(error.message||'') && !window.__noFactoryData){ window.__noFactoryData=true; return upsertVehicleCloud(v); } markSyncError(v,error.message,'vehicles'); }
         else{ v.cloudId=existingId; markSyncOk(v,'vehicles',sent,row.updated_at); save(); }
       } else {
@@ -620,7 +620,7 @@ async function upsertRepairCloud(r){
     const row={company_id:r.companyId||'de',vehicle_id:vehicleCloudId!=null?String(vehicleCloudId):'',description:r.description||'',complaint:r.complaint||'',tech:r.tech||'',hours:Number(r.hours||0),status:r.status||'',km:Number(r.km||0)||null,fuel:r.fuel||'',jobs:JSON.stringify(r.jobs||[]),parts:JSON.stringify(r.parts||[]),photos:JSON.stringify((r.photos||[]).map(x=>({kind:x.kind,url:x.url}))),repair_date:r.date||new Date().toISOString().slice(0,10)};
     if(r.cloudId){
       if(sent && syncBase('repairs',r)?.parts===sent.parts) delete row.parts;
-      const {error}=await sb.from('repairs').update(row).eq('id',r.cloudId);
+      const {error}=await sb.from('repairs').update(row).eq('id',r.cloudId).eq('company_id',row.company_id);
       if(error){ markSyncError(r,error.message,'repairs'); } else markSyncOk(r,'repairs',sent);
     } else {
       const {data,error}=await sb.from('repairs').insert(row).select('id').single();
@@ -662,7 +662,7 @@ async function upsertAppointmentCloud(a){
     const sent=captureSyncBase('appointments',a);
     const row={company_id:a.companyId||'de',customer_id:customerCloudId,vehicle_id:vehicleCloudId,title,status:a.status||'confirmed',start_at:startAt,notes:a.note||'',metadata:{tech:a.tech||'',time:a.time||''},updated_at:syncedAt};
     if(a.cloudId){
-      const {error}=await sb.from('appointments').update(row).eq('id',a.cloudId);
+      const {error}=await sb.from('appointments').update(row).eq('id',a.cloudId).eq('company_id',row.company_id);
       if(error){ markSyncError(a,error.message,'appointments'); } else { a.updatedAt=syncedAt; markSyncOk(a,'appointments',sent); }
     } else {
       const {data,error}=await sb.from('appointments').insert(row).select('id').single();
@@ -708,8 +708,15 @@ async function loadInvoicesFromCloud(pass){
 }
 const invoiceMarks=['payments','paid','paidAmount','openAmount','paymentStatus','payment',
   'lifecycleStatus','stornoAt','stornoBy','stornoById','stornoRequest','replacedBy','replacedById'];
+// One cloud write per invoice at a time: issuing and the payment right after it must not both insert the
+// invoice (review 14.12.2026, H13). A second call waits for the first and then updates the same row.
+const invoiceWrites=new Map();
 async function upsertInvoiceCloud(inv){
+  const turnBefore=inv&&invoiceWrites.get(inv.id); let turnDone=()=>{};
+  const turn=new Promise(r=>{ turnDone=r; });
+  if(inv) invoiceWrites.set(inv.id,turn);
   try{
+    if(turnBefore) await turnBefore;
     const sb=window.supabaseClient; if(!sb) return;
     const net = Number(inv.net||0), total = Number(inv.total||0);
     window.WP.Payments.apply(inv);
@@ -766,6 +773,7 @@ async function upsertInvoiceCloud(inv){
       else if(error){ markSyncError(inv,error.message,'invoices'); }
     }
   }catch(e){markSyncError(inv,e.message,'invoices')}
+  finally{ turnDone(); if(inv && invoiceWrites.get(inv.id)===turn) invoiceWrites.delete(inv.id); }
 }
 // ---- Receipts (photos/PDF of purchase invoices and expenses), owner 03.12.2026 ----
 // Private bucket `workshop-receipts`, one folder per workshop: <company id>/<kind>/<file>. Only members of
@@ -837,10 +845,10 @@ async function upsertExpenseCloud(x){
     const sb=window.supabaseClient; if(!sb) return;
     const syncedAt = syncTimestamp(x);
     const sent=captureSyncBase('expenses',x);
-    const row={company_id:x.companyId||'de',category:x.category||'',description:x.note||x.description||'',expense_date:x.date||new Date().toISOString().slice(0,10),net_amount:expenseAmounts(x).net,tax_amount:expenseAmounts(x).tax,total_amount:expenseAmounts(x).total,payment_method:x.payment_method||'',receipt_number:x.receipt_number||'',metadata:{supplier_name:x.supplier_name||'',taxRate:x.taxRate===undefined?null:x.taxRate,receipt_url:x.receipt_url||'',cashOperation:x.cashOperation||'',cashPending:x.cashPending||null},notes:x.note||'',updated_at:syncedAt};
+    const row={company_id:x.companyId||'de',category:x.category||'',description:x.note||x.description||'',expense_date:x.date||new Date().toISOString().slice(0,10),net_amount:expenseAmounts(x).net,tax_amount:expenseAmounts(x).tax,total_amount:expenseAmounts(x).total,payment_method:x.payment_method||'',receipt_number:x.receipt_number||'',metadata:{supplier_name:x.supplier_name||'',taxRate:x.taxRate===undefined?null:x.taxRate,receipt_url:x.receipt_url||'',cashOperation:x.cashOperation||'',cashPending:x.cashPending||null,noJournal:x.noJournal?true:undefined},notes:x.note||'',updated_at:syncedAt};
     if(x.original) row.original_invoice=x.original;
     if(x.cloudId){
-      const {error}=await sb.from('expenses').update(row).eq('id',x.cloudId);
+      const {error}=await sb.from('expenses').update(row).eq('id',x.cloudId).eq('company_id',row.company_id);
       if(error){ markSyncError(x,error.message,'expenses'); } else { x.updatedAt=syncedAt; markSyncOk(x,'expenses',sent); }
     } else {
       const {data,error}=await sb.from('expenses').insert(row).select('id').single();
@@ -859,7 +867,7 @@ async function loadExpensesFromCloud(pass){
       id:'ex_cloud_'+r.id, cloudId:r.id, companyId:r.company_id||'de',
       category:r.category||'', note:r.notes||r.description||'', date:r.expense_date||'',
       amount:Number(r.total_amount||0), total_amount:Number(r.total_amount||0), net_amount:Number(r.net_amount||0), tax_amount:Number(r.tax_amount||0),
-      payment_method:r.payment_method||'', receipt_number:r.receipt_number||'', supplier_name:(r.metadata&&r.metadata.supplier_name)||'', receipt_url:(r.metadata&&r.metadata.receipt_url)||'', cashOperation:(r.metadata&&r.metadata.cashOperation)||'', cashPending:(r.metadata&&r.metadata.cashPending)||null, ...(r.original_invoice?{original:r.original_invoice}:{}),
+      payment_method:r.payment_method||'', receipt_number:r.receipt_number||'', supplier_name:(r.metadata&&r.metadata.supplier_name)||'', receipt_url:(r.metadata&&r.metadata.receipt_url)||'', cashOperation:(r.metadata&&r.metadata.cashOperation)||'', cashPending:(r.metadata&&r.metadata.cashPending)||null, noJournal:!!(r.metadata&&r.metadata.noJournal)||undefined, ...(r.original_invoice?{original:r.original_invoice}:{}),
       taxRate:(r.metadata&&r.metadata.taxRate!=null)?Number(r.metadata.taxRate):undefined, updatedAt:r.updated_at||''
     })));
     repushLocalWinners(localWon, upsertExpenseCloud);

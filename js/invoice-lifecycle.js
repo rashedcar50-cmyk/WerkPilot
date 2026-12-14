@@ -57,7 +57,8 @@
     if(!canCancel(inv)) return null;
     var lines=(inv.lines||[]).map(function(l){
       var c={}; for(var k in l) c[k]=l[k];
-      c.qty = neg(Number(l.qty===undefined||l.qty===''?1:l.qty));
+      // The quantity is mirrored exactly, not rounded to cents: 0,125 l stays 0,125 l (review 14.12.2026, M16).
+      c.qty = (function(q){ return q===0 ? 0 : -q; })(Number(l.qty===undefined||l.qty===''?1:l.qty));
       return c;
     });
     return {

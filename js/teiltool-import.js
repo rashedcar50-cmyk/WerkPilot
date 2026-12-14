@@ -97,6 +97,11 @@
     const lines=toLines(p,19,null);
     // The cart was sent from an open invoice draft: its parts are added to that draft (no new one).
     const target=p.inv && (db.invoices||[]).find(x=>x.id===p.inv && x.companyId===session.company.id && x.lifecycle==='draft');
+    // The cart belongs to a draft of another workshop on this device: nothing is created here (review 14.12.2026, H12).
+    if(p.inv && !target && (db.invoices||[]).some(x=>x.id===p.inv && x.companyId!==session.company.id)){
+      toast((db.settings||{}).uiLang==='ar'?'هذه السلة تخص فاتورة في ورشة أخرى. اختر تلك الورشة ثم افتح الرابط من جديد.':'Dieser Warenkorb gehört zu einer Rechnung einer anderen Werkstatt. Bitte diese Werkstatt wählen und den Link erneut öffnen.');
+      return false;
+    }
     if(target){
       target.lines=(target.lines||[]).concat(lines);
       const tot=computeInvoiceTotals(target.lines, Number(target.discount)||0);
@@ -123,9 +128,11 @@
     const add=document.getElementById('ttVehAdd');
     if(add) add.onclick=()=>{
       // Keep the cart while the vehicle form is open; resume() reopens it.
-      api._resume=p;
+      api._resume={p,company:session.company.id,at:Date.now()};
       const cust=document.getElementById('fcust'); const cid=cust&&cust.value!=='walkin'?cust.value:'';
-      vehicleModal({hsn:p.veh.hsn,tsn:p.veh.tsn,make:p.veh.make,model:p.veh.model||p.veh.label,customerId:cid});
+      vehicleModal({hsn:p.veh.hsn,tsn:p.veh.tsn,make:p.veh.make,model:p.veh.model||p.veh.label,catalogVehicleId:p.veh.cid||'',customerId:cid});
+      // Closing the form without saving ends the wait: a later, unrelated vehicle never reopens this cart (review 14.12.2026, H09).
+      ['xmod','mcancel'].forEach(k=>{ const b=document.getElementById(k); if(b){ const was=b.onclick; b.onclick=function(ev){ api._resume=null; if(was) return was.call(this,ev); }; } });
     };
   }
   function seen(id){ return (db.settings.ttImports||[]).includes(id); }
@@ -133,6 +140,8 @@
   const api={
     decode, validate, toLines, fetchCosts, _resume:null,
     pending(){ try{ return sessionStorage.getItem(KEY)||''; }catch(e){ return ''; } },
+    // Logout or workshop change: a waiting cart is dropped.
+    clear(){ api._resume=null; try{ sessionStorage.removeItem(KEY); }catch(e){} },
     // Called once after login.
     consume(){
       const raw=api.pending(); if(!raw) return false;
@@ -140,15 +149,22 @@
       const p=validate(decode(raw));
       if(!p){ toast(t('ttBad')); return false; }
       if(typeof canEdit==='function' && !canEdit()){ toast(t('ttBad')); return false; }
-      const go=()=>{ mark(p.id); session.page='invoices'; render(); setTimeout(()=>open(p),150); };
+      const go=()=>{ session.page='invoices'; render(); setTimeout(()=>{
+        Promise.resolve().then(()=>open(p)).then(r=>{ if(r!==false) mark(p.id); }).catch(e=>{
+          console.error(e);
+          try{ sessionStorage.setItem(KEY,raw); }catch(x){}
+          toast((t('errorGeneric')||'Fehler')+': '+((e&&e.message)||''));
+        });
+      },150); };
       // The same cart is not imported twice by accident (reload, back button).
       if(seen(p.id)) askConfirm(t('ttAgain'), t('ttAgainHint'), go); else go();
       return true;
     },
     // After the vehicle from the cart was created: back to the draft.
     resume(vehicle){
-      const p=api._resume; if(!p) return false;
-      api._resume=null; setTimeout(()=>open(p,vehicle),150); return true;
+      const r=api._resume; api._resume=null;
+      if(!r || !r.p || !session || !session.company || r.company!==session.company.id || Date.now()-r.at>30*60*1000) return false;
+      setTimeout(()=>open(r.p,vehicle),150); return true;
     }
   };
   window.WP=window.WP||{}; WP.TeiltoolImport=api;

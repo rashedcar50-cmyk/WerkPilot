@@ -196,9 +196,19 @@ async function consumeSharedWhatsApp(){
     if(!res) return false;
     const blob=await res.blob();
     await cache.delete('latest');
+    // A picture left over from an earlier day is dropped, not opened (review 14.12.2026, H20).
+    const at=Number(res.headers.get('x-received')||0);
+    if(at && Date.now()-at>60*60*1000) return false;
     window._sharedWaFile=new File([blob],'whatsapp.jpg',{type:blob.type||'image/jpeg'});
     return true;
   }catch(e){ return false; }
 }
 window.consumeSharedWhatsApp=consumeSharedWhatsApp;
+// Logout: nothing handed over for one user waits for the next one on a shared device.
+async function clearHandovers(){
+  window._sharedWaFile=null;
+  try{ if(window.WP&&WP.TeiltoolImport&&WP.TeiltoolImport.clear) WP.TeiltoolImport.clear(); }catch(e){}
+  try{ const c=await caches.open('share-inbox'); await c.delete('latest'); }catch(e){}
+}
+window.clearHandovers=clearHandovers;
 
