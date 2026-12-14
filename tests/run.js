@@ -2460,12 +2460,12 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const latNum=new Function(pr.match(/function latNum\(v\)\{[\s\S]*?\n\}/)[0]+';return latNum;')();
   assert(/hourlyRate:\(\(\)=>\{ const n=latNum\(\$\('#hrate'\)\.value\)/.test(ap) && latNum('92,50')===92.5 && latNum('100')===100,'settings: hourly rate 92,50 is saved as 92.5, not replaced by 85');
 }
-// ---- Public name WerkPilot for search engines, access by invitation only (1.70.2) ----
+// ---- Public name Tabah Werkstatt (renamed 15.12.2026) for search engines, access by invitation only (1.70.2) ----
 {
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), mf=JSON.parse(fs.readFileSync(path.join(root,'manifest.json'),'utf8')), ap=appSources;
-  assert(/<title>WerkPilot – Werkstattsoftware/.test(ih) && /name="description" content="WerkPilot/.test(ih) && /index,follow/.test(ih) && /<h1>WerkPilot/.test(ih) && mf.short_name==='WerkPilot','the program is findable as WerkPilot');
+  assert(/<title>Tabah Werkstatt – Werkstattsoftware/.test(ih) && /name="description" content="Tabah Werkstatt/.test(ih) && /index,follow/.test(ih) && /<h1>Tabah Werkstatt – /.test(ih) && mf.short_name==='Tabah Werkstatt' && !/WerkPilot/.test(ih.replace(/werkpilot\.teiltool24\.de|logo-werkpilot\.png/g,'')) && !/WerkPilot/.test(JSON.stringify({n:mf.name,s:mf.short_name})),'the program is findable as Tabah Werkstatt; the earlier name is no longer shown');
   assert(/Zugang nur auf Einladung/.test(ih) && /Zugang anfragen/.test(ap) && !/signUp\(/.test(ap+fs.readFileSync(path.join(root,'js/auth.js'),'utf8')),'no self sign-up: access only by invitation');
-  assert((ap.match(/src="logo-werkpilot\.png" alt="WerkPilot/g)||[]).length===2 && fs.existsSync(path.join(root,'logo-werkpilot.png')) && /logo-werkpilot\.png/.test(fs.readFileSync(path.join(root,'sw.js'),'utf8')),'login pages show the WerkPilot logo');
+  assert((ap.match(/src="logo-werkpilot\.png" alt="Tabah Werkstatt/g)||[]).length===2 && fs.existsSync(path.join(root,'logo-werkpilot.png')) && /logo-werkpilot\.png/.test(fs.readFileSync(path.join(root,'sw.js'),'utf8')),'login pages show the WerkPilot logo');
   { const f=new Function('session',ap.match(/function appLogo\(\)\{[\s\S]*?\n\}/)[0]+';return appLogo();');
     assert(f({company:{id:'de'}}).src==='logo-app.jpg' && f({company:{id:'ws_1'}}).src==='logo-werkpilot.png' && f(null).src==='logo-werkpilot.png','only the owner workshop shows TABAH AUTO, other workshops see WerkPilot'); }
   // Own logo per workshop (1.70.2)

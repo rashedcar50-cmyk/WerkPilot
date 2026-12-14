@@ -298,7 +298,7 @@ function openStorage(){
     const req=window.indexedDB.open(storeKey,1);
     req.onupgradeneeded=()=>req.result.createObjectStore('state');
     req.onerror=()=>reject(req.error);
-    req.onblocked=()=>storageError('Lokaler Speicher blockiert. Bitte andere WerkPilot-Tabs schließen.');
+    req.onblocked=()=>storageError('Lokaler Speicher blockiert. Bitte andere Tabs von Tabah Werkstatt schließen.');
     req.onsuccess=()=>resolve(req.result);
   });
 }
@@ -319,7 +319,7 @@ async function initializeStorage(){
         return true;
       }
     }catch(ignore){}
-    return storageError('IndexedDB ist nicht verfügbar. WerkPilot kann die gespeicherten Daten nicht öffnen.');
+    return storageError('IndexedDB ist nicht verfügbar. Tabah Werkstatt kann die gespeicherten Daten nicht öffnen.');
   }
   let migrated=false;
   try{
