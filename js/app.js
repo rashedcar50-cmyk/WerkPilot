@@ -973,7 +973,7 @@ function paymentModal(iid){
    const label=book?.info ? ' · '+book.info.name+' / '+book.info.serial : '';
    methods.push(['cash',t('payCash')+label]);
  } else methods.push(['cash',t('payCash')+' – '+L('noch nicht freigeschaltet (TSE)','غير مفعّل بعد (TSE)'),true]);   // listed, greyed out, until the register and TSE are active
- const method=methods.some(m=>m[0]===inv.payment)?inv.payment:'';
+ const method=methods.some(m=>m[0]===inv.payment && !m[2])?inv.payment:'';   // a disabled method is not preselected and no other one takes its place (review 14.12.2026, H01)
  const history=records.map(p=>[esc(p.date),esc(payLabel(p.method)),money(p.amount),esc(p.note||'')]);
  const review=[...records.filter(p=>p.conflict),...(inv.paymentReview||[])];
  const summary=(review.length?'<p role="alert">Zahlungskonflikt prüfen · '+review.map(p=>esc(p.date)+' '+money(p.amount)+' '+esc(p.method)).join(' / ')+'</p>':'')+`<p>${t('paid')} · ${money(balance.paidAmount)} &nbsp; ${L('Offen','المتبقي')} · ${money(balance.openAmount)}</p>`+

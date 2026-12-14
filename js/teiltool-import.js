@@ -53,7 +53,7 @@
   }
   // Teiltool shows prices including VAT; the editor works with net prices.
   function toLines(p,rate,costs){
-    rate=Number(rate)||19;
+    rate=(rate===''||rate==null||!Number.isFinite(Number(rate))||Number(rate)<0)?19:Number(rate);   // 0 % stays 0 % (review 14.12.2026, B07)
     // The shop price is what the workshop pays (buy); its own margin is added
     // in the editor (see partsMarkup in invoice-edit.js). The owner's own workshop is the
     // same company as the shop: it takes the parts at cost (net purchase price), owner 03.12.2026.
