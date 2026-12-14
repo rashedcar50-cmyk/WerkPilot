@@ -93,6 +93,10 @@
           throw Error('Barbuchungen benötigen eine aktive TSE und das heutige Datum.');
         const book=W.cashBook();
         if(!book || book.companyId!==cid) throw Error('Kassenbuch nicht verfügbar.');
+        // A cash refund must name the cash booking it reverses; the TSE service refuses one without it (REFUND_REVIEW).
+        // Refused here before anything is reserved (review 14.12.2026, B04/B05).
+        if(n<0 && WP.CashTse && WP.CashTse.edge)
+          throw Error('Barerstattung: Bitte die Barzahlung im Kassenbuch stornieren (Storno) oder per Bank erstatten.');
         const entry=await WP.Cash.record(book,{type:n>0?'sale':'refund',amount:Math.abs(amount),at:new Date().toISOString(),
           user:session.user.name,cloudId:inv.cloudId,requireServer:inv.paymentLedger,invoiceId:inv.id,invoiceNumber:inv.number,note},WP.CashTse);
         if(entry.operationId){

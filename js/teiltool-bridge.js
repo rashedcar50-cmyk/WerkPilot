@@ -24,7 +24,7 @@
   }
   // Shop price (cents, gross or net) -> net editor price.
   function netPrice(cents,taxIncluded,rate){
-    rate=Number(rate)||19;
+    rate=(rate===''||rate==null||!Number.isFinite(Number(rate))||Number(rate)<0)?19:Number(rate);   // 0 % stays 0 % (review 14.12.2026, B07)
     return taxIncluded ? Math.round(cents/(1+rate/100))/100 : cents/100;
   }
   const api={

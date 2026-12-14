@@ -16,7 +16,7 @@ $('#content').innerHTML=head(t('expensesTitle'),`<button class="btn primary" id=
 $('#scanExpense').onclick=scanExpenseDocument;
 }
 // "1.234,50", "1234,5" and "1234.50" all mean the same amount.
-function parseAmount(v){ v=String(v==null?'':v).trim().replace(/[^\d.,-]/g,''); if(v.includes(',')) v=v.replace(/\./g,'').replace(',','.'); return Math.round((Number(v)||0)*100)/100; }
+function parseAmount(v){ v=String(v==null?'':v).trim(); if(/[^\d.,\s€-]/.test(v)) return 0;   /* "12x34" is not an amount (review 14.12.2026, H05) */ v=v.replace(/[^\d.,-]/g,''); if(v.includes(',')) v=v.replace(/\./g,'').replace(',','.'); return Math.round((Number(v)||0)*100)/100; }
 // <expense-cash>
 // A cash expense paid out of the till is booked once as a withdrawal in the signed cash book. After that the
 // amount, the payment method and the date are fixed. An old cash expense that is only being relabelled is left alone.
@@ -162,7 +162,12 @@ function expenseModal(existing){
     if(rf){ try{ $('#msave').disabled=true; o.receipt_url=await uploadReceipt(rf,'expense'); }catch(e){ $('#msave').disabled=false; put(); save(); return toast((t('errorGeneric')||'Fehler')+': '+(e.message||'')); } }
     put();
     if(isNew){ db.journal.push({id:id('j'),companyId:session.company.id,date:o.date,account:t('expenses'),debit:sp.total,credit:0,note:o.note}); audit('expense.create',o.note); }
-    else audit('expense.update',o.note+' '+o.total_amount);
+    else{
+      // The journal is never rewritten: a changed amount gets a correcting entry (review 14.12.2026, B06).
+      const was=Math.round(Number(before.total_amount!=null?before.total_amount:before.amount||0)*100), now=Math.round(Number(sp.total||0)*100), diff=(now-was)/100;
+      if(diff) db.journal.push({id:id('j'),companyId:session.company.id,date:todayISO(),account:t('expenses'),debit:diff>0?diff:0,credit:diff<0?-diff:0,note:'Korrektur: '+o.note});
+      audit('expense.update',o.note+' '+o.total_amount);
+    }
     save(); if(typeof upsertExpenseCloud==='function') upsertExpenseCloud(o); closeModal(); render();
   });
   const getExpReceipt=bindReceiptField('xRc');

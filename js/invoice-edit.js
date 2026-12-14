@@ -123,7 +123,12 @@ function parseInvoiceLine(l){
 // on the line; the workshop sets its own text in the settings.
 const LABOR_TEXT_DEFAULT='Arbeitswert: Aus- und Einbau, Funktionsprüfung';
 function laborText(){ const s=String(workshop().laborText||'').trim(); return s||LABOR_TEXT_DEFAULT; }
-function partsMarkup(){ const m=Number(workshop().partsMarkup); return Number.isFinite(m)&&m>=0&&m<=500?m:0; }
+// Default 40 % (owner 13.12.2026) for a workshop that has not set its own margin; a set 0 % stays 0 % (review 14.12.2026, B02).
+function partsMarkup(){ const v=workshop().partsMarkup; if(v==null||v==='') return 40; const m=Number(v); return Number.isFinite(m)&&m>=0&&m<=500?m:40; }
+// Default VAT rate of the open editor. 0 % is a valid rate and must not fall back to 19 % (review 14.12.2026, B07).
+function invDefTax(){ const el=document.querySelector('#ft'); const raw=el?String(el.value).trim():''; if(raw==='') return 19; const v=latNum(raw); return Number.isFinite(v)&&v>=0&&v<=100?v:19; }
+// One issue at a time: the confirmation runs after the modal's own save guard has ended (review 14.12.2026, B01).
+let invIssuing=false;
 function applyMarkup(buy,m){ return Math.round(Number(buy||0)*(1+(Number(m)||0)/100)*100)/100; }
 function setPartsMarkup(v){
   let m=latNum(v); if(!Number.isFinite(m)||m<0) m=0; if(m>500) m=500;
@@ -271,7 +276,7 @@ function addInvoiceRow(data){
         if(next){ next.focus(); next.select&&next.select(); }
         return;
       }
-      addInvoiceRow({tax:latNum($('#ft')?.value||19),kind:'parts'});
+      addInvoiceRow({tax:invDefTax(),kind:'parts'});
       const rows=document.querySelectorAll('#invRows tr');
       const last=rows[rows.length-1];
       const sku=last&&last.querySelector('.c-sku');
@@ -442,12 +447,14 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       WP.InvoiceParties.norm(typedCust)!==WP.InvoiceParties.norm(t('walkIn')||t('cashSale'))) ? typedCust : '';
     const pendingVeh=(!($('#fv')&&$('#fv').value) && window.__invPendingVehicle && window.__invPendingVehicle.text===($('#fvText')&&$('#fvText').value||'').trim()) ? window.__invPendingVehicle : null;
     const veh=vehicleOf($('#fv')&&$('#fv').value)||{};
-    const discount=latNum($('#fd')?.value), tax=latNum($('#ft')?.value)||19;
+    const discount=latNum($('#fd')?.value), tax=invDefTax();
     // Correctness fix (audit 2026-11-08): computeInvoiceTotals (js/invoice-print.js)
     // derives net/total per line's own tax rate, exactly like the print/preview
     // path -- so a mixed-rate invoice books the same total here that it prints.
     const totals=computeInvoiceTotals(lines, discount);
     const parts=totals.teile, labor=totals.leist, net=totals.net, total=totals.total;
+    // A normal invoice never ends below zero; a credit goes through the cancellation (review 14.12.2026, B03).
+    if(!(total>=0) || !(net>=0)) return toast((typeof db!=='undefined'&&db.settings&&db.settings.uiLang==='ar')?'المجموع سالب: الخصم أكبر من قيمة البنود. صحّح الخصم أو الأسعار.':'Der Rechnungsbetrag ist negativ: Der Rabatt ist höher als die Positionen. Bitte Rabatt oder Preise korrigieren.');
     let custIdFinal=custId||veh.customerId||'';
     // Drafts (js/invoice-drafts.js): "save as draft" keeps number and Leistungsdatum; issuing needs working time.
     const draftMode=!!window.__invDraftMode; window.__invDraftMode=false;
@@ -552,13 +559,23 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       if(settle) await settleOnIssue(obj);
       setTimeout(()=>previewInvoice(obj.id), 200);
     };
-    if(existing && !wasDraft) return issue();
+    const issueOnce=async ()=>{
+      if(invIssuing) return;
+      invIssuing=true;
+      const sb=document.querySelector('#msave'), db2=document.querySelector('#mdraft');
+      if(sb) sb.disabled=true; if(db2) db2.disabled=true;
+      try{ await issue(); }
+      catch(e){ console.error(e); toast((t('errorGeneric')||'Fehler')+': '+((e&&e.message)||'')); }
+      finally{ invIssuing=false; if(sb&&sb.isConnected) sb.disabled=false; if(db2&&db2.isConnected) db2.disabled=false; }
+    };
+    if(invIssuing) return;
+    if(existing && !wasDraft) return issueOnce();
     // Nothing gets a number before this confirmation: an issued invoice can
     // no longer be changed, only cancelled.
     const cName=(()=>{ const c=db.customers.find(x=>x.id===custIdFinal); return c?(c.companyName||c.name||''):(t('walkIn')||''); })();
     askConfirm(issueLabel,
       [cName, t('serviceDate')+': '+(obj.serviceDate?deDate(obj.serviceDate):'-'), t('netTotal')+': '+money(net), t('tax')+': '+money(total-net), t('total')+': '+money(total), '', t('issueHint')].filter((x,i)=>x||i===5).concat(noLabor?['',arUi?'⚠ بدون أجور عمالة. إلغاء = رجوع لإضافتها، حفظ = إصدار بدونها.':'⚠ Ohne Arbeitslohn. Abbrechen = zurück, um ihn einzutragen; Speichern = ohne ausstellen.']:[]).join('\n'),
-      issue);
+      issueOnce);
   }, existing&&existing.lifecycle!=='draft'?t('saveEdit'):issueLabel);
   // "Save as draft": next to the issue button for a new invoice or a draft.
   if((!existing || existing.lifecycle==='draft') && $('#msave')){
@@ -653,8 +670,8 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     }
     this.value='';
   };
-  if($('#addRow')) $('#addRow').onclick=()=>addInvoiceRow({tax:+$('#ft').value||19,kind:'parts'});
-  if($('#addLabor')) $('#addLabor').onclick=()=>{ addInvoiceRow({name:laborText(),qty:1,price:rate,tax:+$('#ft').value||19,kind:'labor'}); refreshInvoiceSums(); };
+  if($('#addRow')) $('#addRow').onclick=()=>addInvoiceRow({tax:invDefTax(),kind:'parts'});
+  if($('#addLabor')) $('#addLabor').onclick=()=>{ addInvoiceRow({name:laborText(),qty:1,price:rate,tax:invDefTax(),kind:'labor'}); refreshInvoiceSums(); };
   // Quick entry: choosing labour writes the default text into the description (selected, so typing replaces it);
   // back to parts removes it again if it was not changed.
   const qArt=$('#qArt'), qName=$('#qName');
@@ -671,11 +688,11 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     if(!sku && !typed) return toast(t('needSku'));
     const hit=sku?lookupKatyArticle(sku):null;
     if(hit){
-      addInvoiceRow({sku:hit.sku||sku,name:typed||hit.name,qty,price:hit.price,tax:+$('#ft').value||19,kind});
+      addInvoiceRow({sku:hit.sku||sku,name:typed||hit.name,qty,price:hit.price,tax:invDefTax(),kind});
       $('#katyHint').textContent=(hit.source||'OK')+' — '+hit.name;
       rememberKatyArticle(hit);
     } else {
-      const tax=+$('#ft').value||19;
+      const tax=invDefTax();
       const plain=()=>{
         addInvoiceRow({sku,name:typed||sku,qty,price:kind==='labor'?rate:0,tax,kind});
         if($('#katyHint')) $('#katyHint').textContent=sku?t('notFoundLocal'):'';
@@ -703,7 +720,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     const desk=document.querySelector('.hy-desk');
     const show=(sku)=>{
       const hint=$('#katyHint'); if(!hint) return;
-      const mine=++seq, tax=+($('#ft')&&$('#ft').value)||19;
+      const mine=++seq, tax=invDefTax();
       if(String(sku||'').trim().length<3 || !(window.WP&&WP.Teiltool)){ if(String(sku||'').trim().length<3) hint.textContent=t('henryHint'); return; }
       hint.textContent='Teiltool …';
       WP.Teiltool.article(sku,tax).then(a=>{
@@ -730,7 +747,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       const nameEl=tr.querySelector('.c-name'), priceEl=tr.querySelector('.c-price');
       const empty=()=>!(nameEl&&nameEl.value.trim()) && !(latNum(priceEl&&priceEl.value||0)>0);
       if(!empty()) return;
-      const tax=+($('#ft')&&$('#ft').value)||19;
+      const tax=invDefTax();
       const hit=lookupKatyArticle(sku);
       if(hit){ setVal(nameEl,hit.name||''); setVal(priceEl,String(hit.price||0).replace('.',',')); refreshInvoiceSums(); return; }
       if(window.WP && WP.Teiltool) WP.Teiltool.article(sku,tax).then(a=>{
@@ -778,7 +795,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
     rows.forEach(line=>{
       const parsed=parseInvoiceLine(line.replace(/\t/g,'|').replace(/\s{2,}/g,'|'));
       if(!parsed.name && !parsed.sku) return;
-      addInvoiceRow({sku:parsed.sku,name:parsed.name,qty:parsed.qty||1,price:parsed.price||0,tax:+$('#ft').value||19,kind:'parts'});
+      addInvoiceRow({sku:parsed.sku,name:parsed.name,qty:parsed.qty||1,price:parsed.price||0,tax:invDefTax(),kind:'parts'});
       rememberKatyArticle(parsed);
       n++;
     });
