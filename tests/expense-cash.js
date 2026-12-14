@@ -114,6 +114,8 @@ module.exports = async (assert, root) => {
     // X38: cash is always listed in the payments dialog, greyed out while the TSE is not active
     { const app=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
       assert(app.includes("} else methods.push(['cash',t('payCash')+' – '") && app.includes("${off?'disabled':''}"), 'X38: cash is listed in the payments dialog (disabled until the TSE is active)'); }
+    // X39: the Teiltool button opens the shop on a typed (unsaved) vehicle; the pending vehicle is shown as chosen with a tick
+    assert(src.includes("v=WP.InvoiceParties.newVehicle(pv,session.company.id,'tmp','')") && src.includes("say('✓ '+(ar?'سيُنشأ"), 'X39: Teiltool opens on the typed vehicle; the vehicle shows a tick');
     // X34: the preview button shows the invoice without saving anything
     assert(src.includes("id='mpreview'") && src.includes('window.__invPreview=true') &&
       src.indexOf('if(previewMode){ showInvoiceDraftPreview') > 0 &&
