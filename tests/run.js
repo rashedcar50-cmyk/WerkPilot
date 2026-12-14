@@ -914,7 +914,8 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(!/form\.append\('get_kba_data',\s*'true'\);\s*$/m.test(autoFnSrc.replace(kbaBlock,'')), 'get_kba_data is only ever appended inside the gated branch, never unconditionally');
 
   // No automatic retry against the provider for a single scan (credits).
-  const fetchCallsInFn=(autoFnSrc.match(/fetch\(/g)||[]).length;
+  // The login check (signedIn, H24) asks the project's own login service; only calls after it go to the provider.
+  const fetchCallsInFn=(autoFnSrc.slice(autoFnSrc.indexOf('Deno.serve(')).match(/fetch\(/g)||[]).length;
   assert(fetchCallsInFn===1, 'the edge function calls the upstream Autosiastik API at most once per request -- no built-in retry loop');
 
   // --- Autosiastik wired into the existing OCR pipeline as first tier,
@@ -2128,6 +2129,36 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/if\(net\.ok && net\.type==='basic'\)/.test(swS) && /req\.mode==='navigate' \? await caches\.match\('\.\/index\.html'\) : null/.test(swS), 'H22: only complete answers are kept; the start page stands in for pages only');
     assert(!/viewReceipt\('\$\{/.test(ex+pu) && (ex.match(/data-rc="\$\{esc\(x\.receipt_url\)\}" onclick="viewReceipt\(this\.dataset\.rc\)"/g)||[]).length===2 && /data-rc="\$\{esc\(x\.receipt_url\)\}"/.test(pu), 'H23: a receipt reference is passed as data, never as script text');
     assert(/s\.onerror=function\(\)\{ delete WP\._loading\[src\];/.test(cfg), 'M01: a failed script load can be tried again');
+    // H24: the document-reading functions answer only a signed-in user; the app sends the session token in the body
+    { const fns=['expense-ocr','purchase-ocr','vehicle-ocr','schein-ocr','autosiastik-scan'];
+      for(const n of fns){
+        const src=rd('supabase/functions/'+n+'/index.ts');
+        const a=src.indexOf('async function signedIn('), b=src.indexOf('Deno.serve(');
+        const main=src.slice(b), first=main.search(/fetch\(|openai\(key|new FormData/);
+        assert(a>0 && b>a && /if \(!\(await signedIn\(req, body\)\)\)/.test(main) && first>0 && main.indexOf('signedIn(req, body)')<first, n+': the signed-in check runs before anything is sent on');
+        const js=src.slice(a,b).replace('req: Request, body: any): Promise<boolean>','req, body)');
+        const calls=[];
+        const run=(body,header,answers)=>new Function('Deno','fetch',js+'; return signedIn;')(
+          {env:{get:k=>k==='SUPABASE_URL'?'https://p.example':k==='SUPABASE_ANON_KEY'?'ANON-KEY-ANON-KEY-ANON-KEY':''}},
+          async (u,o)=>{ calls.push([u,o.headers.Authorization,o.headers.apikey]); const r=answers[o.headers.Authorization.slice(7)]; if(r==='throw') throw Error('net'); return {ok:!!r, json:async()=>r||{}}; }
+        )({headers:{get:k=>k==='Authorization'?header:null}},body);
+        const good='user-token-user-token-user-token', bad='stale-token-stale-token-stale';
+        const r1=await run({image:'x',userToken:good},'Bearer ANON-KEY-ANON-KEY-ANON-KEY',{[good]:{id:'u1'}});
+        const r2=await run({image:'x'},'Bearer ANON-KEY-ANON-KEY-ANON-KEY',{});
+        const n2=calls.length;
+        const r3=await run({image:'x',userToken:bad},'Bearer ANON-KEY-ANON-KEY-ANON-KEY',{});
+        const r4=await run({image:'x'},'Bearer '+good,{[good]:{id:'u1'}});
+        const r5=await run({image:'x',userToken:good},'',{[good]:'throw'});
+        const r6=await run({image:'x',userToken:good},'',{[good]:{}});
+        const r7=await run({image:'x',userToken:12345},'',{});
+        assert(r1===true && r2===false && r3===false && r4===true && r5===false && r6===false && r7===false, n+': a valid user token is accepted (body or header); the public key, a stale token, an answer without a user or an unreachable server are refused');
+        assert(calls[0][0]==='https://p.example/auth/v1/user' && calls[0][1]==='Bearer '+good && calls[0][2]==='ANON-KEY-ANON-KEY-ANON-KEY' && n2===1, n+': the token is checked with the project\'s own login service; the public key alone is never sent as a user');
+      }
+      const cfg2=rd('js/config.js'), ex2=rd('js/expenses.js'), pu2=rd('js/purchases.js'), oc2=rd('js/ocr.js'), au2=rd('js/autosiastik.js');
+      assert(/WP\.userToken = async function\(\)\{/.test(cfg2) && /userToken:await WP\.userToken\(\)/.test(ex2) && /userToken: await WP\.userToken\(\)/.test(pu2) && (oc2.match(/userToken:await WP\.userToken\(\)/g)||[]).length===2 && /userToken: await WP\.userToken\(\)/.test(au2), 'H24: every document-reading request of the app carries the user\'s session token');
+      const tk=new Function('window','WP',cfg2.slice(cfg2.indexOf('WP.userToken = async function(){'), cfg2.indexOf('WP.emit = WP.run;'))+'; return WP.userToken;');
+      assert(await tk({supabaseClient:{auth:{getSession:async()=>({data:{session:{access_token:'tok'}}})}}},{})()==='tok' && await tk({supabaseClient:{auth:{getSession:async()=>({data:{session:null}})}}},{})()==='' && await tk({},{})()==='', 'H24: the token comes from the running session; without one it is empty and nothing fails');
+    }
     // H16: a closed cash day takes no booking, a reversal included. H19: the emergency key is not shown and leaves the device.
     { const ca=rd('js/cash.js'), co=rd('js/core.js');
       assert(!/if\(!d\.reverses && \(book\.closings/.test(ca) && /\n    if\(\(book\.closings\|\|\[\]\)\.some\(c=>c && c\.businessDate===businessDate\(\)/.test(ca) && /Storno, Erstattung oder Ausgabe am nächsten Kassentag buchen/.test(ca), 'H16: a reversal on a closed cash day is refused before anything is reserved');
@@ -2235,7 +2266,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.77\.44'/.test(ih) && /supplier-orders\.js\?v=1\.77\.44/.test(ih) && /baymeister-v1\.77\.44/.test(sw) && /supplier-orders\.js\?v=1\.77\.44/.test(sw),'version 1.77.44 in index and service worker');
+  assert(/CUR='1\.77\.45'/.test(ih) && /supplier-orders\.js\?v=1\.77\.45/.test(ih) && /baymeister-v1\.77\.45/.test(sw) && /supplier-orders\.js\?v=1\.77\.45/.test(sw),'version 1.77.45 in index and service worker');
 }
 // ---- Shop control page (1.70.2): owner only, nothing for workshops ----
 {
@@ -2255,7 +2286,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8'), appS=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
   assert(/if\(section==='shopAdmin'\) return false;/.test(look) && /isDev\(\)\?\[[^\n]*\['shopAdmin'/.test(appS),'only the developer role sees and may open the shop page');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/shop-admin\.js\?v=1\.77\.44/.test(ih) && /shop-admin\.js\?v=1\.77\.44/.test(sw) && /baymeister-v1\.77\.44/.test(sw),'shop page loaded and cached with version 1.77.44');
+  assert(/shop-admin\.js\?v=1\.77\.45/.test(ih) && /shop-admin\.js\?v=1\.77\.45/.test(sw) && /baymeister-v1\.77\.45/.test(sw),'shop page loaded and cached with version 1.77.45');
 }
 // ---- Shop documents (1.70.2): invoice with VAT per rate, delivery note without prices or supplier prefixes ----
 {
@@ -2282,7 +2313,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const adm=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
   assert(/action:'invoice'/.test(adm) && /WP\.ShopDocs\.delivery\(o\)/.test(adm) && /action:'return_open'/.test(adm) && /action:'refund'/.test(adm),'shop page offers invoice, delivery note, return and refund');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('shop-docs.js?v=1.77.44')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.77\.44/.test(sw),'documents module loaded before the shop page, version 1.77.44');
+  assert(ih.indexOf('shop-docs.js?v=1.77.45')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.77\.45/.test(sw),'documents module loaded before the shop page, version 1.77.45');
 }
 // ---- partslink24 vehicle data (1.76.0, owner 10.12.2026) ----
 {
@@ -2356,7 +2387,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/new\.created_by := old\.created_by/.test(sq) && /new\.updated_by := auth\.uid\(\)/.test(sq), 'database: every record keeps who created and who last changed it');
   assert(/drop policy if exists "wp_companies_all" on public\.companies/.test(sq), 'database: the open legacy policy on companies is removed');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/js\/staff\.js\?v=1\.77\.44/.test(ih) && /js\/staff\.js\?v=1\.77\.44/.test(sw), 'staff module loaded and cached');
+  assert(/js\/staff\.js\?v=1\.77\.45/.test(ih) && /js\/staff\.js\?v=1\.77\.45/.test(sw), 'staff module loaded and cached');
   const inv=fs.readFileSync(path.join(root,'supabase/auth-templates/invite.html'),'utf8');
   assert(/\{\{ if \.Data\.staffName \}\}/.test(inv) && /\{\{ else \}\}/.test(inv) && /\{\{ end \}\}/.test(inv), 'invitation mail: own text for a staff login');
   const st=fs.readFileSync(path.join(root,'js/staff.js'),'utf8');
@@ -2599,7 +2630,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
     assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
     const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-    assert(/js\/e-invoice\.js\?v=1\.77\.44/.test(ih2) && /js\/e-invoice\.js\?v=1\.77\.44/.test(sw2), 'the e-invoice module is loaded and cached');
+    assert(/js\/e-invoice\.js\?v=1\.77\.45/.test(ih2) && /js\/e-invoice\.js\?v=1\.77\.45/.test(sw2), 'the e-invoice module is loaded and cached');
   }
   // Cash book with TSE connector -- owner 29.11.2026
   {
@@ -2661,7 +2692,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/setInterval\(function\(\)\{ try\{ W\.cashAutoClose\(\)/.test(cashSrc) && /WP\.pages\.cashbook=cashPage/.test(cashSrc) && /\['cashbook', 'Kassenbuch'\]/.test(fs.readFileSync(path.join(root,'js/app.js'),'utf8')), 'the app checks the 23:00 closing every minute and has a cash book page');
     assert(/\.from\('cash_entries'\)\.insert/.test(cashSrc) && !/\.from\('cash_entries'\)\.(update|delete|upsert)/.test(cashSrc) && !/\.from\('cash_closings'\)\.(update|delete|upsert)/.test(cashSrc), 'the cloud copy of the cash book is insert only');
     const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
-    assert(/js\/cash\.js\?v=1\.77\.44/.test(ih3) && !/WP\.Cash/.test(editSrc3) && /P\.record\(inv/.test(appSrc3) &&
+    assert(/js\/cash\.js\?v=1\.77\.45/.test(ih3) && !/WP\.Cash/.test(editSrc3) && /P\.record\(inv/.test(appSrc3) &&
       /WP\.Cash\.record\(book/.test(fs.readFileSync(path.join(root,'js/payments.js'),'utf8')), 'invoice payments use the cash module instead of directly booking cash on issue');
   }
   {
@@ -2712,7 +2743,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const pr=TB.purchaseRows([k], TB.period('2026-12'));
   assert(pr.length===1 && pr[0].total===-23.8 && pr[0].vat===-3.8 && pr[0].vatKnown, 'a correction reduces purchases and input VAT in the tax book');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('teiltool-belege.js?v=1.77.44')>ih.indexOf('shop-docs.js') && /teiltool-belege\.js\?v=1\.77\.44/.test(sw), 'module loaded after the documents and cached');
+  assert(ih.indexOf('teiltool-belege.js?v=1.77.45')>ih.indexOf('shop-docs.js') && /teiltool-belege\.js\?v=1\.77\.45/.test(sw), 'module loaded after the documents and cached');
 }
 // ---- Invitation / new password links (1.70.2, owner 04.12.2026): straight to "Passwort festlegen" ----
 {
@@ -2738,10 +2769,10 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(code, 'version guard script found');
   const run=(search,hash)=>{ let to=null; const sb={location:{pathname:'/',search,hash,replace:u=>{to=u;}}, localStorage:{getItem:()=>null,setItem:()=>{}}}; vm.createContext(sb); vm.runInContext(code,sb); return to; };
   const u=run('?th=pkce_abcdef0123456789&type=invite','');
-  assert(u==='/?v=1.77.44&th=pkce_abcdef0123456789&type=invite', 'the invitation link keeps its token through the version reload: '+u);
-  assert(run('?v=1.70.0&th=pkce_abcdef0123456789&type=recovery','')==='/?v=1.77.44&th=pkce_abcdef0123456789&type=recovery', 'a new-password link keeps its token and the old version number is replaced');
-  assert(run('?v=1.77.44&th=x&type=invite','')===null, 'no reload loop on the current version');
-  assert(run('','#x')==='/?v=1.77.44#x', 'plain reload unchanged');
+  assert(u==='/?v=1.77.45&th=pkce_abcdef0123456789&type=invite', 'the invitation link keeps its token through the version reload: '+u);
+  assert(run('?v=1.70.0&th=pkce_abcdef0123456789&type=recovery','')==='/?v=1.77.45&th=pkce_abcdef0123456789&type=recovery', 'a new-password link keeps its token and the old version number is replaced');
+  assert(run('?v=1.77.45&th=x&type=invite','')===null, 'no reload loop on the current version');
+  assert(run('','#x')==='/?v=1.77.45#x', 'plain reload unchanged');
 }
 // ---- German page name (1.76.2, owner 10.12.2026) ----
 {
@@ -2798,7 +2829,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/function employees\(\)\{\n if\(window\.WP&&WP\.Team\) return WP\.Team\.page\(\);/.test(ap) && /function auditPage\(\)\{\n if\(window\.WP&&WP\.Activity&&typeof isWorkshopOwner==='function'&&isWorkshopOwner\(\)\) return WP\.Activity\.page\(\);/.test(ap), 'activity: owner sees the cloud log; employees page from the cloud');
   assert(/try\{ if\(WP\.Activity\) await WP\.Activity\.flush\(\); \}catch\(e\)\{\} try\{ await WP\.CloudAuth\.signOutCloud\(\)/.test(ap), 'activity: sign-out is sent before the session ends');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('js/activity.js?v=1.77.44')>ih.indexOf('js/print.js') && ih.indexOf('js/activity.js')>ih.indexOf('js/core.js') && ih.indexOf('js/team.js?v=1.77.44')>0 && /activity\.js\?v=1\.77\.44/.test(sw) && /team\.js\?v=1\.77\.44/.test(sw), 'activity/team loaded after core and print, cached');
+  assert(ih.indexOf('js/activity.js?v=1.77.45')>ih.indexOf('js/print.js') && ih.indexOf('js/activity.js')>ih.indexOf('js/core.js') && ih.indexOf('js/team.js?v=1.77.45')>0 && /activity\.js\?v=1\.77\.45/.test(sw) && /team\.js\?v=1\.77\.45/.test(sw), 'activity/team loaded after core and print, cached');
   const sql=fs.readFileSync(path.join(root,'supabase/activity/migration-activity.sql'),'utf8');
   assert(/revoke update, delete, truncate on public\.wp_activity from authenticated;/.test(sql) && /new\.user_id := auth\.uid\(\);/.test(sql) && /with check \(public\.wp_member_role\(company_id\) is not null and source = 'app'\)/.test(sql), 'activity: nobody changes or deletes entries; the server sets who did it; the app cannot pose as the database');
   assert(/using \(public\.wp_staff_can\(company_id, 'admin'\)\)/.test(sql) && /'accountant' then p_area in \('books','purchase','billing_read','cash_read','profile_read','staff_read'\)/.test(sql), 'activity: only the owner reads the log; the accountant reads employees and hours');

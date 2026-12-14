@@ -367,7 +367,7 @@
       res=await fetch(`${window.SUPABASE_URL}/functions/v1/autosiastik-scan`,{
         method:'POST', signal:controller.signal,
         headers:{'Content-Type':'application/json','apikey':window.SUPABASE_KEY,'Authorization':'Bearer '+window.SUPABASE_KEY},
-        body:JSON.stringify({ image:dataUrl, showCuts: opts.showCuts!==false, getKbaData: opts.getKbaData===true })
+        body:JSON.stringify({ image:dataUrl, showCuts: opts.showCuts!==false, getKbaData: opts.getKbaData===true, userToken: await WP.userToken() })
       });
     }catch(e){ clearTimeout(to); return null; }
     clearTimeout(to);
