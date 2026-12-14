@@ -68,7 +68,7 @@ production, that means this exact URL needs to be present in the
 allow-list:
 
 ```
-https://rashedcar50-cmyk.github.io/WerkPilot/
+https://werkstatt.teiltool24.de/
 ```
 
 If the "Site URL" field at the top of that same page is currently set
@@ -89,7 +89,7 @@ and that local stack has already been torn down.
       domain/address.
 - [ ] Enter the resulting SMTP credentials into the production
       Supabase project's `Authentication → Emails → SMTP Settings`.
-- [ ] Add `https://rashedcar50-cmyk.github.io/WerkPilot/` to
+- [ ] Add `https://werkstatt.teiltool24.de/` to
       `Authentication → URL Configuration → Redirect URLs` (and confirm
       "Site URL" matches).
 - [ ] Send a real test reset email to confirm delivery before relying

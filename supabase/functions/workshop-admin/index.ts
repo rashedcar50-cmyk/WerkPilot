@@ -15,10 +15,10 @@
 // Nothing personal is logged.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
-const APP_ORIGIN = 'https://werkpilot.teiltool24.de';
+const APP_ORIGIN = 'https://werkstatt.teiltool24.de';
 const APP_URL = APP_ORIGIN + '/';
 // The old GitHub address still works (it forwards to the domain), so both are accepted.
-const ORIGINS = [APP_ORIGIN, 'https://rashedcar50-cmyk.github.io'];
+const ORIGINS = [APP_ORIGIN, 'https://rashedcar50-cmyk.github.io', 'https://werkpilot.teiltool24.de'];   // the earlier address until it is switched off
 const HOME_COMPANY = 'de';
 
 function cors(origin: string | null) {

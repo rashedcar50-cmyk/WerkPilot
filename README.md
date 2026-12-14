@@ -17,7 +17,7 @@ PWA لإدارة ورشة. البنية موثّقة في `ARCHITECTURE.md`.
 نظام إدارة ورشة سيارات (عربي / RTL) — نسخة تشغيلية.
 
 ## التشغيل
-- الموقع: https://rashedcar50-cmyk.github.io/WerkPilot/
+- الموقع: https://werkstatt.teiltool24.de/
 - أو محلياً: افتح `index.html` / `npm start`
 
 ## حسابات تجريبية
