@@ -626,13 +626,13 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
         if(mine!==seq) return;
         if(!list.length && typeof lookupKbaLocal==='function'){ const l=lookupKbaLocal(key.hsn,key.tsn); if(l&&l.make) list=[{make:l.make,model:l.model}]; }
         const take=(hit)=>{ window.__invPendingVehicle={text,key,hit:hit||{}}; vt.value=text;
-          say((ar?'سيُنشأ ويُحفظ مع الفاتورة: ':'Wird mit der Rechnung angelegt: ')+[key.hsn+' '+key.tsn,hit&&hit.make,hit&&hit.model,hit&&hit.engine,hit&&hit.kw?Math.round(hit.kw)+' kW':''].filter(Boolean).join(' · ')); };
+          say('✓ '+(ar?'سيُنشأ ويُحفظ مع الفاتورة: ':'Wird mit der Rechnung angelegt: ')+[key.hsn+' '+key.tsn,hit&&hit.make,hit&&hit.model,hit&&hit.engine,hit&&hit.kw?Math.round(hit.kw)+' kW':''].filter(Boolean).join(' · ')); };
         if(!list.length){ take(null); say((ar?'لم أجد تفاصيل، سيُحفظ رقم المفتاح فقط: ':'Keine Details gefunden, nur die Schlüsselnummer wird gespeichert: ')+key.hsn+' '+key.tsn); return; }
         if(list.length===1) return take(list[0]);
         return choices(list.slice(0,12).map(h=>({h,label:[h.make,h.model,h.engine,h.kw?Math.round(h.kw)+' kW':'',h.fuel].filter(Boolean).join(' · ')})),it=>take(it.h));
       }
       window.__invPendingVehicle={text,plate:text};
-      say((ar?'سيُنشأ ويُحفظ مع الفاتورة (لوحة): ':'Wird mit der Rechnung angelegt (Kennzeichen): ')+text.toUpperCase());
+      say('✓ '+(ar?'سيُنشأ ويُحفظ مع الفاتورة (لوحة): ':'Wird mit der Rechnung angelegt (Kennzeichen): ')+text.toUpperCase());
     };
     if(vt) vt.addEventListener('input',()=>{ clearTimeout(timer); timer=setTimeout(search,450); });
     if(vt && vt.value && vi.value){ const v=vehicleOf(vi.value); if(v) say('✓ '+[v.plate||v.vin,v.make,v.model].filter(Boolean).join(' · ')); }
@@ -760,7 +760,12 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
   // "Teiltool" from an open invoice: the invoice is saved as a draft first (parts typed so far are kept), then the shop opens on
   // the invoice's vehicle. The cart's "An Werkstattprogramm senden" adds its parts to this same draft. Nothing is bought or booked.
   if($('#teiltoolOpen')) $('#teiltoolOpen').onclick=()=>{
-    const plain=()=>openTeiltool($('#fv')?$('#fv').value:'');
+    const plain=()=>{
+      let v=$('#fv')?$('#fv').value:'';
+      // A typed key number / plate that is not saved yet: open the shop on exactly this vehicle.
+      if(!v){ const pv=window.__invPendingVehicle; if(pv && pv.text===(($('#fvText')&&$('#fvText').value)||'').trim()){ try{ v=WP.InvoiceParties.newVehicle(pv,session.company.id,'tmp',''); }catch(e){ v=''; } } }
+      openTeiltool(v||'');
+    };
     if((existing && existing.lifecycle && existing.lifecycle!=='draft') || !collectInvoiceRows().length || !$('#mdraft')) return plain();
     window.__invAfterDraft=(o)=>openTeiltool(o.vehicleId||'', o.id);
     try{ $('#mdraft').click(); } finally{ window.__invAfterDraft=null; }
