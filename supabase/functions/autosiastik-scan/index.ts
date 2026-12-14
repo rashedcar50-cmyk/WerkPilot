@@ -8,7 +8,7 @@ const CORS = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS'
 };
 
-// Only a signed-in WerkPilot user may use this function (review 14.12.2026, H24). The app sends the user's
+// Only a signed-in Tabah Werkstatt user may use this function (review 14.12.2026, H24). The app sends the user's
 // session token in the request body (userToken); the public key alone is not enough.
 async function signedIn(req: Request, body: any): Promise<boolean> {
   const url = Deno.env.get("SUPABASE_URL") || "";

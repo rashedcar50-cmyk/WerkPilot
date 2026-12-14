@@ -1,4 +1,4 @@
-// WerkPilot: create a new workshop (tenant) with its own login.
+// Tabah Werkstatt: create a new workshop (tenant) with its own login.
 //
 // Only the platform owner may call this: a signed-in user with an ACTIVE
 // membership of company "de" with role "developer". The function then

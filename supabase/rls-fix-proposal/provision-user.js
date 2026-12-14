@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Grants (or creates + grants) company access for a WerkPilot cloud
+// Grants (or creates + grants) company access for a Tabah Werkstatt cloud
 // identity. Run this YOURSELF, with YOUR OWN Supabase project's
 // service_role key -- never share that key or ask anyone else
 // (including an AI assistant) to type it in for you. It never touches

@@ -1,4 +1,4 @@
-# WerkPilot schema for a fresh Supabase project
+# Tabah Werkstatt schema for a fresh Supabase project
 
 Use the numbered SQL files here in ascending order, once per empty application schema. Each file has its own transaction. Stop on the first failure. Record the last committed file. Existing installations need a separate schema comparison before adopting this baseline. Do not replay the chain on production.
 

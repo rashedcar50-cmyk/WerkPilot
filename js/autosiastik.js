@@ -129,7 +129,7 @@
   // a plausibility hint, not a hard validation.
   const VEHICLE_CLASS_RE=/^(M[123]|N[123]|O[1234]|L[1-7]e|T[1-5]|C|R|S|G)$/i;
 
-  // Maps the upstream ScanResponseDe fields onto WerkPilot's internal
+  // Maps the upstream ScanResponseDe fields onto Tabah Werkstatt's internal
   // vehicle/customer field names. Values are kept exactly as returned
   // (hsn/tsn/plate/vin are strings in the API, so leading zeros survive);
   // nothing here invents a value for a field the API returned null/empty.

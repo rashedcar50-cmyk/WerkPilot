@@ -22,18 +22,18 @@ Investigated directly against production (read-only), not assumed:
 **0 rows**. All 24 `company_id` columns across this Supabase project
 (a much larger, otherwise-undocumented schema — `activity_logs`,
 `employees`, `estimates`, `bank_transactions`, etc., none of which
-WerkPilot's code touches) carry an identical FK:
+Tabah Werkstatt's code touches) carry an identical FK:
 `<table>_company_id_fkey -> companies(id)`.
 
 Conclusion: this `companies`/`company_memberships` scaffold belongs to
-a separate, unrelated, never-populated system WerkPilot's own company
+a separate, unrelated, never-populated system Tabah Werkstatt's own company
 model (`'de'`/`'es'` string codes, defined in `js/core.js`, never read
 from this table) was never actually integrated with. Changing
 `companies.id` itself to text — the only way to keep the FK
 meaningful — would touch a column shared by all 24 tables, 16 of which
-are outside WerkPilot and unexamined here; that risks an unrelated
+are outside Tabah Werkstatt and unexamined here; that risks an unrelated
 system this project has no visibility into, which is why the migration
-instead drops only WerkPilot's own 8 FK constraints (not `companies`
+instead drops only Tabah Werkstatt's own 8 FK constraints (not `companies`
 itself, not the other 16 tables). With `companies` empty, these FKs
 could never be satisfied by any non-null value regardless of type, so
 they're already non-functional for real use today — removing them
@@ -127,17 +127,17 @@ changes, nothing gets newly exposed or newly restricted.
 ## Fourth pass (same day): the schema is much bigger than it looked
 
 Pass 3's migration failed live against production again, this time on
-`work_orders` — a table WerkPilot's code has never touched. Reading
+`work_orders` — a table Tabah Werkstatt's code has never touched. Reading
 `pg_policies` schema-wide (read-only) found **36 policies across 23
 tables** depend on `company_memberships.company_id`, not 16 across 7.
-Only 8 of those 23 tables are WerkPilot's own (`customers`, `vehicles`,
+Only 8 of those 23 tables are Tabah Werkstatt's own (`customers`, `vehicles`,
 `inventory`, `purchases`, `appointments`, `invoices`, `expenses`,
 `company_memberships`); the other 15 (`activity_logs`, `app_settings`,
 `attachments`, `bank_transactions`, `employees`, `estimates`,
 `estimate_items`, `inventory_movements`, `invoice_items`, `journal`,
 `payments`, `payroll`, `suppliers`, `time_entries`, `work_orders`, plus
 `companies` itself) belong to a much larger shop-management schema
-this Supabase project also hosts. `repairs` is WerkPilot's one
+this Supabase project also hosts. `repairs` is Tabah Werkstatt's one
 genuinely own table — no policy, no FK, which is why it never
 surfaced in passes 1–3.
 
@@ -155,7 +155,7 @@ dropped-but-not-recreated. `rollback.sql` was rewritten the same way,
 in reverse (stripping the cast back out), and tested both to fail
 safely on real data and to succeed cleanly without it. See
 `local-test-log.md` for the full run, including direct inspection of
-the recreated policies on tables outside WerkPilot (confirming the
+the recreated policies on tables outside Tabah Werkstatt (confirming the
 cast landed exactly right and nothing else about those policies
 changed) and proof this version is idempotent (safe to re-run) where
 the earlier hand-written passes were not.
@@ -186,7 +186,7 @@ the earlier hand-written passes were not.
 ## Local test performed (2026-11-08)
 
 Tested against a disposable local Supabase CLI stack (`npx supabase
-start`, project id `WerkPilot`), never against production:
+start`, project id `Tabah Werkstatt`), never against production:
 
 1. Created 8 tables matching the suspected production shape, each with
    `company_id bigint` (reproducing the bug intentionally).
@@ -252,7 +252,7 @@ cases) after this change.
 ## What the owner needs to do
 
 The project's Free plan has no built-in backup feature, and the owner
-confirmed (2026-11-08) that current WerkPilot data is all test data and
+confirmed (2026-11-08) that current Tabah Werkstatt data is all test data and
 authorized proceeding without a manual backup/export step. Applying
 `drop policy` / `create policy` against production is also outside what
 the assistant's own tooling permits (flagged as a security-sensitive

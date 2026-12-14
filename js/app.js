@@ -60,7 +60,7 @@ function appLogo(){
   // A workshop that uploaded its own logo (settings) sees it in the menu and on its invoices.
   let mine=''; try{ if(typeof workshop==='function'&&session&&session.company) mine=workshop().workshopLogo||''; }catch(e){}
   if(mine) return {src:mine,alt:(session.company.name||'Logo')};
-  return own?{src:'logo-app.jpg',alt:'TABAH AUTO'}:{src:'logo-werkpilot.png',alt:'Tabah Werkstatt'};
+  return own?{src:'logo-app.jpg',alt:'TABAH AUTO'}:{src:'logo-tabah-werkstatt.png',alt:'Tabah Werkstatt'};
 }
 // Design 2026 (owner 29.11./03.12.2026): navy sidebar with icons, white cards, orange actions.
 const NAV_ICONS={dashboard:'M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z',customers:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.6-6 8-6s8 2 8 6',
@@ -78,7 +78,7 @@ function D26(k){ const l=(db&&db.settings&&db.settings.uiLang)||'de'; return (D2
 function login(){
  applyUiLang();
  $('#app').innerHTML=`<div class="login-screen"><div class="login-card">
- <div class="brand-mark"><img class="app-logo login-logo" src="logo-werkpilot.png" alt="Tabah Werkstatt – Werkstattsoftware"></div>
+ <div class="brand-mark"><img class="app-logo login-logo" src="logo-tabah-werkstatt.png" alt="Tabah Werkstatt – Werkstattsoftware"></div>
  <div class="field"><label>${t('resetPasswordEmailLabel')}</label><input id="lu" type="email" autocomplete="username" autocapitalize="off" spellcheck="false"></div>
  <div class="field"><label>${t('pass')}</label><input id="lp" type="password" autocomplete="current-password"></div>
  <div class="field"><label>${t('language')}</label><select id="loginLang" class="lang-sel" data-lang="${esc(db.settings.uiLang||'de')}">${langOptions(db.settings.uiLang||'de')}</select></div>
@@ -233,7 +233,7 @@ function passwordResetScreen(){
    <div class="login-fail" id="rpErr"></div>
    <button class="btn primary full" id="rpSave">${tx('Passwort speichern und anmelden','حفظ كلمة السر والدخول')}</button>`;
   $('#app').innerHTML=`<div class="login-screen"><div class="login-card">
-   <div class="brand-mark"><img class="app-logo login-logo" src="logo-werkpilot.png" alt="Tabah Werkstatt – Werkstattsoftware"></div>
+   <div class="brand-mark"><img class="app-logo login-logo" src="logo-tabah-werkstatt.png" alt="Tabah Werkstatt – Werkstattsoftware"></div>
    ${info.expired?expiredHtml:formHtml}
    <p style="margin-top:14px"><a href="#" id="rpBackToLogin">${t('login')}</a></p>
   </div></div>`;

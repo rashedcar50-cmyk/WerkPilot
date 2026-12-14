@@ -1,4 +1,4 @@
-// WerkPilot RLS verification against a fully local, isolated Supabase
+// Tabah Werkstatt RLS verification against a fully local, isolated Supabase
 // stack (Docker, started via `supabase start`). Fake data only. Nothing
 // here ever touches the production project (jljzobaggesefsdeslrf).
 //

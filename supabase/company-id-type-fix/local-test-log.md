@@ -1,7 +1,7 @@
 # Local test log — fourth pass (dynamic, schema-wide migration)
 
 2026-11-08. All runs against a disposable local Supabase CLI stack
-(`npx supabase start`, project id `WerkPilot`), never against
+(`npx supabase start`, project id `Tabah Werkstatt`), never against
 production. BusinessPilot/Firmenkraft containers confirmed untouched
 (same timestamps) before and after every run in this session.
 
@@ -9,10 +9,10 @@ production. BusinessPilot/Firmenkraft containers confirmed untouched
 
 Pass 3's migration (FK-aware, 9 tables, 16 policies) failed live
 against production with a new error: a policy on `work_orders` — a
-table WerkPilot's code has never touched — depended on
+table Tabah Werkstatt's code has never touched — depended on
 `company_memberships.company_id`. Reading `pg_policies` schema-wide
 (read-only) found **36 policies across 23 tables** depend on it, not
-16 across 7. Only 8 of those 23 tables are WerkPilot's own; the other
+16 across 7. Only 8 of those 23 tables are Tabah Werkstatt's own; the other
 15 (`activity_logs`, `app_settings`, `attachments`,
 `bank_transactions`, `employees`, `estimates`, `estimate_items`,
 `inventory_movements`, `invoice_items`, `journal`, `payments`,
@@ -60,7 +60,7 @@ table that's genuinely only ours).
      isn't supposed to touch logically — survived byte-for-byte as
      `false`/`false`.
 5. Real REST inserts (`company_id: "de"`) — `201` on all 8
-   WerkPilot-facing tables.
+   Tabah Werkstatt-facing tables.
 6. Sanity checks on the two tables deliberately left alone:
    - `work_orders` insert with the original bigint value → correctly
      rejected by RLS (`42501`, matching its pre-existing, untouched

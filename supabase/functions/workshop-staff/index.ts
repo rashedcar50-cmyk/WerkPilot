@@ -1,4 +1,4 @@
-// WerkPilot: staff logins of a workshop (owner 09.12.2026).
+// Tabah Werkstatt: staff logins of a workshop (owner 09.12.2026).
 //
 // Only the owner of a workshop may call this: an ACTIVE member of that workshop with role
 // "manager" (the workshop's own login) or "developer" (platform owner, for his own workshop).

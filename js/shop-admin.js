@@ -1,6 +1,6 @@
 // Owner page "Shop": orders and customers of the Teiltool shop without opening Shopify.
 // Everything comes from the company's own server, which answers the platform owner only (checked there
-// with the cloud login); workshops using WerkPilot never see this page. Unfinished cash settlements are kept on this device until acknowledged.
+// with the cloud login); workshops using Tabah Werkstatt never see this page. Unfinished cash settlements are kept on this device until acknowledged.
 (function(){
   const API='https://teiltool-fahrzeugsuche.onrender.com';
   const state={tab:'orders',filter:'open',q:'',cq:'',orders:null,next:null,customers:null,cnext:null,overview:null,accounts:null,loading:false,error:''};
