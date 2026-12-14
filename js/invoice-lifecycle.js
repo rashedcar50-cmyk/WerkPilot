@@ -67,7 +67,7 @@
       stornoOf: inv.id, stornoOfNumber: inv.number, stornoOfDate: inv.date||'',
       vehicleId: inv.vehicleId||'', customerId: inv.customerId||'', km: inv.km||'',
       repairId: inv.repairId||'', auftrag: inv.auftrag||'',
-      lines: lines, tax: inv.tax, discount: neg(inv.discount),
+      lines: lines, tax: inv.tax, calc: inv.calc, discount: neg(inv.discount),
       parts: neg(inv.parts), labor: neg(inv.labor), net: neg(inv.net), total: neg(inv.total),
       // Nothing is owed on a cancellation document. Whether money that was
       // already received is paid back is a separate matter.
@@ -139,7 +139,7 @@
   }
   function docRole(x){ return isStornoDoc(x) ? 'storno' : (x.replaces || x.replacesNumber ? 'replacement' : 'invoice'); }
 
-  var META_KEYS=['stornoAt','stornoBy','stornoById','stornoOf','stornoOfNumber','stornoOfDate','serviceDate','km','auftrag','replaces','replacesNumber','replacesDate','replacedBy','replacedById','stornoRequest','lifecycle','draftAt','voidReason','voidAt','source'];
+  var META_KEYS=['stornoAt','stornoBy','stornoById','stornoOf','stornoOfNumber','stornoOfDate','serviceDate','km','auftrag','replaces','replacesNumber','replacesDate','replacedBy','replacedById','stornoRequest','lifecycle','draftAt','voidReason','voidAt','source','calc'];
   // Fields that travel in the cloud row's metadata, so a second device
   // sees the same lifecycle state.
   function toMeta(inv){

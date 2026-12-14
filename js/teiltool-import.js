@@ -104,7 +104,7 @@
     }
     if(target){
       target.lines=(target.lines||[]).concat(lines);
-      const tot=computeInvoiceTotals(target.lines, Number(target.discount)||0);
+      const tot=computeInvoiceTotals(target.lines, Number(target.discount)||0, undefined, true); target.calc=2;
       Object.assign(target,{parts:tot.teile,labor:tot.leist,net:tot.net,total:tot.total,updatedAt:new Date().toISOString()});
       save(); try{ upsertInvoiceCloud(target); }catch(e){} audit('invoice.draft.update','Teiltool '+lines.length);
       invoiceDesigner('invoice', target.customerId||'', target, target.vehicleId||'');

@@ -470,7 +470,7 @@ function createInvoiceAuto(payload){
   // derives net/total per line's own tax rate, exactly like the editor's save
   // path and the print/preview path -- so this auto-created invoice books the
   // same total that it would print.
-  const totals=computeInvoiceTotals(lines, discount);
+  const totals=computeInvoiceTotals(lines, discount, undefined, true);
   const parts=totals.teile, labor=totals.leist, net=totals.net, total=totals.total;
   const inv={
     id:payload.id || (typeof id==='function'?id('i'):('i'+Date.now())),
@@ -478,6 +478,7 @@ function createInvoiceAuto(payload){
     vehicleId:payload.vehicleId||'',
     customerId:custId,
     repairId:payload.repairId||'',
+    calc:2,
     estimateId:payload.estimateId||'',
     km:payload.km || (veh&&veh.km) || '',
     number:payload.number || nextInvoiceNumber(),

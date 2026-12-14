@@ -255,9 +255,9 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   // drift from what print shows.)
   const editSrc=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8');
   const lookupSrc=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
-  assert(/computeInvoiceTotals\(lines,\s*discount\)/.test(editSrc), 'invoice-edit.js save handler now computes totals via the shared function');
+  assert(/computeInvoiceTotals\(lines,\s*discount, undefined, invCalcExact\)/.test(editSrc), 'invoice-edit.js save handler now computes totals via the shared function');
   assert(!/net\*\(1\+tax\/100\)/.test(editSrc), 'invoice-edit.js no longer has the old flat-single-rate total formula');
-  assert(/computeInvoiceTotals\(lines,\s*discount\)/.test(lookupSrc), 'lookup.js createInvoiceAuto now computes totals via the shared function');
+  assert(/computeInvoiceTotals\(lines,\s*discount, undefined, true\)/.test(lookupSrc), 'lookup.js createInvoiceAuto now computes totals via the shared function');
   assert(!/net\*\(1\+tax\/100\)/.test(lookupSrc), 'lookup.js no longer has the old flat-single-rate total formula');
 
   // Zero-regression check: a single-rate invoice (the overwhelming common
@@ -2128,6 +2128,32 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/if\(net\.ok && net\.type==='basic'\)/.test(swS) && /req\.mode==='navigate' \? await caches\.match\('\.\/index\.html'\) : null/.test(swS), 'H22: only complete answers are kept; the start page stands in for pages only');
     assert(!/viewReceipt\('\$\{/.test(ex+pu) && (ex.match(/data-rc="\$\{esc\(x\.receipt_url\)\}" onclick="viewReceipt\(this\.dataset\.rc\)"/g)||[]).length===2 && /data-rc="\$\{esc\(x\.receipt_url\)\}"/.test(pu), 'H23: a receipt reference is passed as data, never as script text');
     assert(/s\.onerror=function\(\)\{ delete WP\._loading\[src\];/.test(cfg), 'M01: a failed script load can be tried again');
+    // H16: a closed cash day takes no booking, a reversal included. H19: the emergency key is not shown and leaves the device.
+    { const ca=rd('js/cash.js'), co=rd('js/core.js');
+      assert(!/if\(!d\.reverses && \(book\.closings/.test(ca) && /\n    if\(\(book\.closings\|\|\[\]\)\.some\(c=>c && c\.businessDate===businessDate\(\)/.test(ca) && /Storno, Erstattung oder Ausgabe am nächsten Kassentag buchen/.test(ca), 'H16: a reversal on a closed cash day is refused before anything is reserved');
+      const fn=co.slice(co.indexOf('function clearOpenAI(){'), co.indexOf('function restoreOpenAI(store){'));
+      const gone=[]; const dbx={settings:{openaiKey:'x',uiLang:'de'}};
+      new Function('localStorage','db','OA_VAULT',fn+'; clearOpenAI();')({removeItem:k=>gone.push(k)},dbx,'werkivo_openai_v1');
+      assert(gone.join()==='werkivo_openai_v1,werkivo_openai' && !('openaiKey' in dbx.settings) && dbx.settings.uiLang==='de', 'H19: clearing removes the emergency key from every place on the device and nothing else');
+      assert(/id="oaKey" type="password" autocomplete="off" value="" /.test(ap2) && !/id="oaKey"[^>]*readOpenAI/.test(ap2) && /id="oaDel"/.test(ap2) && /clearOpenAI\(\); await save\(true\); \} \}catch\(e\)\{\} session=null;/.test(ap2), 'H19: the stored key is never written into the page, can be deleted, and is removed at logout'); }
+    // H14: calculation rule 2 = commercial rounding; invoices issued before it keep their amounts
+    { const ipS=rd('js/invoice-print.js'); const a=ipS.indexOf('function invoiceCalcExact'), b=ipS.indexOf('window.assignKdNr'), c0=ipS.indexOf('function computeInvoiceTotals');
+      const end=ipS.indexOf('\n}\n', c0)+3;
+      const mk=new Function('window', 'taxRate','lineSum','isLaborLine', ipS.slice(ipS.indexOf('function invoiceCalcExact'), end)+'; return {calc:computeInvoiceTotals, exact:invoiceCalcExact};');
+      const K=mk({}, (v,d)=>(v===undefined||v===null||v==='')?(d===undefined||d===null||d===''?19:Number(d)):Number(v), l=>Number(l.qty==null||l.qty===''?1:l.qty)*Number(l.price||0), l=>l.kind==='labor');
+      const tie=[{name:'Service',qty:1,price:42.5,tax:19}];
+      const old=K.calc(tie,0,19,false), now=K.calc(tie,0,19,true);
+      assert(old.vat===8.07 && old.total===50.57, 'H14: an invoice issued under the earlier rule keeps 8,07 VAT and 50,57 gross');
+      assert(now.vat===8.08 && now.total===50.58 && now.net===42.5, 'H14: rule 2 rounds half a cent up: 42,50 at 19 % = 8,08 VAT, 50,58 gross');
+      const neg=K.calc([{name:'Service',qty:-1,price:42.5,tax:19}],0,19,true);
+      assert(neg.vat===-8.08 && neg.total===-50.58, 'H14: a cancellation under rule 2 mirrors every cent');
+      const plain=[{name:'A',qty:2,price:10,tax:19},{name:'B',qty:1,price:5.55,tax:19,kind:'labor'}];
+      assert(JSON.stringify(K.calc(plain,0,19,false))===JSON.stringify(K.calc(plain,0,19,true)), 'H14: without a half-cent tie both rules give the same amounts');
+      assert(K.exact({number:'RE-1',calc:2}) && K.exact({number:'',lifecycle:'draft'}) && K.exact({}) && !K.exact({number:'RE-1'}) && !K.exact({number:'RE-1',lifecycle:'issued'}) && !K.exact(null), 'H14: rule 2 applies to marked invoices, drafts and documents without a number; an unmarked issued invoice keeps the earlier rule');
+      const edS=rd('js/invoice-edit.js'), drS=rd('js/invoice-drafts.js'), luS=rd('js/lookup.js'), eiS=rd('js/e-invoice.js');
+      assert(/invCalcExact=!\(existing && existing\.number && existing\.lifecycle!=='draft' && !\(Number\(existing\.calc\)>=2\)\);/.test(edS) && /calc:invCalcExact\?2:undefined/.test(edS) && /calc:2, lifecycle:'draft'/.test(drS) && /calc:2,\n    estimateId:/.test(luS), 'H14: every invoice written now carries rule 2; an issued one opened again keeps its own rule');
+      assert(/computeInvoiceTotals\(lines,x\.discount,x\.tax,invoiceCalcExact\(x\)\)/.test(ipS) && /W\.invoiceCalcExact\?W\.invoiceCalcExact\(inv\):false/.test(eiS) && /calc: inv\.calc,/.test(lc), 'H14: print, e-invoice and cancellation follow the rule of the invoice');
+    }
     assert(/return q===0 \? 0 : -q;/.test(lc), 'M16: a cancellation mirrors the quantity exactly');
     // Teiltool cart: behaviour of the waiting cart (H09, H10, H12, M07)
     { const store={}; const toasts=[]; const opened=[]; const marks=[];
@@ -2497,7 +2523,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(D.needsLabor({vehicleId:'v1',lines:[{kind:'parts',qty:1,price:9}]},'invoice') && !D.needsLabor({vehicleId:'',lines:[]},'invoice') && !D.needsLabor({vehicleId:'v1',lines:[]},'bar') && !D.needsLabor({vehicleId:'v1',lines:[{kind:'labor',qty:1,price:80}]},'invoice'),'an invoice for a vehicle needs working time; counter sales do not');
     assert(D.ageDays({draftAt:'2026-11-01T00:00:00Z'},Date.parse('2026-12-04T00:00:00Z'))===33,'the age of a draft is counted from writing');
     assert(!/obj\.number=await reserveInvoiceNumber\(existing\|\|obj\)/.test(ie) && /obj\.lifecycle='draft'/.test(ie) && /if\(wasDraft\)\{ delete obj\.lifecycle; obj\.date=new Date\(\)\.toISOString\(\); \}/.test(ie) && /obj\.serviceDate=existing\.serviceDate/.test(ie) && /const noLabor=!!\(WP\.InvoiceDrafts && WP\.InvoiceDrafts\.needsLabor\(obj, kind\)\)/.test(ie) && /id='mdraft'/.test(ie),'a draft keeps its Leistungsdatum but no number; issuing sets the real invoice date and needs working time');
-    assert(/'lifecycle','draftAt','voidReason','voidAt','source'\]/.test(lc),'draft state travels with the invoice to the cloud');
+    assert(/'lifecycle','draftAt','voidReason','voidAt','source','calc'\]/.test(lc),'draft state travels with the invoice to the cloud');
     const p=TB.period('2026-12'), rows=TB.salesRows([{id:'a',number:'R1',date:'2027-01-05',serviceDate:'2026-12-20',total:119,tax:19},{id:'b',number:'R2',date:'2026-12-02',lifecycle:'draft',total:50},{id:'c',number:'R3',date:'2026-12-02',lifecycle:'void',total:50}],p,null,()=> '');
     assert(rows.length===1 && rows[0].number==='R1' && rows[0].service==='2026-12-20','tax lists: drafts out, invoices counted by Leistungsdatum');
     assert(TB.checks({workshop:{},allInvoices:[{number:'R2',lifecycle:'draft'}],sales:[],purchases:[],expenses:[],cashEnabled:true}).some(c=>c.code==='drafts'),'open drafts are named in the tax check');

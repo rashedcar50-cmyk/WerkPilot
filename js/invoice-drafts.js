@@ -28,10 +28,10 @@
 
   // A draft written straight from a Teiltool cart for a known vehicle.
   W.createInvoiceDraft=async function(vehicle, lines, extra){
-    var tot=computeInvoiceTotals(lines, 0), now=new Date().toISOString();
+    var tot=computeInvoiceTotals(lines, 0, undefined, true), now=new Date().toISOString();
     var obj=Object.assign({id:id('i'), companyId:session.company.id, vehicleId:vehicle.id, customerId:vehicle.customerId||'', km:vehicle.km||'',
       parts:tot.teile, labor:tot.leist, discount:0, tax:19, net:tot.net, total:tot.total, type:'Rechnung', payment:'open', paid:false,
-      lines:lines, lifecycle:'draft', draftAt:now, date:now, serviceDate:todayISO(), updatedAt:now}, extra||{});
+      lines:lines, calc:2, lifecycle:'draft', draftAt:now, date:now, serviceDate:todayISO(), updatedAt:now}, extra||{});
     obj.number='';
     db.invoices.push(obj); save(); try{ upsertInvoiceCloud(obj); }catch(e){}
     audit('invoice.draft', 'Entwurf '+(vehicle.plate||''));
