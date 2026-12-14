@@ -15,7 +15,7 @@
     saReason:'السبب',saRefund:'أعد المبلغ المدفوع للزبون',saDoneMsg:'تم.',saOrders2:'طلبات',saSpent:'مجموع المشتريات',saNr:'رقم الزبون',
     saSince:'زبون منذ',saNewsletter:'النشرة البريدية',saYes:'نعم',saNo:'لا',saDelete:'حذف الزبون',saErase:'حذف بياناته الشخصية (DSGVO)',
     saDeleteAsk:'حذف هذا الزبون نهائياً؟ ممكن فقط إذا لم يكن له طلبات.',saEraseAsk:'طلب حذف البيانات الشخصية لهذا الزبون؟ ينفّذه Shopify خلال أيام ولا يمكن التراجع.',
-    saScope:'يجب أولاً منح تطبيق «Teiltool WerkPilot» صلاحية الطلبات في Shopify. الأزرار تعمل بعد ذلك.',saLogin:'سجّل الدخول بحساب السحابة أولاً.',
+    saScope:'يجب أولاً منح تطبيق «Teiltool Tabah Werkstatt» صلاحية الطلبات في Shopify. الأزرار تعمل بعد ذلك.',saLogin:'سجّل الدخول بحساب السحابة أولاً.',
     saSetup:'الاتصال بالمتجر غير مُعدّ بعد.',saOffline:'الخادم لا يرد. حاول بعد دقيقة.',saTest:'تجريبي',saOpenShopify:'افتح في Shopify',
     saCustomers2:'عدد الزبائن',saWeek:'هذا الأسبوع',saMonth:'هذا الشهر',saReturns:'مرتجعات',saInvoice:'الفاتورة',saDelivery2:'ليفرشاين',
     saDeliveries:'طباعة ليفرشاين للطلبات المفتوحة',saReturnOpen:'فتح مرتجع',saReturnClose:'إغلاق المرتجع (البضاعة وصلت)',saRefund2:'إعادة المبلغ',
