@@ -22,6 +22,12 @@ WP.run = function(name, ctx){
   });
 };
 WP.has = function(flag){ return !!WP.features[flag]; };
+// Session token of the signed-in user for the document-reading functions (review 14.12.2026, H24).
+// It travels in the request body; the functions accept a request only with a valid one.
+WP.userToken = async function(){
+  try{ const s=await window.supabaseClient.auth.getSession(); return (s&&s.data&&s.data.session&&s.data.session.access_token)||''; }
+  catch(e){ return ''; }
+};
 WP.emit = WP.run;
 WP._loading = {};
 WP.loadScript = function(src){

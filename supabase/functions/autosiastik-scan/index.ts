@@ -8,6 +8,30 @@ const CORS = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS'
 };
 
+// Only a signed-in WerkPilot user may use this function (review 14.12.2026, H24). The app sends the user's
+// session token in the request body (userToken); the public key alone is not enough.
+async function signedIn(req: Request, body: any): Promise<boolean> {
+  const url = Deno.env.get("SUPABASE_URL") || "";
+  const anon = Deno.env.get("SUPABASE_ANON_KEY") || "";
+  const header = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const tokens = [body && body.userToken, header];
+  for (const token of tokens) {
+    if (typeof token !== "string" || token.length < 20 || token === anon) continue;
+    try {
+      const r = await fetch(url + "/auth/v1/user", {
+        headers: { apikey: anon, Authorization: "Bearer " + token },
+      });
+      if (r.ok) {
+        const user = await r.json();
+        if (user && user.id) return true;
+      }
+    } catch (_e) {
+      // not reachable: treated as not signed in
+    }
+  }
+  return false;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'method' }, 405);
@@ -17,6 +41,7 @@ Deno.serve(async (req) => {
 
   let body: { image?: string; showCuts?: boolean; getKbaData?: boolean } = {};
   try { body = await req.json(); } catch { return json({ error: 'bad-json' }, 400); }
+  if (!(await signedIn(req, body))) return json({ error: 'auth' }, 401);
 
   const image = String(body.image || '');
   if (!image.startsWith('data:')) return json({ error: 'no-image' }, 400);

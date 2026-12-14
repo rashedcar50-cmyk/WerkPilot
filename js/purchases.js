@@ -525,7 +525,7 @@ async function scanPurchaseDocument(){
               'apikey': window.SUPABASE_KEY,
               'Authorization': `Bearer ${window.SUPABASE_KEY}`
             },
-            body: JSON.stringify({ image: imageData })
+            body: JSON.stringify({ image: imageData, userToken: await WP.userToken() })
           });
           clearTimeout(timeout);
 

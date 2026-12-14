@@ -564,7 +564,7 @@
       const response=await fetch(`${window.SUPABASE_URL}/functions/v1/schein-ocr`,{
         method:'POST', signal:controller.signal,
         headers:{'Content-Type':'application/json','apikey':window.SUPABASE_KEY,'Authorization':'Bearer '+window.SUPABASE_KEY},
-        body:JSON.stringify({image:img})
+        body:JSON.stringify({image:img,userToken:await WP.userToken()})
       });
       clearTimeout(to);
       const js=await response.json().catch(()=>({}));
@@ -668,6 +668,7 @@
         method:'POST', signal:controller.signal,
         headers:{'Content-Type':'application/json','apikey':window.SUPABASE_KEY,'Authorization':'Bearer '+window.SUPABASE_KEY},
         body:JSON.stringify({
+          userToken:await WP.userToken(),
           image:img, country:'DE',
           document:'Zulassungsbescheinigung Teil I oder Teil II',
           fields:['C.1.1','C.1.2','C.1.3','A','B','D.1','D.3','E','2.1','2.2','P.1','P.2']
