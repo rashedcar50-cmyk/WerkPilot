@@ -10,6 +10,7 @@
     wsaNoBackup:'لا توجد بعد',wsaRows:'سجلات',wsaReset:'أرسل بريد «كلمة سر جديدة»',wsaResetAsk:'إرسال بريد تعيين كلمة سر جديدة إلى الورشة؟',wsaSent:'أُرسل البريد إلى',
     wsaNotSent:'تعذّر إرسال البريد.',wsaNewMail:'تغيير بريد الدخول',wsaNewMailHint:'فقط إذا فقدت الورشة الوصول إلى بريدها. يُرسل بريد تعيين كلمة السر إلى العنوان الجديد.',
     wsaNewMailLbl:'بريد الدخول الجديد',wsaBadMail:'البريد غير صحيح.',wsaUsed:'هذا البريد مستخدم لحساب آخر.',wsaFail:'تعذّر التنفيذ. حاول مرة أخرى.',wsaForbidden:'هذه الصفحة لمالك المنصة فقط.',
+    wsaWaBtn:'دعوة عبر واتساب',wsaWaTitle:'دعوة ورشة جديدة عبر واتساب',wsaWaNum:'رقم واتساب الورشة',wsaWaOwn:'رقمك (يظهر في الرسالة)',wsaWaName:'اسم الشخص (اختياري)',wsaWaOpen:'فتح واتساب',wsaWaBad:'رقم الواتساب غير صحيح.',wsaWaHint:'يفتح واتساب والرسالة جاهزة. لا شيء يُرسل حتى تضغط أنت «إرسال» في واتساب.',wsaPend:'ورشة بانتظار التحقق',wsaPendNd:'بدون بيانات شركة',wsaPendOpen:'فتح',
     wsaEmpty:'لم تُدخل الورشة تفاصيلها بعد.',wsaSend:'إرسال',wsaNoPass:'لا أحد غير الورشة يعرف كلمة سرها أو يضعها.'};
   const L=(k,de)=>{ try{ const v=t(k); if(v&&v!==k) return v; if(((db.settings||{}).uiLang)==='ar'&&AR[k]) return AR[k]; }catch(e){} return de; };
   const state={list:null,loading:false,error:'',open:{},ver:null,noData:[]};
@@ -98,7 +99,7 @@
     else if(state.error) body=`<div class="card"><div class="alert">${state.error==='forbidden'?L('wsaForbidden','Diese Seite ist nur für den Betreiber.'):L('wsaFail','Das hat nicht geklappt. Bitte erneut versuchen.')}</div></div>`;
     else if(state.list&&!state.list.length) body=`<div class="card muted">${L('wsaNone','Noch keine Werkstätten.')}</div>`;
     else if(state.list) body=`<div class="wsa-grid">${state.list.map(card).join('')}</div>`;
-    c.innerHTML=head(L('workshops','Werkstätten'),`<div class="toolbar"><button class="btn small" id="wsaReload">${L('wsaReload','Aktualisieren')}</button><button class="btn primary small" id="wsaNew">＋ ${t('newWorkshop')}</button></div>`)
+    c.innerHTML=head(L('workshops','Werkstätten'),`<div class="toolbar"><button class="btn small" id="wsaReload">${L('wsaReload','Aktualisieren')}</button><button class="btn small" id="wsaWa">💬 ${L('wsaWaBtn','WhatsApp-Einladung')}</button><button class="btn primary small" id="wsaNew">＋ ${t('newWorkshop')}</button></div>`)
       +`<p class="okbox">${L('wsaHint','Nur die Angaben der Werkstatt. Kunden, Rechnungen und Bankdaten der Werkstätten erscheinen hier nicht.')}</p>`+verSection()+body;
     if($('#wsaReload')) $('#wsaReload').onclick=load;
     c.querySelectorAll('[data-ver-ok],[data-ver-no]').forEach(b=>b.onclick=async()=>{
@@ -110,6 +111,7 @@
       const r=await verCall({action:'setplan',companyId:b.dataset.cid,plan:b.dataset.plan,extendDays:Number(b.dataset.days||0)});
       toast(r.error?L('wsaFail','Das hat nicht geklappt. Bitte erneut versuchen.'):'✓'); if(!r.error) load();
     });
+    if($('#wsaWa')) $('#wsaWa').onclick=waInvite;
     if($('#wsaNew')) $('#wsaNew').onclick=()=>{ if(typeof newWorkshopModal==='function') newWorkshopModal(); };
     c.querySelectorAll('[data-wsa-open]').forEach(b=>b.onclick=()=>{ const k=b.dataset.wsaOpen; state.open[k]=!state.open[k]; draw(); });
     c.querySelectorAll('[data-wsa-reset]').forEach(b=>b.onclick=()=>resetMail(b.dataset.wsaReset));
@@ -135,7 +137,44 @@
       toast(r.mailed?L('wsaSent','Mail gesendet an')+' '+r.email:L('wsaNotSent','Die Mail konnte nicht gesendet werden.')); load();
     },t('save'));
   }
+
+  // ---- WhatsApp invitation (owner 16.12.2026): opens WhatsApp with a ready message; nothing is sent until the owner presses send there. ----
+  const REG_URL='https://werkstatt.teiltool24.de/?register=1';
+  function waNumber(raw){
+    let n=String(raw||'').replace(/[^\d+]/g,''); if(n.startsWith('+')) n=n.slice(1); else if(n.startsWith('00')) n=n.slice(2); else if(n.startsWith('0')) n='49'+n.slice(1);
+    return /^\d{8,15}$/.test(n)?n:'';
+  }
+  function waInvite(){
+    let own=''; try{ own=localStorage.getItem('wp_owner_wa')||''; }catch(e){}
+    if(!own) own=((db.settings||{}).workshopPhone)||'';
+    modal(L('wsaWaTitle','Neue Werkstatt per WhatsApp einladen'),`<div class="form-grid">
+      <div class="field span2"><label>${L('wsaWaNum','WhatsApp-Nummer der Werkstatt')}</label><input id="waTo" type="tel" dir="ltr" placeholder="0176 …" autocomplete="off"></div>
+      <div class="field span2"><label>${L('wsaWaName','Name der Person (optional)')}</label><input id="waNm" autocomplete="off"></div>
+      <div class="field span2"><label>${L('wsaWaOwn','Ihre Nummer (steht in der Nachricht)')}</label><input id="waOwn" type="tel" dir="ltr" value="${esc(own)}" autocomplete="off"></div>
+      <div class="field span2"><div class="hint">${L('wsaWaHint','WhatsApp öffnet sich mit fertiger Nachricht. Gesendet wird erst, wenn Sie dort auf Senden tippen.')}</div></div></div>`,()=>{
+      const to=waNumber($('#waTo').value); if(!to) return toast(L('wsaWaBad','Die WhatsApp-Nummer ist nicht gültig.'));
+      const ownRaw=$('#waOwn').value.trim(); try{ localStorage.setItem('wp_owner_wa',ownRaw); }catch(e){}
+      const nm=$('#waNm').value.trim();
+      const msg=`Guten Tag${nm?' '+nm:''},\n\nhier ist Rashid Tabah von Teiltool24 / Tabah Werkstatt. Hier können Sie Ihre Werkstatt in unserem Werkstattprogramm registrieren (10 Tage kostenlos testen):\n\n${REG_URL}\n\nSo geht's:\n1. Werkstattname, E-Mail-Adresse und Passwort eingeben\n2. Die Bestätigungs-E-Mail öffnen und auf den Link tippen\n3. Danach mit E-Mail und Passwort anmelden und die Firmendaten eintragen\n\n${ownRaw?'Bei Fragen erreichen Sie mich unter '+ownRaw+'.\n\n':''}Freundliche Grüße\nRashid Tabah`;
+      window.open('https://wa.me/'+to+'?text='+encodeURIComponent(msg),'_blank'); closeModal(); audit('workshop.wainvite',to.slice(0,4)+'…');
+    },L('wsaWaOpen','WhatsApp öffnen'));
+  }
+  // ---- Dashboard counter for the owner: workshops whose company data is still not verified. ----
+  const pend={n:0,nd:0,at:0};
+  const isOwner=()=>{ try{ return typeof isDev==='function'&&isDev()&&session&&session.company&&session.company.id==='de'; }catch(e){ return false; } };
+  async function paintPending(){
+    if(!isOwner()||!session||session.page!=='dashboard') return;
+    if(Date.now()-pend.at>60000){
+      pend.at=Date.now();
+      try{ const r=await verCall({action:'list'}); if(!r.error){ pend.n=(r.verifications||[]).filter(v=>v.status!=='verified'&&v.status!=='rejected').length; pend.nd=(r.withoutData||[]).length; } }catch(e){}
+    }
+    const c=document.getElementById('content'); if(!c||document.getElementById('wsaPend')||session.page!=='dashboard') return;
+    if(!pend.n&&!pend.nd) return;
+    c.insertAdjacentHTML('afterbegin',`<div class="card" id="wsaPend" style="margin-bottom:12px;border-left:4px solid #c62828;cursor:pointer"><b style="color:#c62828">${pend.n} ${L('wsaPend','Werkstätten warten auf Prüfung')}</b>${pend.nd?` · ${pend.nd} ${L('wsaPendNd','ohne Firmendaten')}`:''} <button class="btn small primary" id="wsaPendGo" style="margin-inline-start:8px">${L('wsaPendOpen','Öffnen')}</button></div>`);
+    const go=()=>{ session.page='workshops'; render(); }; document.getElementById('wsaPend').onclick=go;
+  }
   function pageFn(){ draw(); if(!state.list&&!state.loading) load(); }
   window.WP=window.WP||{}; WP.pages=WP.pages||{}; WP.pages.workshops=pageFn;
-  WP.WorkshopsAdmin={AR,total};
+  WP.WorkshopsAdmin={AR,total,waNumber};
+  if(WP.hook){ WP.hook('afterRender',function(){ paintPending(); }); }
 })();

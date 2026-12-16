@@ -336,6 +336,7 @@ window.passwordResetScreen=passwordResetScreen;
 function boot(){
   if(window.WP && WP.CloudAuth && WP.CloudAuth.signupLinkToken && WP.CloudAuth.signupLinkToken()){ return signupConfirmScreen(); }
   if(window.WP && WP.CloudAuth && WP.CloudAuth.isRecoveryLink()){ return passwordResetScreen(); }
+  if(/[?&]register=1(&|$)/.test(location.search||'')){ return registerScreen(); }   // invitation link sent by the owner
   login();
   // Still signed in on this browser (server-checked)? Then open the app
   // without asking for the password again. "Logout" ends this.
