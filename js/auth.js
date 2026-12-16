@@ -142,6 +142,33 @@
   }
   function isRecoveryLink(){ return !!linkInfo(); }
 
+  // Confirmation link of a self-registered workshop: ?th=<token hash>&type=signup (owner 16.12.2026).
+  function signupLinkToken(){
+    const m=String(location.search||'').match(/[?&]th=([A-Za-z0-9_-]{10,200})/);
+    return (m && /[?&]type=signup(&|$)/.test(String(location.search||''))) ? m[1] : '';
+  }
+  async function confirmSignup(th){
+    const sb = client();
+    if(!sb || !th) return {ok:false, skipped:true};
+    try{
+      const {error} = await sb.auth.verifyOtp({token_hash: th, type: 'signup'});
+      return error ? {ok:false, error} : {ok:true};
+    }catch(e){ return {ok:false, error:e}; }
+  }
+  // New workshop registers itself; the server answers the same for every e-mail address.
+  async function registerWorkshop(f){
+    const sb = client();
+    if(!sb) return {ok:false, error:'offline'};
+    try{
+      const r = await sb.functions.invoke('workshop-signup', {body:f});
+      if(r.error){
+        let code='offline'; try{ const j=await r.error.context.json(); code=j.error||code; }catch(e){}
+        return {ok:false, error:code};
+      }
+      return {ok:!!(r.data&&r.data.ok), error:''};
+    }catch(e){ return {ok:false, error:'offline'}; }
+  }
+
   async function completePasswordReset(newPassword){
     const sb = client();
     if(!sb) return {ok:false, skipped:true};
@@ -193,6 +220,7 @@
   W.CloudAuth = {
     cloudAuthAvailable, signInCloud, signOutCloud, restoreCloudSession, loadMemberships,
     changeCloudPassword, requestPasswordReset, isRecoveryLink, linkInfo,
-    completePasswordReset, clearRecoveryParamsFromUrl, redirectBase
+    completePasswordReset, clearRecoveryParamsFromUrl, redirectBase,
+    signupLinkToken, confirmSignup, registerWorkshop
   };
 })(window.WP=window.WP||{});
