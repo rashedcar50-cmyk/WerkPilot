@@ -143,7 +143,7 @@
     const w=(state.list||[]).find(x=>x.id===cid)||{};
     modal(L('wsaReset','Mail «Neues Passwort» senden'),`<p>${L('wsaResetAsk','Der Werkstatt eine Mail zum Festlegen eines neuen Passworts senden?')}</p><p><b>${esc(w.name||cid)}</b><br><span dir="ltr">${esc(((w.logins||[])[0]||{}).email||'')}</span></p>`,async()=>{
       const r=await call({action:'reset_mail',companyId:cid}); closeModal();
-      toast(r.error||!r.mailed?L('wsaNotSent','Die Mail konnte nicht gesendet werden.'):L('wsaSent','Mail gesendet an')+' '+r.email);
+      toast(r.error||!r.mailed?L('wsaNotSent','Die Mail konnte nicht gesendet werden. Bitte eine Minute warten und erneut versuchen.'):L('wsaSent','Mail gesendet an')+' '+r.email);
       if(!r.error) audit('workshop.resetmail',w.name||cid);
     },L('wsaSend','Senden'));
   }
@@ -156,7 +156,7 @@
       const r=await call({action:'set_email',companyId:cid,email});
       if(r.error) return toast(r.error==='email_in_use'?L('wsaUsed','Diese Adresse gehört schon zu einem anderen Konto.'):L('wsaFail','Das hat nicht geklappt. Bitte erneut versuchen.'));
       closeModal(); audit('workshop.newmail',w.name||cid);
-      toast(r.mailed?L('wsaSent','Mail gesendet an')+' '+r.email:L('wsaNotSent','Die Mail konnte nicht gesendet werden.')); load();
+      toast(r.mailed?L('wsaSent','Mail gesendet an')+' '+r.email:L('wsaNotSent','Die Mail konnte nicht gesendet werden. Bitte eine Minute warten und erneut versuchen.')); load();
     },t('save'));
   }
 

@@ -334,6 +334,9 @@ function passwordResetScreen(){
     if(!r.ok){
       const m=String((r.error&&(r.error.code||r.error.message))||'');
       if(/expired|invalid|otp|not.?found|no-recovery-session/i.test(m)) return showExpired();
+      const ec=String((r.error&&r.error.code)||'');
+      if(ec==='same_password'||/different from the old/i.test(m)){ err.textContent=tx('Das neue Passwort muss sich vom bisherigen unterscheiden. Bitte wählen Sie ein anderes.','يجب أن تختلف كلمة السر الجديدة عن القديمة. اختر كلمة سر أخرى.'); return; }
+      if(ec==='weak_password'||/weak|easy to guess|at least/i.test(m)){ err.textContent=tx('Dieses Passwort ist zu schwach oder zu bekannt. Bitte wählen Sie ein längeres, weniger gebräuchliches Passwort.','كلمة السر ضعيفة أو شائعة. اختر كلمة أطول وأقل شيوعاً.'); return; }
       err.textContent=(r.error&&r.error.message)||t('resetLinkInvalid'); return;
     }
     // Owner 04.12.2026: after setting the password the workshop is in the program right away.

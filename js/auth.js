@@ -180,9 +180,17 @@
       if(info.expired) return {ok:false, error:{message:'expired'}};
       if(info.kind==='hash'){
         // The server checks the one-time token (signature, expiry, not yet used).
-        const {error:vErr} = await sb.auth.verifyOtp({token_hash: info.th, type: info.type});
-        if(vErr) return {ok:false, error:vErr};
-        viaFreshRecovery = true;
+        // 17.12.2026: the token is used up by the FIRST successful check. If saving the password
+        // then fails (e.g. "same as the old password"), a second try must not check it again --
+        // that wrongly showed "link expired". The proven session of this very link is reused.
+        if(window._wpRecoveryVerifiedTh===info.th){
+          viaFreshRecovery = true;
+        } else {
+          const {error:vErr} = await sb.auth.verifyOtp({token_hash: info.th, type: info.type});
+          if(vErr) return {ok:false, error:vErr};
+          window._wpRecoveryVerifiedTh = info.th;
+          viaFreshRecovery = true;
+        }
       } else if(code){
         // exchangeCodeForSession itself talks to the server, so a
         // bogus/tampered/reused code fails here with a real error --
@@ -209,6 +217,7 @@
       const {error} = await sb.auth.updateUser({password:newPassword});
       if(error) return {ok:false, error};
       window._wpRecoveryConfirmed=false; // one-time use, like the link itself
+      window._wpRecoveryVerifiedTh='';
       return {ok:true, email};
     }catch(e){ return {ok:false, error:e}; }
   }
