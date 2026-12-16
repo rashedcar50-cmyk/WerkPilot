@@ -69,6 +69,25 @@
     const b=document.getElementById('ccOpen'); if(b) b.onclick=()=>{ session.page='company'; render(); };
   }
 
+
+  // Server answer of the scan functions during the trial (migration 0019): tell the person instead of failing silently.
+  (function(){
+    if(window.__wpOcrWrap||typeof window.fetch!=='function') return; window.__wpOcrWrap=true;
+    const orig=window.fetch;
+    window.fetch=function(u){
+      const p=orig.apply(this,arguments);
+      try{
+        if(typeof u==='string' && /\/functions\/v1\/(expense-ocr|purchase-ocr|vehicle-ocr|schein-ocr|autosiastik-scan)/.test(u)){
+          p.then(r=>{ if(r&&r.status===403) r.clone().json().then(j=>{
+            if(j&&j.error==='trial_limit') toast(tx('In der Testphase sind 5 gescannte Bilder enthalten. Bitte Daten von Hand eingeben oder das Abo bestätigen.','الفترة التجريبية تشمل 5 صور مقروءة فقط. أدخل البيانات يدوياً أو أكّد الاشتراك.'));
+            else if(j&&j.error==='locked') toast(tx('Der Zugang ist pausiert, bis das Abo bestätigt ist.','الحساب متوقف حتى يتم تأكيد الاشتراك.'));
+          }).catch(()=>{}); }).catch(()=>{});
+        }
+      }catch(e){}
+      return p;
+    };
+  })();
+
   function lockedScreen(){
     const c=document.getElementById('content')||document.getElementById('app');
     c.innerHTML=`<div class="card" style="max-width:640px;margin:24px auto"><h2>${tx('Die Testphase ist beendet','انتهت الفترة التجريبية')}</h2>

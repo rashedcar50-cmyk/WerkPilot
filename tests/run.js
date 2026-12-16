@@ -2133,26 +2133,34 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     { const fns=['expense-ocr','purchase-ocr','vehicle-ocr','schein-ocr','autosiastik-scan'];
       for(const n of fns){
         const src=rd('supabase/functions/'+n+'/index.ts');
-        const a=src.indexOf('async function signedIn('), b=src.indexOf('Deno.serve(');
+        const a=src.indexOf('async function gate('), b=src.indexOf('Deno.serve(');
         const main=src.slice(b), first=main.search(/fetch\(|openai\(key|new FormData/);
-        assert(a>0 && b>a && /if \(!\(await signedIn\(req, body\)\)\)/.test(main) && first>0 && main.indexOf('signedIn(req, body)')<first, n+': the signed-in check runs before anything is sent on');
-        const js=src.slice(a,b).replace('req: Request, body: any): Promise<boolean>','req, body)');
+        assert(a>0 && b>a && /await gate\(req, body,/.test(main) && first>0 && main.indexOf('await gate(req, body,')<first && !/signedIn\(/.test(src), n+': the signed-in and trial check runs before anything is sent on');
+        const js=src.slice(a,b).replace('(req: Request, body: any, cors: Record<string, string>): Promise<Response | null>','(req, body, cors)').replace('const out = (status: number, error: string) =>','const out = (status, error) =>');
         const calls=[];
-        const run=(body,header,answers)=>new Function('Deno','fetch',js+'; return signedIn;')(
-          {env:{get:k=>k==='SUPABASE_URL'?'https://p.example':k==='SUPABASE_ANON_KEY'?'ANON-KEY-ANON-KEY-ANON-KEY':''}},
-          async (u,o)=>{ calls.push([u,o.headers.Authorization,o.headers.apikey]); const r=answers[o.headers.Authorization.slice(7)]; if(r==='throw') throw Error('net'); return {ok:!!r, json:async()=>r||{}}; }
-        )({headers:{get:k=>k==='Authorization'?header:null}},body);
-        const good='user-token-user-token-user-token', bad='stale-token-stale-token-stale';
-        const r1=await run({image:'x',userToken:good},'Bearer ANON-KEY-ANON-KEY-ANON-KEY',{[good]:{id:'u1'}});
-        const r2=await run({image:'x'},'Bearer ANON-KEY-ANON-KEY-ANON-KEY',{});
-        const n2=calls.length;
-        const r3=await run({image:'x',userToken:bad},'Bearer ANON-KEY-ANON-KEY-ANON-KEY',{});
-        const r4=await run({image:'x'},'Bearer '+good,{[good]:{id:'u1'}});
-        const r5=await run({image:'x',userToken:good},'',{[good]:'throw'});
-        const r6=await run({image:'x',userToken:good},'',{[good]:{}});
-        const r7=await run({image:'x',userToken:12345},'',{});
-        assert(r1===true && r2===false && r3===false && r4===true && r5===false && r6===false && r7===false, n+': a valid user token is accepted (body or header); the public key, a stale token, an answer without a user or an unreachable server are refused');
-        assert(calls[0][0]==='https://p.example/auth/v1/user' && calls[0][1]==='Bearer '+good && calls[0][2]==='ANON-KEY-ANON-KEY-ANON-KEY' && n2===1, n+': the token is checked with the project\'s own login service; the public key alone is never sent as a user');
+        const run=async(body,header,answers,verdict,rpcOk=true)=>{
+          calls.length=0;
+          const g=new Function('Deno','fetch','crypto',js+'; return gate;')(
+            {env:{get:k=>({SUPABASE_URL:'https://p.example',SUPABASE_ANON_KEY:'ANON-KEY-ANON-KEY-ANON-KEY',SUPABASE_SERVICE_ROLE_KEY:'SERVICE-KEY-SERVICE-KEY'}[k]||'')}},
+            async (u,o)=>{ calls.push([u,o.headers.Authorization,o.body]); if(u.endsWith('/auth/v1/user')){ const r=answers[o.headers.Authorization.slice(7)]; if(r==='throw') throw Error('net'); return {ok:!!r, json:async()=>r||{}}; } return {ok:rpcOk, json:async()=>verdict}; },
+            require('crypto').webcrypto);
+          const res=await g({headers:{get:k=>k==='Authorization'?header:null}},body,{});
+          return res?{status:res.status,error:(await res.json()).error}:null;
+        };
+        const good='user-token-user-token-user-token', bad='stale-token-stale-token-stale', ANON='Bearer ANON-KEY-ANON-KEY-ANON-KEY';
+        const r1=await run({image:'x',userToken:good},ANON,{[good]:{id:'u1'}},'ok');
+        const c1=calls.slice();
+        const r2=await run({image:'x'},ANON,{},'ok'); const n2=calls.length;
+        const r3=await run({image:'x',userToken:bad},ANON,{},'ok'); const n3=calls.length;
+        const r4=await run({image:'x'},'Bearer '+good,{[good]:{id:'u1'}},'ok');
+        const r5=await run({image:'x',userToken:good},'',{[good]:'throw'},'ok');
+        const r6=await run({image:'x',userToken:good},'',{[good]:{}},'ok');
+        const r7=await run({image:'x',userToken:12345},'',{},'ok');
+        assert(r1===null && r4===null && r2&&r2.status===401 && r3&&r3.status===401 && r5&&r5.status===401 && r6&&r6.status===401 && r7&&r7.status===401, n+': a valid user token is accepted (body or header); the public key, a stale token, an answer without a user or an unreachable login service are refused');
+        assert(c1[0][0]==='https://p.example/auth/v1/user' && c1[0][1]==='Bearer '+good && n2===0 && n3===1, n+': the token is checked with the project\'s own login service; the public key alone never reaches the provider');
+        assert(c1.length===2 && c1[1][0]==='https://p.example/rest/v1/rpc/consume_ocr' && c1[1][1]==='Bearer SERVICE-KEY-SERVICE-KEY' && /"p_user":"u1"/.test(c1[1][2]) && /"p_hash":"[0-9a-f]{64}"/.test(c1[1][2]) && !/userToken|user-token/.test(c1[1][2]), n+': the scan is counted by user and image hash on the server; no token is passed on');
+        const v1=await run({image:'x',userToken:good},ANON,{[good]:{id:'u1'}},'trial_limit'), v2=await run({image:'x',userToken:good},ANON,{[good]:{id:'u1'}},'locked'), v3=await run({image:'x',userToken:good},ANON,{[good]:{id:'u1'}},'denied'), v4=await run({image:'x',userToken:good},ANON,{[good]:{id:'u1'}},'ok',false);
+        assert(v1.status===403 && v1.error==='trial_limit' && v2.status===403 && v2.error==='locked' && v3.status===401 && v4.status===503, n+': limit reached and locked answer 403, an unknown member 401, a broken counter stops the scan (503)');
       }
       const cfg2=rd('js/config.js'), ex2=rd('js/expenses.js'), pu2=rd('js/purchases.js'), oc2=rd('js/ocr.js'), au2=rd('js/autosiastik.js');
       assert(/WP\.userToken = async function\(\)\{/.test(cfg2) && /userToken:await WP\.userToken\(\)/.test(ex2) && /userToken: await WP\.userToken\(\)/.test(pu2) && (oc2.match(/userToken:await WP\.userToken\(\)/g)||[]).length===2 && /userToken: await WP\.userToken\(\)/.test(au2), 'H24: every document-reading request of the app carries the user\'s session token');
@@ -2266,7 +2274,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.77\.52'/.test(ih) && /supplier-orders\.js\?v=1\.77\.52/.test(ih) && /baymeister-v1\.77\.52/.test(sw) && /supplier-orders\.js\?v=1\.77\.52/.test(sw),'version 1.77.52 in index and service worker');
+  assert(/CUR='1\.77\.53'/.test(ih) && /supplier-orders\.js\?v=1\.77\.53/.test(ih) && /baymeister-v1\.77\.53/.test(sw) && /supplier-orders\.js\?v=1\.77\.53/.test(sw),'version 1.77.53 in index and service worker');
 }
 // ---- Shop control page (1.70.2): owner only, nothing for workshops ----
 {
@@ -2286,7 +2294,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8'), appS=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
   assert(/if\(section==='shopAdmin'\) return false;/.test(look) && /isDev\(\)\?\[[^\n]*\['shopAdmin'/.test(appS),'only the developer role sees and may open the shop page');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/shop-admin\.js\?v=1\.77\.52/.test(ih) && /shop-admin\.js\?v=1\.77\.52/.test(sw) && /baymeister-v1\.77\.52/.test(sw),'shop page loaded and cached with version 1.77.52');
+  assert(/shop-admin\.js\?v=1\.77\.53/.test(ih) && /shop-admin\.js\?v=1\.77\.53/.test(sw) && /baymeister-v1\.77\.53/.test(sw),'shop page loaded and cached with version 1.77.53');
 }
 // ---- Shop documents (1.70.2): invoice with VAT per rate, delivery note without prices or supplier prefixes ----
 {
@@ -2313,7 +2321,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const adm=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
   assert(/action:'invoice'/.test(adm) && /WP\.ShopDocs\.delivery\(o\)/.test(adm) && /action:'return_open'/.test(adm) && /action:'refund'/.test(adm),'shop page offers invoice, delivery note, return and refund');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('shop-docs.js?v=1.77.52')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.77\.52/.test(sw),'documents module loaded before the shop page, version 1.77.52');
+  assert(ih.indexOf('shop-docs.js?v=1.77.53')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.77\.53/.test(sw),'documents module loaded before the shop page, version 1.77.53');
 }
 // ---- partslink24 vehicle data (1.76.0, owner 10.12.2026) ----
 {
@@ -2387,7 +2395,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/new\.created_by := old\.created_by/.test(sq) && /new\.updated_by := auth\.uid\(\)/.test(sq), 'database: every record keeps who created and who last changed it');
   assert(/drop policy if exists "wp_companies_all" on public\.companies/.test(sq), 'database: the open legacy policy on companies is removed');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/js\/staff\.js\?v=1\.77\.52/.test(ih) && /js\/staff\.js\?v=1\.77\.52/.test(sw), 'staff module loaded and cached');
+  assert(/js\/staff\.js\?v=1\.77\.53/.test(ih) && /js\/staff\.js\?v=1\.77\.53/.test(sw), 'staff module loaded and cached');
   const inv=fs.readFileSync(path.join(root,'supabase/auth-templates/invite.html'),'utf8');
   assert(/\{\{ if \.Data\.staffName \}\}/.test(inv) && /\{\{ else \}\}/.test(inv) && /\{\{ end \}\}/.test(inv), 'invitation mail: own text for a staff login');
   const st=fs.readFileSync(path.join(root,'js/staff.js'),'utf8');
@@ -2630,7 +2638,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
     assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
     const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-    assert(/js\/e-invoice\.js\?v=1\.77\.52/.test(ih2) && /js\/e-invoice\.js\?v=1\.77\.52/.test(sw2), 'the e-invoice module is loaded and cached');
+    assert(/js\/e-invoice\.js\?v=1\.77\.53/.test(ih2) && /js\/e-invoice\.js\?v=1\.77\.53/.test(sw2), 'the e-invoice module is loaded and cached');
   }
   // Cash book with TSE connector -- owner 29.11.2026
   {
@@ -2692,7 +2700,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/setInterval\(function\(\)\{ try\{ W\.cashAutoClose\(\)/.test(cashSrc) && /WP\.pages\.cashbook=cashPage/.test(cashSrc) && /\['cashbook', 'Kassenbuch'\]/.test(fs.readFileSync(path.join(root,'js/app.js'),'utf8')), 'the app checks the 23:00 closing every minute and has a cash book page');
     assert(/\.from\('cash_entries'\)\.insert/.test(cashSrc) && !/\.from\('cash_entries'\)\.(update|delete|upsert)/.test(cashSrc) && !/\.from\('cash_closings'\)\.(update|delete|upsert)/.test(cashSrc), 'the cloud copy of the cash book is insert only');
     const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
-    assert(/js\/cash\.js\?v=1\.77\.52/.test(ih3) && !/WP\.Cash/.test(editSrc3) && /P\.record\(inv/.test(appSrc3) &&
+    assert(/js\/cash\.js\?v=1\.77\.53/.test(ih3) && !/WP\.Cash/.test(editSrc3) && /P\.record\(inv/.test(appSrc3) &&
       /WP\.Cash\.record\(book/.test(fs.readFileSync(path.join(root,'js/payments.js'),'utf8')), 'invoice payments use the cash module instead of directly booking cash on issue');
   }
   {
@@ -2743,7 +2751,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const pr=TB.purchaseRows([k], TB.period('2026-12'));
   assert(pr.length===1 && pr[0].total===-23.8 && pr[0].vat===-3.8 && pr[0].vatKnown, 'a correction reduces purchases and input VAT in the tax book');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('teiltool-belege.js?v=1.77.52')>ih.indexOf('shop-docs.js') && /teiltool-belege\.js\?v=1\.77\.52/.test(sw), 'module loaded after the documents and cached');
+  assert(ih.indexOf('teiltool-belege.js?v=1.77.53')>ih.indexOf('shop-docs.js') && /teiltool-belege\.js\?v=1\.77\.53/.test(sw), 'module loaded after the documents and cached');
 }
 // ---- Invitation / new password links (1.70.2, owner 04.12.2026): straight to "Passwort festlegen" ----
 {
@@ -2769,10 +2777,10 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(code, 'version guard script found');
   const run=(search,hash)=>{ let to=null; const sb={location:{pathname:'/',search,hash,replace:u=>{to=u;}}, localStorage:{getItem:()=>null,setItem:()=>{}}}; vm.createContext(sb); vm.runInContext(code,sb); return to; };
   const u=run('?th=pkce_abcdef0123456789&type=invite','');
-  assert(u==='/?v=1.77.52&th=pkce_abcdef0123456789&type=invite', 'the invitation link keeps its token through the version reload: '+u);
-  assert(run('?v=1.70.0&th=pkce_abcdef0123456789&type=recovery','')==='/?v=1.77.52&th=pkce_abcdef0123456789&type=recovery', 'a new-password link keeps its token and the old version number is replaced');
-  assert(run('?v=1.77.52&th=x&type=invite','')===null, 'no reload loop on the current version');
-  assert(run('','#x')==='/?v=1.77.52#x', 'plain reload unchanged');
+  assert(u==='/?v=1.77.53&th=pkce_abcdef0123456789&type=invite', 'the invitation link keeps its token through the version reload: '+u);
+  assert(run('?v=1.70.0&th=pkce_abcdef0123456789&type=recovery','')==='/?v=1.77.53&th=pkce_abcdef0123456789&type=recovery', 'a new-password link keeps its token and the old version number is replaced');
+  assert(run('?v=1.77.53&th=x&type=invite','')===null, 'no reload loop on the current version');
+  assert(run('','#x')==='/?v=1.77.53#x', 'plain reload unchanged');
 }
 // ---- German page name (1.76.2, owner 10.12.2026) ----
 {
@@ -2829,7 +2837,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/function employees\(\)\{\n if\(window\.WP&&WP\.Team\) return WP\.Team\.page\(\);/.test(ap) && /function auditPage\(\)\{\n if\(window\.WP&&WP\.Activity&&typeof isWorkshopOwner==='function'&&isWorkshopOwner\(\)\) return WP\.Activity\.page\(\);/.test(ap), 'activity: owner sees the cloud log; employees page from the cloud');
   assert(/try\{ if\(WP\.Activity\) await WP\.Activity\.flush\(\); \}catch\(e\)\{\} try\{ await WP\.CloudAuth\.signOutCloud\(\)/.test(ap), 'activity: sign-out is sent before the session ends');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('js/activity.js?v=1.77.52')>ih.indexOf('js/print.js') && ih.indexOf('js/activity.js')>ih.indexOf('js/core.js') && ih.indexOf('js/team.js?v=1.77.52')>0 && /activity\.js\?v=1\.77\.52/.test(sw) && /team\.js\?v=1\.77\.52/.test(sw), 'activity/team loaded after core and print, cached');
+  assert(ih.indexOf('js/activity.js?v=1.77.53')>ih.indexOf('js/print.js') && ih.indexOf('js/activity.js')>ih.indexOf('js/core.js') && ih.indexOf('js/team.js?v=1.77.53')>0 && /activity\.js\?v=1\.77\.53/.test(sw) && /team\.js\?v=1\.77\.53/.test(sw), 'activity/team loaded after core and print, cached');
   const sql=fs.readFileSync(path.join(root,'supabase/activity/migration-activity.sql'),'utf8');
   assert(/revoke update, delete, truncate on public\.wp_activity from authenticated;/.test(sql) && /new\.user_id := auth\.uid\(\);/.test(sql) && /with check \(public\.wp_member_role\(company_id\) is not null and source = 'app'\)/.test(sql), 'activity: nobody changes or deletes entries; the server sets who did it; the app cannot pose as the database');
   assert(/using \(public\.wp_staff_can\(company_id, 'admin'\)\)/.test(sql) && /'accountant' then p_area in \('books','purchase','billing_read','cash_read','profile_read','staff_read'\)/.test(sql), 'activity: only the owner reads the log; the accountant reads employees and hours');
@@ -2901,6 +2909,16 @@ if(failed){ console.error(failed+' failed'); process.exit(1); }
   assert(/https:\/\/wa\.me\/'\+to\+'\?text='/.test(wa) && !/fetch\(|functions\.invoke\([^)]*whatsapp/i.test(wa.split('WhatsApp invitation')[1].split('Dashboard counter')[0]), 'WhatsApp invitation only opens WhatsApp with a ready text (nothing is sent by the app)');
   assert(/wsaPend/.test(wa) && /status!=='verified'&&v\.status!=='rejected'/.test(wa) && /isDev\(\)&&session&&session\.company&&session\.company\.id==='de'/.test(wa), 'red counter for unverified workshops is shown to the owner only');
   assert(/unternehmensregister\.de/.test(wa) && /handelsregister\.de/.test(wa) && /ec\.europa\.eu\/taxation_customs\/vies/.test(wa) && /evatr\.bzst\.de/.test(wa) && /vlinks\('vat',v\.vat_id\)/.test(wa) && /vlinks\('tax',v\.tax_no\)/.test(wa) && /vlinks\('reg',v\.register_no\)/.test(wa), 'each company item has an icon to the official place to check it');
+  {
+    const m19=fs.readFileSync(path.join(root,'supabase/migrations/0019_trial_limits.sql'),'utf8');
+    assert(/create or replace function public\.consume_ocr/.test(m19) && /n >= 5 then return 'trial_limit'/.test(m19) && /grant execute on function public\.consume_ocr\(uuid, text\) to service_role/.test(m19) && /revoke all on function public\.consume_ocr\(uuid, text\) from public, anon, authenticated/.test(m19), 'trial: 5 scans, counted by the server, callable by the server only');
+    assert(/wp_member_role[\s\S]*not public\.wp_workshop_locked\(p_company\)/.test(m19) && /wp_is_member[\s\S]*not public\.wp_workshop_locked\(p_company\)/.test(m19) && /as restrictive for all to authenticated/.test(m19) && /a\.plan <> 'active'/.test(m19), 'server-side lock after the trial for self-registered workshops only');
+    for(const f of ['expense-ocr','purchase-ocr','vehicle-ocr','schein-ocr','autosiastik-scan']){
+      const src=fs.readFileSync(path.join(root,'supabase/functions/'+f+'/index.ts'),'utf8');
+      assert(/rpc\/consume_ocr/.test(src) && /await gate\(req, body,/.test(src) && !/signedIn\(/.test(src), f+': trial gate before any paid call');
+    }
+    assert(/trial_limit/.test(cc) && /__wpOcrWrap/.test(cc), 'the app tells the person when the trial scan limit is reached');
+  }
   assert(/status: 'needs_review'/.test(wv) && /\['verified', 'rejected'\]\.includes\(decision\)/.test(wv) && /if \(!\(await isOwner\(\)\)\) return reply\(403/.test(wv), '"verified" is only ever set by the owner');
   assert(/role.*'manager'/.test(wv) && /not_self_registered/.test(wv), 'only the manager of a self-registered workshop can submit');
   assert(/WP\.CompanyCheck && WP\.CompanyCheck\.locked\(\)/.test(ap) && /lockedScreen\(\)/.test(ap), 'the app shows only the notice page after the trial');
