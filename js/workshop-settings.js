@@ -6,21 +6,24 @@ function newWorkshopModal(){
     <div class="field"><label>${t('currency')}</label><input id="nwCur" value="EUR"></div>
     <div class="field span2"><label>${t('address')}</label><input id="nwAddr"></div>
     <div class="field span2"><label>${t('wsEmail')}</label><input id="nwEmail" type="email" dir="ltr" autocomplete="off" placeholder="werkstatt@example.de"><div class="hint">${t('wsEmailHint')}</div></div>
+    <div class="field span2"><div class="login-fail" id="nwErr" role="alert"></div></div>
   </div>`, async ()=>{
+    const showErr=(k)=>{ const e=$('#nwErr'); if(e) e.textContent=t(k); toast(t(k)); };
     const brand=$('#nwBrand').value.trim(), name=$('#nwName').value.trim();
-    if(!brand && !name) return toast(t('enterWsName'));
+    if(!brand && !name) return showErr('enterWsName');
     const email=$('#nwEmail').value.trim();
     if(email){
       // Real workshop: registered in the cloud with its own login.
-      if(!/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(email)) return toast(t('wsEmailBad'));
+      if(!/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(email)) return showErr('wsEmailBad');
       const btn=$('#msave'); if(btn) btn.disabled=true;
+      { const e=$('#nwErr'); if(e) e.textContent=''; }
       let res=null, err='';
       try{
         const r=await window.supabaseClient.functions.invoke('workshop-admin',{body:{name:brand||name,email,country:$('#nwCountry').value,currency:$('#nwCur').value.trim()||'EUR'}});
         res=r.data; if(r.error){ err='offline'; try{ const j=await r.error.context.json(); err=j.error||err; }catch(e){} }
       }catch(e){ err='offline'; }
       if(btn) btn.disabled=false;
-      if(!res || !res.companyId) return toast(t(err==='email_in_use'?'wsEmailUsed':err==='forbidden'?'wsNotAllowed':'wsCloudFail'));
+      if(!res || !res.companyId) return showErr(err==='email_in_use'?'wsEmailUsed':err==='forbidden'?'wsNotAllowed':'wsCloudFail');
       audit('workshop.create', brand||name);
       closeModal(); toast(t(res.mailed?'wsInvited':'wsCreatedNoMail'));
       return;
