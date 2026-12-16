@@ -113,6 +113,9 @@ Deno.serve(async (req) => {
     const { data: rows } = await admin.from('company_memberships').select('user_id,role,active').eq('company_id', cid).eq('active', true);
     const mgr = (rows || []).find((r) => r.role === 'manager') || (rows || [])[0];
     if (!mgr) return reply(404, { error: 'not_found' });
+    // A login that belongs to several workshops is never changed from one of them (owner 16.12.2026).
+    const { data: others } = await admin.from('company_memberships').select('company_id').eq('user_id', mgr.user_id).neq('company_id', cid).limit(1);
+    if (others && others.length) return reply(409, { error: 'shared_login' });
     const { data: got } = await admin.auth.admin.getUserById(mgr.user_id);
     let to = (got?.user?.email || '').toLowerCase();
     if (action === 'set_email') {
@@ -137,12 +140,24 @@ Deno.serve(async (req) => {
   const currency = /^[A-Z]{3}$/.test(String(body.currency || '')) ? String(body.currency) : 'EUR';
   if (name.length < 2 || !EMAIL.test(email)) return reply(400, { error: 'input' });
 
-  // One login = one e-mail. An existing account is never silently given a workshop.
+  // Owner 16.12.2026: an e-mail that already has a login (for example a staff member) must not block a new
+  // workshop. Only the platform owner can do this (checked above). The existing login becomes manager of the
+  // NEW workshop only -- nothing of its other workshops changes, no mail is sent, its password stays as it is.
   const { data: list, error: listErr } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
   if (listErr) return reply(502, { error: 'auth_list' });
-  if ((list?.users || []).some((u) => (u.email || '').toLowerCase() === email)) return reply(409, { error: 'email_in_use' });
-
   const id = 'ws_' + Array.from(crypto.getRandomValues(new Uint8Array(8))).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const existing = (list?.users || []).find((u) => (u.email || '').toLowerCase() === email);
+  if (existing) {
+    // Already registered as a workshop (manager of one): that stays blocked -- one workshop = one login.
+    const { data: asMgr } = await admin.from('company_memberships').select('company_id')
+      .eq('user_id', existing.id).eq('role', 'manager').limit(1);
+    if (asMgr && asMgr.length) return reply(409, { error: 'email_in_use' });
+    const { error: exMemErr } = await admin.from('company_memberships')
+      .insert({ company_id: id, user_id: existing.id, role: 'manager', active: true });
+    if (exMemErr) return reply(500, { error: 'membership', detail: exMemErr.message });
+    console.log('workshop_created_existing_login', id);
+    return reply(200, { companyId: id, mailed: false, existing: true });
+  }
   // Owner 04.12.2026: the new workshop gets the invitation mail (template "Invite user",
   // supabase/auth-templates/invite.html) with its name; the link opens "Passwort festlegen".
   const { data: made, error: userErr } = await admin.auth.admin.inviteUserByEmail(email, {
