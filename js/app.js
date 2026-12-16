@@ -72,9 +72,69 @@ const NAV_ICONS={dashboard:'M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z',
  settings:'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12l2-1-2-3.500-2 .700-1.700-1L15 5h-4l-.300 2.200-1.700 1-2-.700L5 11l2 1v2l-2 1 2 3.500 2-.700 1.700 1L11 21h4l.300-2.200 1.700-1 2 .700 2-3.500-2-1z',
  studio:'M8 8l-4 4 4 4M16 8l4 4-4 4M13 5l-2 14',shopAdmin:'M4 9l1.500-5h13L20 9M4 9v11h16V9M4 9h16M9 20v-6h6v6',workshops:'M3 21V9l6-4v4l6-4v4l6-4v16zM7 21v-5h4v5M15 13h2M15 17h2',supplierOrders:'M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19.500h.01M17 19.500h.01',shop:'M14 6l4 4-9 9H5v-4zM13 7l4 4'};
 function navIcon(k){ const d=NAV_ICONS[k]||'M5 12h14'; return '<svg class="nav-ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>'; }
-const D26_TEXT={de:{newJob:'Neuer Auftrag',dueToday:'heute angenommen',waitParts:'wartet auf Teile',openInv:'Offene Rechnungen',unpaidN:'Rechnungen unbezahlt',jobsToday:'Fahrzeuge in der Werkstatt',allJobs:'Alle Aufträge',veh:'FAHRZEUG',cust:'KUNDE',work:'ARBEIT',status:'STATUS',quick:'SCHNELL STARTEN',qInv:'Neue Rechnung',qCust:'Kunde anlegen',qVeh:'Fahrzeug anlegen / Fahrzeugschein scannen',qShop:'Teile bei Teiltool24 bestellen',unpaid:'UNBEZAHLTE RECHNUNGEN',noUnpaid:'Keine offenen Rechnungen.',allInv:'Alle Rechnungen'},
- ar:{newJob:'أمر جديد',dueToday:'استُلمت اليوم',waitParts:'بانتظار القطع',openInv:'فواتير مفتوحة',unpaidN:'فواتير غير مدفوعة',jobsToday:'السيارات في الورشة',allJobs:'كل الأوامر',veh:'السيارة',cust:'الزبون',work:'العمل',status:'الحالة',quick:'بدء سريع',qInv:'فاتورة جديدة',qCust:'إضافة زبون',qVeh:'إضافة سيارة / مسح الرخصة',qShop:'طلب قطع من Teiltool24',unpaid:'فواتير غير مدفوعة',noUnpaid:'لا توجد فواتير مفتوحة.',allInv:'كل الفواتير'}};
+const D26_TEXT={de:{registerNew:'Neue Werkstatt registrieren',newJob:'Neuer Auftrag',dueToday:'heute angenommen',waitParts:'wartet auf Teile',openInv:'Offene Rechnungen',unpaidN:'Rechnungen unbezahlt',jobsToday:'Fahrzeuge in der Werkstatt',allJobs:'Alle Aufträge',veh:'FAHRZEUG',cust:'KUNDE',work:'ARBEIT',status:'STATUS',quick:'SCHNELL STARTEN',qInv:'Neue Rechnung',qCust:'Kunde anlegen',qVeh:'Fahrzeug anlegen / Fahrzeugschein scannen',qShop:'Teile bei Teiltool24 bestellen',unpaid:'UNBEZAHLTE RECHNUNGEN',noUnpaid:'Keine offenen Rechnungen.',allInv:'Alle Rechnungen'},
+ ar:{registerNew:'تسجيل ورشة جديدة',newJob:'أمر جديد',dueToday:'استُلمت اليوم',waitParts:'بانتظار القطع',openInv:'فواتير مفتوحة',unpaidN:'فواتير غير مدفوعة',jobsToday:'السيارات في الورشة',allJobs:'كل الأوامر',veh:'السيارة',cust:'الزبون',work:'العمل',status:'الحالة',quick:'بدء سريع',qInv:'فاتورة جديدة',qCust:'إضافة زبون',qVeh:'إضافة سيارة / مسح الرخصة',qShop:'طلب قطع من Teiltool24',unpaid:'فواتير غير مدفوعة',noUnpaid:'لا توجد فواتير مفتوحة.',allInv:'كل الفواتير'}};
 function D26(k){ const l=(db&&db.settings&&db.settings.uiLang)||'de'; return (D26_TEXT[l]&&D26_TEXT[l][k])||D26_TEXT.de[k]||k; }
+// Self-registration (owner 16.12.2026): e-mail + password + confirmation + workshop name. After the
+// e-mail was confirmed the person signs in like everybody else; the new workshop was created with the login.
+function registerScreen(){
+ applyUiLang();
+ const ar=((typeof db!=='undefined'&&db&&db.settings)||{}).uiLang==='ar', tx=(de,a)=>ar?a:de;
+ $('#app').innerHTML=`<div class="login-screen"><div class="login-card">
+ <div class="brand-mark"><img class="app-logo login-logo" src="logo-tabah-werkstatt.png" alt="Tabah Werkstatt – Werkstattsoftware"></div>
+ <h2>${tx('Neue Werkstatt registrieren','تسجيل ورشة جديدة')}</h2>
+ <div class="field"><label>${tx('Name der Werkstatt','اسم الورشة')}</label><input id="rgName" autocomplete="organization"></div>
+ <div class="field"><label>${t('resetPasswordEmailLabel')}</label><input id="rgMail" type="email" autocomplete="email" autocapitalize="off" spellcheck="false"></div>
+ <div class="field"><label>${t('pass')}</label><input id="rgP1" type="password" autocomplete="new-password"></div>
+ <div class="field"><label>${t('newPasswordConfirm')}</label><input id="rgP2" type="password" autocomplete="new-password"></div>
+ <div style="position:absolute;left:-5000px" aria-hidden="true"><input id="rgWeb" tabindex="-1" autocomplete="off"></div>
+ <p class="muted" style="margin:0 0 8px;font-size:.9em">${tx('Passwort: mindestens 8 Zeichen.','كلمة السر: 8 أحرف على الأقل.')}</p>
+ <div class="login-fail" id="rgErr"></div>
+ <button class="btn primary full" id="rgBtn">${tx('Registrieren','تسجيل')}</button>
+ <p style="margin-top:14px"><a href="#" id="rgBack">${tx('Schon registriert? Anmelden','لديك حساب؟ تسجيل الدخول')}</a></p>
+ </div></div>`;
+ if(typeof scrubUiLang==='function') scrubUiLang($('#app'));
+ if(typeof pwEyeEnhance==='function') try{ pwEyeEnhance(); }catch(e){}
+ $('#rgBack').onclick=(e)=>{ e.preventDefault(); login(); };
+ $('#rgBtn').onclick=async ()=>{
+  const err=$('#rgErr'), name=$('#rgName').value.trim(), mail=$('#rgMail').value.trim(), p1=$('#rgP1').value, p2=$('#rgP2').value;
+  if(name.length<2){ err.textContent=tx('Bitte den Namen der Werkstatt eingeben.','أدخل اسم الورشة.'); return; }
+  if(!/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(mail)){ err.textContent=tx('Bitte eine gültige E-Mail-Adresse eingeben.','أدخل إيميلاً صحيحاً.'); return; }
+  if(p1.length<8){ err.textContent=tx('Das Passwort muss mindestens 8 Zeichen haben.','يجب ألا تقل كلمة السر عن 8 أحرف.'); return; }
+  if(p1!==p2){ err.textContent=t('setPasswordMismatch'); return; }
+  $('#rgBtn').disabled=true; err.textContent='';
+  const r=await WP.CloudAuth.registerWorkshop({name, email:mail, password:p1, country:'DE', website:$('#rgWeb').value});
+  $('#rgBtn').disabled=false;
+  if(!r.ok){
+   err.textContent = r.error==='rate' ? tx('Zu viele Versuche. Bitte später erneut versuchen.','محاولات كثيرة. حاول لاحقاً.')
+    : r.error==='offline' ? tx('Keine Verbindung zum Server. Bitte erneut versuchen.','لا يوجد اتصال بالخادم. حاول مرة أخرى.')
+    : tx('Die Registrierung war nicht möglich. Bitte Eingaben prüfen.','تعذّر التسجيل. تحقق من البيانات.');
+   return;
+  }
+  $('#app').innerHTML=`<div class="login-screen"><div class="login-card">
+   <div class="brand-mark"><img class="app-logo login-logo" src="logo-tabah-werkstatt.png" alt="Tabah Werkstatt"></div>
+   <h2>${tx('Bitte E-Mail bestätigen','يرجى تأكيد البريد الإلكتروني')}</h2>
+   <p>${tx('Wir haben Ihnen eine E-Mail geschickt. Klicken Sie darin auf „E-Mail-Adresse bestätigen“. Danach melden Sie sich mit Ihrer E-Mail-Adresse und Ihrem Passwort an. Schauen Sie auch im Spam-Ordner nach.','أرسلنا لك رسالة. اضغط فيها على «E-Mail-Adresse bestätigen» ثم سجّل الدخول بإيميلك وكلمة السر. تحقق من مجلد Spam أيضاً.')}</p>
+   <p style="margin-top:14px"><a href="#" id="rgDone">${t('login')}</a></p></div></div>`;
+  $('#rgDone').onclick=(e)=>{ e.preventDefault(); login(); };
+ };
+}
+window.registerScreen=registerScreen;
+// Opened from the confirmation e-mail: the server checks the one-time token, then the person is signed in.
+async function signupConfirmScreen(){
+ applyUiLang();
+ const ar=((typeof db!=='undefined'&&db&&db.settings)||{}).uiLang==='ar', tx=(de,a)=>ar?a:de;
+ $('#app').innerHTML=`<div class="login-screen"><div class="login-card"><div class="brand-mark"><img class="app-logo login-logo" src="logo-tabah-werkstatt.png" alt="Tabah Werkstatt"></div><p>${tx('E-Mail-Adresse wird bestätigt …','جارٍ تأكيد البريد …')}</p></div></div>`;
+ const th=WP.CloudAuth.signupLinkToken();
+ const r=await WP.CloudAuth.confirmSignup(th);
+ WP.CloudAuth.clearRecoveryParamsFromUrl();
+ if(r.ok){ location.replace(WP.CloudAuth.redirectBase()); return; }
+ $('#app').innerHTML=`<div class="login-screen"><div class="login-card"><div class="brand-mark"><img class="app-logo login-logo" src="logo-tabah-werkstatt.png" alt="Tabah Werkstatt"></div>
+  <h2>${tx('Link abgelaufen oder bereits benutzt','الرابط منتهي أو استُخدم من قبل')}</h2>
+  <p>${tx('Wenn Sie Ihre Adresse schon bestätigt haben, melden Sie sich einfach an. Sonst registrieren Sie sich bitte erneut.','إن كنت قد أكدت بريدك فسجّل الدخول مباشرة، وإلا فسجّل من جديد.')}</p>
+  <p style="margin-top:14px"><a href="#" id="scBack">${t('login')}</a></p></div></div>`;
+ $('#scBack').onclick=(e)=>{ e.preventDefault(); login(); };
+}
 function login(){
  applyUiLang();
  $('#app').innerHTML=`<div class="login-screen"><div class="login-card">
@@ -84,8 +144,9 @@ function login(){
  <div class="field"><label>${t('language')}</label><select id="loginLang" class="lang-sel" data-lang="${esc(db.settings.uiLang||'de')}">${langOptions(db.settings.uiLang||'de')}</select></div>
  <button class="btn primary full" id="loginBtn">${t('login')}</button>
  <p style="margin-top:10px"><a href="#" id="forgotPassLink">${t('forgotPassword')}</a></p>
+ <button type="button" class="btn full" id="registerLink" style="margin-top:10px">${D26('registerNew')}</button>
  <div class="login-fail" id="loginErr"></div>
- <div class="wp-pitch"><b>Tabah Werkstatt – Werkstattsoftware</b><br>Kunden, Fahrzeuge, Aufträge, Rechnungen und E-Rechnung für Kfz-Werkstätten. Zugang nur auf Einladung: <a href="mailto:teiltool.de@gmail.com?subject=Tabah%20Werkstatt%20Zugang">Zugang anfragen</a></div>
+ <div class="wp-pitch"><b>Tabah Werkstatt – Werkstattsoftware</b><br>Kunden, Fahrzeuge, Aufträge, Rechnungen und E-Rechnung für Kfz-Werkstätten. Neu hier? Registrieren Sie Ihre Werkstatt mit „Neue Werkstatt registrieren“.</div>
  <p class="muted" style="margin-top:14px;font-size:.8rem"><a href="impressum.html">${t('impressum')}</a> · <a href="privacy.html">${t('privacy')}</a></p>
  </div></div>`;
  if(typeof scrubUiLang==='function') scrubUiLang($('#app'));
@@ -93,6 +154,7 @@ function login(){
  const lg=$('#loginLang');
  if(lg){ lg.onchange=()=>{db.settings.uiLang=lg.value;save();login();}; }
  if($('#forgotPassLink')) $('#forgotPassLink').onclick=(e)=>{ e.preventDefault(); forgotPasswordModal(); };
+ if($('#registerLink')) $('#registerLink').onclick=()=>registerScreen();
  $('#loginBtn').onclick=async ()=>{
   if(lg) {db.settings.uiLang=lg.value;save();}
   if(window._loginFails>=5) return $('#loginErr').textContent=t('loginBlocked');
@@ -272,6 +334,7 @@ function passwordResetScreen(){
 window.passwordResetScreen=passwordResetScreen;
 
 function boot(){
+  if(window.WP && WP.CloudAuth && WP.CloudAuth.signupLinkToken && WP.CloudAuth.signupLinkToken()){ return signupConfirmScreen(); }
   if(window.WP && WP.CloudAuth && WP.CloudAuth.isRecoveryLink()){ return passwordResetScreen(); }
   login();
   // Still signed in on this browser (server-checked)? Then open the app

@@ -2266,7 +2266,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8');
   assert(/if\(section==='supplierOrders'\) return false;/.test(look),'only the developer role may open supplier orders');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/CUR='1\.77\.48'/.test(ih) && /supplier-orders\.js\?v=1\.77\.48/.test(ih) && /baymeister-v1\.77\.48/.test(sw) && /supplier-orders\.js\?v=1\.77\.48/.test(sw),'version 1.77.48 in index and service worker');
+  assert(/CUR='1\.77\.49'/.test(ih) && /supplier-orders\.js\?v=1\.77\.49/.test(ih) && /baymeister-v1\.77\.49/.test(sw) && /supplier-orders\.js\?v=1\.77\.49/.test(sw),'version 1.77.49 in index and service worker');
 }
 // ---- Shop control page (1.70.2): owner only, nothing for workshops ----
 {
@@ -2286,7 +2286,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const look=fs.readFileSync(path.join(root,'js/lookup.js'),'utf8'), appS=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
   assert(/if\(section==='shopAdmin'\) return false;/.test(look) && /isDev\(\)\?\[[^\n]*\['shopAdmin'/.test(appS),'only the developer role sees and may open the shop page');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/shop-admin\.js\?v=1\.77\.48/.test(ih) && /shop-admin\.js\?v=1\.77\.48/.test(sw) && /baymeister-v1\.77\.48/.test(sw),'shop page loaded and cached with version 1.77.48');
+  assert(/shop-admin\.js\?v=1\.77\.49/.test(ih) && /shop-admin\.js\?v=1\.77\.49/.test(sw) && /baymeister-v1\.77\.49/.test(sw),'shop page loaded and cached with version 1.77.49');
 }
 // ---- Shop documents (1.70.2): invoice with VAT per rate, delivery note without prices or supplier prefixes ----
 {
@@ -2313,7 +2313,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const adm=fs.readFileSync(path.join(root,'js/shop-admin.js'),'utf8');
   assert(/action:'invoice'/.test(adm) && /WP\.ShopDocs\.delivery\(o\)/.test(adm) && /action:'return_open'/.test(adm) && /action:'refund'/.test(adm),'shop page offers invoice, delivery note, return and refund');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('shop-docs.js?v=1.77.48')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.77\.48/.test(sw),'documents module loaded before the shop page, version 1.77.48');
+  assert(ih.indexOf('shop-docs.js?v=1.77.49')>0 && ih.indexOf('shop-docs.js')<ih.indexOf('shop-admin.js') && /shop-docs\.js\?v=1\.77\.49/.test(sw),'documents module loaded before the shop page, version 1.77.49');
 }
 // ---- partslink24 vehicle data (1.76.0, owner 10.12.2026) ----
 {
@@ -2387,7 +2387,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/new\.created_by := old\.created_by/.test(sq) && /new\.updated_by := auth\.uid\(\)/.test(sq), 'database: every record keeps who created and who last changed it');
   assert(/drop policy if exists "wp_companies_all" on public\.companies/.test(sq), 'database: the open legacy policy on companies is removed');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(/js\/staff\.js\?v=1\.77\.48/.test(ih) && /js\/staff\.js\?v=1\.77\.48/.test(sw), 'staff module loaded and cached');
+  assert(/js\/staff\.js\?v=1\.77\.49/.test(ih) && /js\/staff\.js\?v=1\.77\.49/.test(sw), 'staff module loaded and cached');
   const inv=fs.readFileSync(path.join(root,'supabase/auth-templates/invite.html'),'utf8');
   assert(/\{\{ if \.Data\.staffName \}\}/.test(inv) && /\{\{ else \}\}/.test(inv) && /\{\{ end \}\}/.test(inv), 'invitation mail: own text for a staff login');
   const st=fs.readFileSync(path.join(root,'js/staff.js'),'utf8');
@@ -2464,8 +2464,8 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
 {
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), mf=JSON.parse(fs.readFileSync(path.join(root,'manifest.json'),'utf8')), ap=appSources;
   assert(/<title>Tabah Werkstatt – Werkstattsoftware/.test(ih) && /name="description" content="Tabah Werkstatt/.test(ih) && /index,follow/.test(ih) && /<h1>Tabah Werkstatt – /.test(ih) && mf.short_name==='Tabah Werkstatt' && !new RegExp('Werk'+'Pilot').test(ih.replace(/werkstatt\.teiltool24\.de/g,'')) && !new RegExp('Werk'+'Pilot').test(mf.name+mf.short_name),'the program is findable as Tabah Werkstatt; the earlier name is no longer shown');
-  assert(/Zugang nur auf Einladung/.test(ih) && /Zugang anfragen/.test(ap) && !/signUp\(/.test(ap+fs.readFileSync(path.join(root,'js/auth.js'),'utf8')),'no self sign-up: access only by invitation');
-  assert((ap.match(/src="logo-tabah-werkstatt\.png" alt="Tabah Werkstatt/g)||[]).length===2 && fs.existsSync(path.join(root,'logo-tabah-werkstatt.png')) && /logo-tabah-werkstatt\.png/.test(fs.readFileSync(path.join(root,'sw.js'),'utf8')),'login pages show the Tabah Werkstatt logo');
+  assert(/Kostenlos registrieren/.test(ih) && /Neue Werkstatt registrieren/.test(ap) && !/signUp\(/.test(ap+fs.readFileSync(path.join(root,'js/auth.js'),'utf8')),'owner 16.12.2026: new workshops register themselves; the app never calls signUp, only the server function does');
+  assert((ap.match(/src="logo-tabah-werkstatt\.png" alt="Tabah Werkstatt/g)||[]).length>=2 && fs.existsSync(path.join(root,'logo-tabah-werkstatt.png')) && /logo-tabah-werkstatt\.png/.test(fs.readFileSync(path.join(root,'sw.js'),'utf8')),'login pages show the Tabah Werkstatt logo');
   { const f=new Function('session',ap.match(/function appLogo\(\)\{[\s\S]*?\n\}/)[0]+';return appLogo();');
     assert(f({company:{id:'de'}}).src==='logo-app.jpg' && f({company:{id:'ws_1'}}).src==='logo-tabah-werkstatt.png' && f(null).src==='logo-tabah-werkstatt.png','only the owner workshop shows TABAH AUTO, other workshops see Tabah Werkstatt'); }
   // Own logo per workshop (1.70.2)
@@ -2630,7 +2630,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     const cash=E.build(Object.assign({}, inv, {payment:'cash'}), seller, buyer, {});
     assert(cash.ok && /<ram:TypeCode>10<\/ram:TypeCode>/.test(cash.xml) && cash.totals.due===0 && /<ram:TotalPrepaidAmount>285\.60</.test(cash.xml), 'a cash invoice is marked as paid: nothing due');
     const ih2=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw2=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-    assert(/js\/e-invoice\.js\?v=1\.77\.48/.test(ih2) && /js\/e-invoice\.js\?v=1\.77\.48/.test(sw2), 'the e-invoice module is loaded and cached');
+    assert(/js\/e-invoice\.js\?v=1\.77\.49/.test(ih2) && /js\/e-invoice\.js\?v=1\.77\.49/.test(sw2), 'the e-invoice module is loaded and cached');
   }
   // Cash book with TSE connector -- owner 29.11.2026
   {
@@ -2692,7 +2692,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
     assert(/setInterval\(function\(\)\{ try\{ W\.cashAutoClose\(\)/.test(cashSrc) && /WP\.pages\.cashbook=cashPage/.test(cashSrc) && /\['cashbook', 'Kassenbuch'\]/.test(fs.readFileSync(path.join(root,'js/app.js'),'utf8')), 'the app checks the 23:00 closing every minute and has a cash book page');
     assert(/\.from\('cash_entries'\)\.insert/.test(cashSrc) && !/\.from\('cash_entries'\)\.(update|delete|upsert)/.test(cashSrc) && !/\.from\('cash_closings'\)\.(update|delete|upsert)/.test(cashSrc), 'the cloud copy of the cash book is insert only');
     const ih3=fs.readFileSync(path.join(root,'index.html'),'utf8'), editSrc3=fs.readFileSync(path.join(root,'js/invoice-edit.js'),'utf8'), appSrc3=fs.readFileSync(path.join(root,'js/app.js'),'utf8');
-    assert(/js\/cash\.js\?v=1\.77\.48/.test(ih3) && !/WP\.Cash/.test(editSrc3) && /P\.record\(inv/.test(appSrc3) &&
+    assert(/js\/cash\.js\?v=1\.77\.49/.test(ih3) && !/WP\.Cash/.test(editSrc3) && /P\.record\(inv/.test(appSrc3) &&
       /WP\.Cash\.record\(book/.test(fs.readFileSync(path.join(root,'js/payments.js'),'utf8')), 'invoice payments use the cash module instead of directly booking cash on issue');
   }
   {
@@ -2743,7 +2743,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   const pr=TB.purchaseRows([k], TB.period('2026-12'));
   assert(pr.length===1 && pr[0].total===-23.8 && pr[0].vat===-3.8 && pr[0].vatKnown, 'a correction reduces purchases and input VAT in the tax book');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('teiltool-belege.js?v=1.77.48')>ih.indexOf('shop-docs.js') && /teiltool-belege\.js\?v=1\.77\.48/.test(sw), 'module loaded after the documents and cached');
+  assert(ih.indexOf('teiltool-belege.js?v=1.77.49')>ih.indexOf('shop-docs.js') && /teiltool-belege\.js\?v=1\.77\.49/.test(sw), 'module loaded after the documents and cached');
 }
 // ---- Invitation / new password links (1.70.2, owner 04.12.2026): straight to "Passwort festlegen" ----
 {
@@ -2769,10 +2769,10 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(code, 'version guard script found');
   const run=(search,hash)=>{ let to=null; const sb={location:{pathname:'/',search,hash,replace:u=>{to=u;}}, localStorage:{getItem:()=>null,setItem:()=>{}}}; vm.createContext(sb); vm.runInContext(code,sb); return to; };
   const u=run('?th=pkce_abcdef0123456789&type=invite','');
-  assert(u==='/?v=1.77.48&th=pkce_abcdef0123456789&type=invite', 'the invitation link keeps its token through the version reload: '+u);
-  assert(run('?v=1.70.0&th=pkce_abcdef0123456789&type=recovery','')==='/?v=1.77.48&th=pkce_abcdef0123456789&type=recovery', 'a new-password link keeps its token and the old version number is replaced');
-  assert(run('?v=1.77.48&th=x&type=invite','')===null, 'no reload loop on the current version');
-  assert(run('','#x')==='/?v=1.77.48#x', 'plain reload unchanged');
+  assert(u==='/?v=1.77.49&th=pkce_abcdef0123456789&type=invite', 'the invitation link keeps its token through the version reload: '+u);
+  assert(run('?v=1.70.0&th=pkce_abcdef0123456789&type=recovery','')==='/?v=1.77.49&th=pkce_abcdef0123456789&type=recovery', 'a new-password link keeps its token and the old version number is replaced');
+  assert(run('?v=1.77.49&th=x&type=invite','')===null, 'no reload loop on the current version');
+  assert(run('','#x')==='/?v=1.77.49#x', 'plain reload unchanged');
 }
 // ---- German page name (1.76.2, owner 10.12.2026) ----
 {
@@ -2829,7 +2829,7 @@ assert(/p:\s*null/.test(coreSrc),'core.js seed users now start with no password 
   assert(/function employees\(\)\{\n if\(window\.WP&&WP\.Team\) return WP\.Team\.page\(\);/.test(ap) && /function auditPage\(\)\{\n if\(window\.WP&&WP\.Activity&&typeof isWorkshopOwner==='function'&&isWorkshopOwner\(\)\) return WP\.Activity\.page\(\);/.test(ap), 'activity: owner sees the cloud log; employees page from the cloud');
   assert(/try\{ if\(WP\.Activity\) await WP\.Activity\.flush\(\); \}catch\(e\)\{\} try\{ await WP\.CloudAuth\.signOutCloud\(\)/.test(ap), 'activity: sign-out is sent before the session ends');
   const ih=fs.readFileSync(path.join(root,'index.html'),'utf8'), sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert(ih.indexOf('js/activity.js?v=1.77.48')>ih.indexOf('js/print.js') && ih.indexOf('js/activity.js')>ih.indexOf('js/core.js') && ih.indexOf('js/team.js?v=1.77.48')>0 && /activity\.js\?v=1\.77\.48/.test(sw) && /team\.js\?v=1\.77\.48/.test(sw), 'activity/team loaded after core and print, cached');
+  assert(ih.indexOf('js/activity.js?v=1.77.49')>ih.indexOf('js/print.js') && ih.indexOf('js/activity.js')>ih.indexOf('js/core.js') && ih.indexOf('js/team.js?v=1.77.49')>0 && /activity\.js\?v=1\.77\.49/.test(sw) && /team\.js\?v=1\.77\.49/.test(sw), 'activity/team loaded after core and print, cached');
   const sql=fs.readFileSync(path.join(root,'supabase/activity/migration-activity.sql'),'utf8');
   assert(/revoke update, delete, truncate on public\.wp_activity from authenticated;/.test(sql) && /new\.user_id := auth\.uid\(\);/.test(sql) && /with check \(public\.wp_member_role\(company_id\) is not null and source = 'app'\)/.test(sql), 'activity: nobody changes or deletes entries; the server sets who did it; the app cannot pose as the database');
   assert(/using \(public\.wp_staff_can\(company_id, 'admin'\)\)/.test(sql) && /'accountant' then p_area in \('books','purchase','billing_read','cash_read','profile_read','staff_read'\)/.test(sql), 'activity: only the owner reads the log; the accountant reads employees and hours');
@@ -2867,3 +2867,18 @@ await require('./expense-cash.js')(assert, root);
 if(failed){ console.error(failed+' failed'); process.exit(1); }
   console.log('all tests passed');
 })();
+
+// ---- Self-registration of new workshops (owner 16.12.2026) ----
+{
+  const ap=fs.readFileSync(path.join(root,'js/app.js'),'utf8'), au=fs.readFileSync(path.join(root,'js/auth.js'),'utf8');
+  const fx=fs.readFileSync(path.join(root,'supabase/functions/workshop-signup/index.ts'),'utf8');
+  const tp=fs.readFileSync(path.join(root,'supabase/auth-templates/confirm-signup.html'),'utf8');
+  assert(/id="registerLink"/.test(ap) && /function registerScreen\(/.test(ap), 'the login screen offers "Neue Werkstatt registrieren"');
+  assert(/id="rgP1"/.test(ap) && /id="rgP2"/.test(ap) && /setPasswordMismatch/.test(ap) && /p1\.length<8/.test(ap), 'registration asks for the password twice and needs 8 characters');
+  assert(/signupLinkToken\(\)\)\{ return signupConfirmScreen/.test(ap), 'the confirmation link opens the confirmation screen before the recovery screen');
+  assert(/functions\.invoke\('workshop-signup'/.test(au) && /verifyOtp\(\{token_hash: th, type: 'signup'\}\)/.test(au), 'the app registers through the function and confirms with the token hash');
+  assert(/auth\.signUp\(/.test(fx) && /identities\.length === 0/.test(fx) && /role: 'manager'/.test(fx), 'the function signs up, ignores existing addresses and attaches the new workshop only to the new login');
+  assert(/deleteUser\(user\.id\)/.test(fx) && /clean\(body\.website/.test(fx) && /password\.length < 8/.test(fx), 'the function undoes a failed membership, has a honeypot and checks the password');
+  assert(/type=signup/.test(tp) && /\{\{ \.TokenHash \}\}/.test(tp), 'the confirmation e-mail links to the app with the token hash');
+  assert(!/Zugang nur auf Einladung/.test(ap), 'the login screen no longer says invitation only');
+}
