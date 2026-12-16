@@ -5,14 +5,20 @@
 (function(){
   const API='https://teiltool-fahrzeugsuche.onrender.com';
   const KEY='wp-supplier-ordered';
-  const state={data:null,loading:false,error:'',showOrdered:false};
+  const state={data:null,loading:false,error:'',showOrdered:false,view:'customers'};
+  // Owner 17.12.2026: the page lists customer orders and workshop orders separately (two buttons); the print buttons
+  // and PDFs cover what is shown -- with "show ordered" ticked also the already ordered positions (paid ones only).
+  const vis=p=>state.view==='workshops'?!!p.workshop:!p.workshop;
+  const printable=p=>vis(p)&&p.paid&&(state.showOrdered||!p.ordered);
+  const openLine=p=>vis(p)&&p.paid&&!p.ordered;
+  const sumRows=list=>{ const m={}; list.forEach(p=>{ const r=m[p.article]||(m[p.article]={article:p.article,ean:p.ean,brand:p.brand,title:p.title,quantity:0,orders:[]}); r.quantity+=p.quantity; if(r.orders.indexOf(p.order)<0) r.orders.push(p.order); }); return Object.keys(m).map(k=>m[k]); };
   // Page texts: German, with Arabic for the owner's interface language (other languages fall back to German).
   const AR={soOpen:'مفتوح',soUnpaid:'غير مدفوع',soOrdered:'تم الطلب',soPdfSum:'PDF طلب مجمّع',soPdfDirect:'PDF إرسال للزبون',soMarkAll:'علّم الكل «تم الطلب»',
     soOrder:'الطلب',soCustomer:'الزبون / عنوان التسليم',soArticle:'رقم القطعة',soTitle:'الوصف',soQty:'الكمية',soAllDone:'تم طلب كل شيء.',
     soLogin:'سجّل الدخول بحساب السحابة أولاً.',soSetup:'الاتصال بالمتجر غير مُعدّ بعد.',soOffline:'الخادم لا يرد. حاول بعد دقيقة.',
     soShowOrdered:'أظهر ما تم طلبه',soPrintAll:'طباعة كل الطلبات',soOverview:'ورقة مجمّعة لكل الموردين',soReload:'تحديث',soLoading:'جارٍ تحميل الطلبات …',soNone:'لا توجد طلبات مفتوحة.',soStand:'آخر تحديث',
     soHint:'طلبات المتجر المفتوحة والمدفوعة لكل مورد. آخر موعد للطلب الساعة 16:00. بعد أن تطلب من المورد علّم المواضع حتى لا تظهر غداً في الملف من جديد.',
-    soMarkAllAsk:'تعليم كل المواضع المفتوحة لهذا المورد «تم الطلب»؟'};
+    soViewC:'طلبات الزبائن',soViewW:'طلبات الورش',soMarkAllAsk:'تعليم كل المواضع المفتوحة لهذا المورد «تم الطلب»؟'};
   const L=(k,de)=>{ try{ const v=t(k); if(v&&v!==k) return v; if(((db.settings||{}).uiLang)==='ar'&&AR[k]) return AR[k]; }catch(e){} return de; };
 
   // Signed timestamps let clearing a mark win over an older offline copy.
@@ -109,7 +115,7 @@
 
   function address(p){
     if(p.workshop) return '<b class="so-ws">WERKSTATT</b>'+(p.customer&&p.customer.name?'<br>'+esc(String(p.customer.name).replace(/^WERKSTATT\s*/,'')):'');
-    if(p.pickup) return '<b>ABHOLUNG</b>';
+    if(p.pickup){ const c=p.customer||{}; return '<b>ABHOLUNG</b>'+[c.name&&esc(c.name),c.phone&&'Tel. '+esc(c.phone)].filter(Boolean).map(x=>'<br>'+x).join(''); }
     const c=p.customer||{};
     return [c.name&&'<b>'+esc(c.name)+'</b>',esc(c.company),esc(c.street),esc(c.extra),esc([c.zip,c.city].filter(Boolean).join(' ')),esc(c.country),c.phone&&'Tel. '+esc(c.phone)].filter(Boolean).join('<br>');
   }
@@ -127,11 +133,11 @@
     return [w.name||w.brand,w.street||w.address,[w.zip,w.city].filter(Boolean).join(' ')].filter(Boolean).map(esc).join(' · ');
   }
   function tableHtml(s,direct){
-    const open=s.positions.filter(p=>p.paid&&!p.ordered);
+    const open=s.positions.filter(printable);
     if(direct) return '<table><thead><tr><th>Bestellung</th><th>Lieferadresse</th><th>Artikelnummer</th><th>Bezeichnung</th><th class="n">Menge</th></tr></thead><tbody>'+
         open.map(p=>'<tr><td>'+esc(p.order)+'<br><small>'+esc(p.date)+'</small></td><td>'+address(p)+'</td><td><b>'+esc(p.article)+'</b>'+(p.ean?'<br><small>EAN '+esc(p.ean)+'</small>':'')+'</td><td>'+esc(p.title)+(p.note?'<br><small>Hinweis: '+esc(p.note)+'</small>':'')+'</td><td class="n">'+p.quantity+'</td></tr>').join('')+'</tbody></table>';
     return '<table><thead><tr><th>Artikelnummer</th><th>EAN</th><th>Marke</th><th>Bezeichnung</th><th class="n">Menge</th><th>Bestellungen</th></tr></thead><tbody>'+
-        s.totals.map(r=>'<tr><td><b>'+esc(r.article)+'</b></td><td>'+esc(r.ean)+'</td><td>'+esc(r.brand)+'</td><td>'+esc(r.title)+'</td><td class="n">'+r.quantity+'</td><td>'+esc((r.orders||[]).join(', '))+'</td></tr>').join('')+'</tbody></table>';
+        sumRows(open).map(r=>'<tr><td><b>'+esc(r.article)+'</b></td><td>'+esc(r.ean)+'</td><td>'+esc(r.brand)+'</td><td>'+esc(r.title)+'</td><td class="n">'+r.quantity+'</td><td>'+esc((r.orders||[]).join(', '))+'</td></tr>').join('')+'</tbody></table>';
   }
   function printHtml(title,body){
     const html='<!doctype html><html lang="de"><head><meta charset="utf-8"><title>'+esc(title)+'</title><style>'+
@@ -153,7 +159,7 @@
   // Every supplier with open positions in one print job: one supplier per page, summed list + customer list.
   function printAllBody(suppliers){
     const day=new Date().toLocaleDateString('de-DE');
-    return suppliers.filter(s=>s.positions.some(p=>p.paid&&!p.ordered)).map(s=>
+    return suppliers.filter(s=>s.positions.some(printable)).map(s=>
       '<section><h1>Bestellung – '+esc(s.name)+'</h1><p>'+esc(day)+' · '+sender()+'</p><h2>Sammelbestellung</h2>'+tableHtml(s,false)+
       '<h2>Kunden und Lieferadressen</h2>'+tableHtml(s,true)+'</section>').join('');
   }
@@ -161,7 +167,7 @@
   function overviewBody(suppliers){
     const day=new Date().toLocaleDateString('de-DE');
     const blocks=suppliers.map(s=>{
-      const open=s.positions.filter(p=>p.paid&&!p.ordered); if(!open.length) return '';
+      const open=s.positions.filter(printable); if(!open.length) return '';
       const rows={}; open.forEach(p=>{ const r=rows[p.article]||(rows[p.article]={article:p.article,brand:p.brand,title:p.title,quantity:0,who:[]});
         r.quantity+=p.quantity; r.who.push(esc(p.pickup?'ABHOLUNG':((p.customer||{}).name||''))+' ('+esc(p.order)+(p.quantity>1?', '+p.quantity+'×':'')+')'); });
       const list=Object.keys(rows).map(k=>rows[k]);
@@ -183,18 +189,19 @@
     printHtml('Lieferantenbestellungen '+new Date().toLocaleDateString('de-DE'),body);
   }
   function supplierCard(s,i){
-    const open=s.positions.filter(p=>p.paid&&!p.ordered).length;
-    const rows=s.positions.filter(p=>state.showOrdered||!p.ordered);
+    const open=s.positions.filter(openLine).length, prn=s.positions.filter(printable).length;
+    const unpaidN=s.positions.filter(p=>vis(p)&&!p.paid).length, orderedN=s.positions.filter(p=>vis(p)&&p.ordered).length;
+    const rows=s.positions.filter(p=>vis(p)&&(state.showOrdered||!p.ordered));
     return `<div class="card so-card">
       <div class="so-head"><h2>${esc(s.name)}</h2>
         <span class="so-pill">${open} ${L('soOpen','offen')}</span>
-        ${s.unpaid?`<span class="so-pill warn">${s.unpaid} ${L('soUnpaid','nicht bezahlt')}</span>`:''}
-        ${s.ordered?`<span class="so-pill ok">${s.ordered} ${L('soOrdered','bestellt')}</span>`:''}
+        ${unpaidN?`<span class="so-pill warn">${unpaidN} ${L('soUnpaid','nicht bezahlt')}</span>`:''}
+        ${orderedN?`<span class="so-pill ok">${orderedN} ${L('soOrdered','bestellt')}</span>`:''}
       </div>
       <div class="toolbar">
         <button class="btn primary" data-so="xlsx" data-i="${i}" ${s.xlsx?'':'disabled'}>⬇ Excel</button>
-        <button class="btn" data-so="pdf" data-i="${i}" ${open?'':'disabled'}>🖨 ${L('soPdfSum','PDF Sammelbestellung')}</button>
-        <button class="btn" data-so="pdfd" data-i="${i}" ${open?'':'disabled'}>🖨 ${L('soPdfDirect','PDF Kundenversand')}</button>
+        <button class="btn" data-so="pdf" data-i="${i}" ${prn?'':'disabled'}>🖨 ${L('soPdfSum','PDF Sammelbestellung')}</button>
+        <button class="btn" data-so="pdfd" data-i="${i}" ${prn?'':'disabled'}>🖨 ${L('soPdfDirect','PDF Kundenversand')}</button>
         <button class="btn ok" data-so="all" data-i="${i}" ${open?'':'disabled'}>✓ ${L('soMarkAll','Alle als bestellt markieren')}</button>
       </div>
       <div class="table-wrap"><table class="so-table"><thead><tr><th></th><th>${L('soOrder','Bestellung')}</th><th>${L('soCustomer','Kunde / Lieferadresse')}</th><th>${L('soArticle','Artikelnummer')}</th><th>${L('soTitle','Bezeichnung')}</th><th>${L('soQty','Menge')}</th></tr></thead><tbody>
@@ -213,20 +220,24 @@
     const d=state.data;
     const msg={login:L('soLogin','Bitte mit dem Cloud-Konto anmelden.'),owner:L('ownerOnly','Nur Inhaber'),setup:L('soSetup','Die Verbindung zum Shop ist noch nicht eingerichtet.'),offline:L('soOffline','Der Server antwortet nicht. Bitte in einer Minute erneut versuchen.')}[state.error]||'';
     host.innerHTML=head(L('supplierOrders','Lieferantenbestellungen'),`<div class="toolbar">
+        <button class="btn ${state.view==='customers'?'primary':''}" id="soViewC">${L('soViewC','Kundenbestellungen')}</button>
+        <button class="btn ${state.view==='workshops'?'primary':''}" id="soViewW">${L('soViewW','Werkstattbestellungen')}</button>
         <label class="so-toggle"><input type="checkbox" id="soShow" ${state.showOrdered?'checked':''}> ${L('soShowOrdered','Bestellte anzeigen')}</label>
-        <button class="btn" id="soOverview" ${d&&d.suppliers.some(x=>x.positions.some(p=>p.paid&&!p.ordered))&&!state.loading?'':'disabled'}>🖨 ${L('soOverview','Übersicht (ein Blatt)')}</button>
-        <button class="btn" id="soPrintAll" ${d&&d.suppliers.some(x=>x.positions.some(p=>p.paid&&!p.ordered))&&!state.loading?'':'disabled'}>🖨 ${L('soPrintAll','Alle Bestellungen drucken')}</button>
+        <button class="btn" id="soOverview" ${d&&d.suppliers.some(x=>x.positions.some(printable))&&!state.loading?'':'disabled'}>🖨 ${L('soOverview','Übersicht (ein Blatt)')}</button>
+        <button class="btn" id="soPrintAll" ${d&&d.suppliers.some(x=>x.positions.some(printable))&&!state.loading?'':'disabled'}>🖨 ${L('soPrintAll','Alle Bestellungen drucken')}</button>
         <button class="btn primary" id="soReload" ${state.loading?'disabled':''}>↻ ${L('soReload','Aktualisieren')}</button></div>`)+
       `<div class="card so-hint">${L('soHint','Offene, bezahlte Shop-Bestellungen je Lieferant. Bestellschluss 16:00 Uhr. Nach dem Bestellen die Positionen abhaken, damit sie morgen nicht erneut in der Datei stehen.')}</div>`+
       (state.loading?`<div class="card muted">${L('soLoading','Bestellungen werden geladen …')}</div>`:'')+
       (msg?`<div class="alert bad">${esc(msg)}</div>`:'')+
       (d&&!state.loading?(
         (d.notes||[]).map(n=>`<div class="alert">${esc(n)}</div>`).join('')+
-        (d.suppliers.length?d.suppliers.map(supplierCard).join(''):`<div class="card">${L('soNone','Keine offenen Bestellungen.')}</div>`)+
+        (d.suppliers.some(x=>x.positions.some(vis))?d.suppliers.map((x,i)=>x.positions.some(vis)?supplierCard(x,i):'').join(''):`<div class="card">${L('soNone','Keine offenen Bestellungen.')}</div>`)+
         `<p class="muted">${L('soStand','Stand')}: ${esc(new Date(d.generated).toLocaleString('de-DE'))}</p>`):'');
     const re=document.getElementById('soReload'); if(re) re.onclick=load;
     const pa=document.getElementById('soPrintAll'); if(pa) pa.onclick=printAll;
     const ov=document.getElementById('soOverview'); if(ov) ov.onclick=printOverview;
+    const vc=document.getElementById('soViewC'); if(vc) vc.onclick=()=>{ state.view='customers'; draw(); };
+    const vw=document.getElementById('soViewW'); if(vw) vw.onclick=()=>{ state.view='workshops'; draw(); };
     const sh=document.getElementById('soShow'); if(sh) sh.onchange=()=>{ state.showOrdered=sh.checked; draw(); };
     host.querySelectorAll('[data-so]').forEach(b=>b.onclick=()=>{
       const s=d.suppliers[Number(b.dataset.i)]; if(!s) return;
@@ -235,7 +246,7 @@
       if(b.dataset.so==='pdfd') return printDoc(s,true);
       askConfirm(L('soMarkAllAsk','Alle offenen Positionen dieses Lieferanten als bestellt markieren?'),s.name,()=>{
         if(session?.company!==company) return;
-        const m=marks(); s.positions.forEach(p=>{ if(p.paid&&!p.ordered) m[p.line]=Date.now(); }); saveMarks(m); load();
+        const m=marks(); s.positions.forEach(p=>{ if(openLine(p)) m[p.line]=Date.now(); }); saveMarks(m); load();
       });
     });
     host.querySelectorAll('input[data-line]').forEach(c=>c.onchange=()=>{
