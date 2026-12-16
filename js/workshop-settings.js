@@ -25,7 +25,7 @@ function newWorkshopModal(){
       if(btn) btn.disabled=false;
       if(!res || !res.companyId) return showErr(err==='email_in_use'?'wsEmailUsed':err==='forbidden'?'wsNotAllowed':'wsCloudFail');
       audit('workshop.create', brand||name);
-      closeModal(); toast(t(res.mailed?'wsInvited':'wsCreatedNoMail'));
+      closeModal(); toast(res.existing?(((db.settings||{}).uiLang==='ar')?'تم إنشاء الورشة. تدخل إليها بتسجيل الدخول الحالي لهذا الإيميل (لم يُرسل أي إيميل).':'Werkstatt angelegt. Der Zugang erfolgt mit dem bestehenden Login dieser E-Mail-Adresse (keine Mail gesendet).'):t(res.mailed?'wsInvited':'wsCreatedNoMail'));
       return;
     }
     const co={id:id('ws'), name:brand||name, country:$('#nwCountry').value, currency:$('#nwCur').value.trim()||'EUR', docLang:$('#nwCountry').value==='DE'?'de':'de'};
