@@ -19,7 +19,7 @@ function nav(){
  return [
   ['dashboard', t('dash')],['customers', t('customers')],['vehicles', t('vehicles')],['repairs', t('repairs')],['appointments', t('appointments')],
   ['estimates', t('estimates')],['invoices', t('invoices')],['purchases', t('purchases')],
-  ['ttBelege', (typeof db!=='undefined'&&db.settings&&db.settings.uiLang==='ar')?'مستندات تايلتول':'Teiltool-Belege'],
+  ['ttBelege', (typeof db!=='undefined'&&db.settings&&db.settings.uiLang==='ar')?'مستندات تايلتول 24':'Teiltool24-Belege'],
   ['inventory', t('inventory')],['employees', t('employees')],['expenses', t('expenses')],
   ['taxbook', (typeof db!=='undefined'&&db.settings&&db.settings.uiLang==='ar')?'المحاسبة الضريبية':'Steuerbuchhaltung'],
   ['journal', t('journal')],['cashbook', 'Kassenbuch'],['reports', t('reports')],['integrations', t('integrations')],
@@ -72,8 +72,8 @@ const NAV_ICONS={dashboard:'M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z',
  settings:'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12l2-1-2-3.500-2 .700-1.700-1L15 5h-4l-.300 2.200-1.700 1-2-.700L5 11l2 1v2l-2 1 2 3.500 2-.700 1.700 1L11 21h4l.300-2.200 1.700-1 2 .700 2-3.500-2-1z',
  studio:'M8 8l-4 4 4 4M16 8l4 4-4 4M13 5l-2 14',shopAdmin:'M4 9l1.500-5h13L20 9M4 9v11h16V9M4 9h16M9 20v-6h6v6',workshops:'M3 21V9l6-4v4l6-4v4l6-4v16zM7 21v-5h4v5M15 13h2M15 17h2',supplierOrders:'M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19.500h.01M17 19.500h.01',shop:'M14 6l4 4-9 9H5v-4zM13 7l4 4'};
 function navIcon(k){ const d=NAV_ICONS[k]||'M5 12h14'; return '<svg class="nav-ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>'; }
-const D26_TEXT={de:{newJob:'Neuer Auftrag',dueToday:'heute angenommen',waitParts:'wartet auf Teile',openInv:'Offene Rechnungen',unpaidN:'Rechnungen unbezahlt',jobsToday:'Fahrzeuge in der Werkstatt',allJobs:'Alle Aufträge',veh:'FAHRZEUG',cust:'KUNDE',work:'ARBEIT',status:'STATUS',quick:'SCHNELL STARTEN',qInv:'Neue Rechnung',qCust:'Kunde anlegen',qVeh:'Fahrzeug anlegen / Fahrzeugschein scannen',qShop:'Teile bei Teiltool bestellen',unpaid:'UNBEZAHLTE RECHNUNGEN',noUnpaid:'Keine offenen Rechnungen.',allInv:'Alle Rechnungen'},
- ar:{newJob:'أمر جديد',dueToday:'استُلمت اليوم',waitParts:'بانتظار القطع',openInv:'فواتير مفتوحة',unpaidN:'فواتير غير مدفوعة',jobsToday:'السيارات في الورشة',allJobs:'كل الأوامر',veh:'السيارة',cust:'الزبون',work:'العمل',status:'الحالة',quick:'بدء سريع',qInv:'فاتورة جديدة',qCust:'إضافة زبون',qVeh:'إضافة سيارة / مسح الرخصة',qShop:'طلب قطع من Teiltool',unpaid:'فواتير غير مدفوعة',noUnpaid:'لا توجد فواتير مفتوحة.',allInv:'كل الفواتير'}};
+const D26_TEXT={de:{newJob:'Neuer Auftrag',dueToday:'heute angenommen',waitParts:'wartet auf Teile',openInv:'Offene Rechnungen',unpaidN:'Rechnungen unbezahlt',jobsToday:'Fahrzeuge in der Werkstatt',allJobs:'Alle Aufträge',veh:'FAHRZEUG',cust:'KUNDE',work:'ARBEIT',status:'STATUS',quick:'SCHNELL STARTEN',qInv:'Neue Rechnung',qCust:'Kunde anlegen',qVeh:'Fahrzeug anlegen / Fahrzeugschein scannen',qShop:'Teile bei Teiltool24 bestellen',unpaid:'UNBEZAHLTE RECHNUNGEN',noUnpaid:'Keine offenen Rechnungen.',allInv:'Alle Rechnungen'},
+ ar:{newJob:'أمر جديد',dueToday:'استُلمت اليوم',waitParts:'بانتظار القطع',openInv:'فواتير مفتوحة',unpaidN:'فواتير غير مدفوعة',jobsToday:'السيارات في الورشة',allJobs:'كل الأوامر',veh:'السيارة',cust:'الزبون',work:'العمل',status:'الحالة',quick:'بدء سريع',qInv:'فاتورة جديدة',qCust:'إضافة زبون',qVeh:'إضافة سيارة / مسح الرخصة',qShop:'طلب قطع من Teiltool24',unpaid:'فواتير غير مدفوعة',noUnpaid:'لا توجد فواتير مفتوحة.',allInv:'كل الفواتير'}};
 function D26(k){ const l=(db&&db.settings&&db.settings.uiLang)||'de'; return (D26_TEXT[l]&&D26_TEXT[l][k])||D26_TEXT.de[k]||k; }
 function login(){
  applyUiLang();
@@ -1199,7 +1199,7 @@ function integrations(){
   <div class="field"><label>${t('katyPass')}</label><input id="katyP" type="password" value="${esc(db.settings.katyPass||'')}"></div>
   <div class="toolbar"><button type="button" class="btn primary" id="katySave">${t('saveLogin')}</button>
   <button type="button" class="btn" id="katyGo">${t('openKaty')}</button>
-  <button type="button" class="btn" id="teiltoolGo">🛒 Teiltool</button>
+  <button type="button" class="btn" id="teiltoolGo">🛒 Teiltool24</button>
   <button type="button" class="btn" id="ttCustomer">${t('ttCustBtn')}</button></div>
   <p class="hint" id="ttCustomerOut">${(typeof workshop==='function'&&workshop().teiltoolCustomerId)||db.settings.teiltoolCustomerId?t('ttCustOld'):t('ttCustHint')}</p>
   <p class="hint">${t('henryImportHint')}</p>

@@ -121,7 +121,7 @@
     const box=document.createElement('div'); box.className='tt-import-note';
     const vehTxt=p.veh?[p.veh.label||[p.veh.make,p.veh.model].filter(Boolean).join(' '),p.veh.hsn?'HSN/TSN '+p.veh.hsn+' / '+p.veh.tsn:''].filter(Boolean).join(' · '):'';
     const ar=(db.settings||{}).uiLang==='ar';
-    const costNote=own?'<br>'+esc(ar?'الأساس = سعر بيع القطع في تايلتول (صافي) + نسبة ربحك (قابلة للتغيير يساراً). لا تُسجَّل القطع مبيعة في تايلتول.':'Basis = Verkaufspreis im Teiltool-Shop (netto) + Ihre Marge (links änderbar). Im Shop wird nichts als verkauft gebucht.'):'';
+    const costNote=own?'<br>'+esc(ar?'الأساس = سعر بيع القطع في تايلتول 24 (صافي) + نسبة ربحك (قابلة للتغيير يساراً). لا تُسجَّل القطع مبيعة في تايلتول 24.':'Basis = Verkaufspreis im Teiltool24-Shop (netto) + Ihre Marge (links änderbar). Im Shop wird nichts als verkauft gebucht.'):'';
     box.innerHTML='<b>'+esc(t('ttImported'))+'</b> '+esc(t('ttDraftHint'))+' '+esc(t('mkNote'))+costNote+(vehTxt?'<br>'+esc(t('vehicle'))+': '+esc(vehTxt):'')
       +(p.veh&&!v?(hits.length>1?'<br>'+esc(t('ttVehMany')):'<br>'+esc(t('ttVehNew'))+' <button type="button" class="btn small" id="ttVehAdd">'+esc(t('addVehicle'))+'</button>'):'');
     main.insertBefore(box,main.firstChild);

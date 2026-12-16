@@ -126,7 +126,7 @@
     try{
       var o=await order(r.id);
       if(!o.invoice) return toast(L('Für diese Bestellung gibt es noch keine Rechnung (erst nach der Lieferung).','لا فاتورة بعد لهذا الطلب (تصدر بعد التسليم).'));
-      if(!o.seller) return toast(L('Die Firmendaten von Teiltool fehlen noch. Bitte später erneut versuchen.','بيانات شركة تايلتول غير مكتملة بعد، حاول لاحقاً.'));
+      if(!o.seller) return toast(L('Die Firmendaten von Teiltool24 fehlen noch. Bitte später erneut versuchen.','بيانات شركة تايلتول 24 غير مكتملة بعد، حاول لاحقاً.'));
       var title=r.k?o.invoice.nr+'-K'+r.k:o.invoice.nr, h=docHtml(o, r.k); if(!h) return toast(L('Beleg nicht gefunden.','المستند غير موجود.'));
       var full=WP.ShopDocs.page(title, h);
       modal((r.k?L('Rechnungskorrektur ','تصحيح فاتورة '):L('Rechnung ','فاتورة '))+esc(title),
@@ -162,7 +162,7 @@
     else if(state.rows&&!state.customer) body='<div class="card">'+L('Für Ihre Anmelde-E-Mail gibt es noch kein Kundenkonto bei Teiltool24.de. Bestellungen, die Sie mit dieser E-Mail aufgeben, erscheinen hier.','لا يوجد حساب زبون في Teiltool24.de بإيميل الدخول هذا بعد. الطلبات التي تتم بهذا الإيميل تظهر هنا.')+'</div>';
     else if(!rows.length) body='<div class="card muted">'+L('Noch keine Bestellungen im letzten Jahr.','لا طلبات خلال السنة الماضية.')+'</div>';
     else body='<div class="card"><div class="tb-scroll"><table class="tb-t"><thead><tr><th>'+L('Datum','التاريخ')+'</th><th>'+L('Bestellung','الطلب')+'</th><th>'+L('Beleg','المستند')+'</th><th>'+L('Betrag','المبلغ')+'</th><th>'+L('Zahlung','الدفع')+'</th>'+(own()?'':'<th>'+L('Gebucht','مسجّل')+'</th>')+'</tr></thead><tbody>'+list+'</tbody></table></div></div>';
-    c.innerHTML=head(L('Teiltool-Belege','مستندات تايلتول'),'<div class="toolbar"><button class="btn" id="ttReload">'+L('Aktualisieren','تحديث')+'</button></div>')+
+    c.innerHTML=head(L('Teiltool24-Belege','مستندات تايلتول 24'),'<div class="toolbar"><button class="btn" id="ttReload">'+L('Aktualisieren','تحديث')+'</button></div>')+
       '<div class="grid tb-cards"><div class="card"><div class="muted">'+L('Bestellungen (12 Monate)','الطلبات (12 شهراً)')+'</div><div class="metric">'+rows.length+'</div></div>'+
       '<div class="card"><div class="muted">'+L('Rechnungen','الفواتير')+'</div><div class="metric">'+rows.filter(function(o){ return o.invoice; }).length+'</div></div>'+
       '<div class="card"><div class="muted">'+L('Offen zu zahlen','مبلغ غير مدفوع')+'</div><div class="metric">'+eur(openSum)+'</div></div></div>'+

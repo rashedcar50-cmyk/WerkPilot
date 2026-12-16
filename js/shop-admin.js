@@ -329,7 +329,7 @@
   // Only the selling workshop can collect Teiltool receivables. The initial intent
   // and the later shop request are separate durable checkpoints on this device.
   const shopBusy=new Set();
-  const testError='TEST-Kasse: keine echten Teiltool-Zahlungen erlaubt.';
+  const testError='TEST-Kasse: keine echten Teiltool24-Zahlungen erlaubt.';
   const receiptError='Der Shop verlangt einen Kassenbeleg. Barzahlung über die LIVE-Kasse buchen.';
   function owner(){
     return session?.company?.id==='de' && typeof isDev==='function' && isDev();
