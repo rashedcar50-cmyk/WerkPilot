@@ -113,9 +113,10 @@ Deno.serve(async (req) => {
     const { data: rows } = await admin.from('company_memberships').select('user_id,role,active').eq('company_id', cid).eq('active', true);
     const mgr = (rows || []).find((r) => r.role === 'manager') || (rows || [])[0];
     if (!mgr) return reply(404, { error: 'not_found' });
-    // A login that belongs to several workshops is never changed from one of them (owner 16.12.2026).
+    // A login that belongs to several workshops: its e-mail is never changed from one of them (owner 16.12.2026).
+    // A "set new password" mail may always be sent (owner 17.12.2026: the mail to a test login did not go out).
     const { data: others } = await admin.from('company_memberships').select('company_id').eq('user_id', mgr.user_id).neq('company_id', cid).limit(1);
-    if (others && others.length) return reply(409, { error: 'shared_login' });
+    if (action === 'set_email' && others && others.length) return reply(409, { error: 'shared_login' });
     const { data: got } = await admin.auth.admin.getUserById(mgr.user_id);
     let to = (got?.user?.email || '').toLowerCase();
     if (action === 'set_email') {
