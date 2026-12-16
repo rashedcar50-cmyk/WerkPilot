@@ -28,7 +28,7 @@
     const r=await call({action:'list'});
     try{
       const rv=await window.supabaseClient.functions.invoke('workshop-verify',{body:{action:'list'}});
-      if(rv&&rv.data&&!rv.error){ state.ver=rv.data.verifications||[]; state.noData=rv.data.withoutData||[]; }
+      if(rv&&rv.data&&!rv.error){ state.ver=rv.data.verifications||[]; state.noData=rv.data.withoutData||[]; state.prof=rv.data.profiles||[]; }
     }catch(e){}
     state.loading=false;
     if(r.error){ state.error=r.error; state.list=null; } else state.list=(r.workshops||[]).sort((a,b)=>(a.own?0:1)-(b.own?0:1)||String(a.name).localeCompare(String(b.name)));
@@ -78,6 +78,14 @@
       <div class="wsa-grid">${list.map(verCard).join('')}</div>
       ${nd.length?`<p class="muted">${L('wsaNoData','Noch keine Firmendaten gesendet:')} ${nd.map(x=>esc(x.profileName||x.company_id)+' ('+esc((x.access||{}).plan||'')+', '+L('wsaTrialEnd','Testphase bis')+' '+esc(dt((x.access||{}).trial_ends_at))+')').join(' · ')}</p>`:''}`;
   }
+  // Details every workshop entered for its invoices: complete or what is still missing.
+  const MISS={name:['Firmenname','الاسم'],address:['Adresse','العنوان'],contact:['Telefon/E-Mail','الهاتف/الإيميل'],tax:['Steuernummer/USt-IdNr.','الرقم الضريبي'],iban:['IBAN','IBAN']};
+  function profSection(){
+    const pr=state.prof||[]; if(!pr.length) return '';
+    const ar=((db&&db.settings)||{}).uiLang==='ar', miss=k=>(MISS[k]||[k,k])[ar?1:0];
+    return `<h3 style="margin:14px 0 6px">${L('wsaProfTitle','Firmendaten der Werkstätten')}</h3><p>${pr.map(x=>
+      `<span class="badge ${x.missing.length?'bad':'ok'}">${x.missing.length?'✗':'✓'}</span> <b>${esc(x.name||x.company_id)}</b> ${x.missing.length?'<span class="muted">'+esc(L('wsaMissing','fehlt:'))+' '+x.missing.map(miss).map(esc).join(', ')+'</span>':'<span class="muted">'+esc(L('wsaComplete','vollständig'))+'</span>'}`).join('<br>')}</p>`;
+  }
   async function verCall(body){
     try{ const r=await window.supabaseClient.functions.invoke('workshop-verify',{body}); return r.error?{error:'x'}:(r.data||{error:'x'}); }catch(e){ return {error:'x'}; }
   }
@@ -113,7 +121,7 @@
     else if(state.list&&!state.list.length) body=`<div class="card muted">${L('wsaNone','Noch keine Werkstätten.')}</div>`;
     else if(state.list) body=`<div class="wsa-grid">${state.list.map(card).join('')}</div>`;
     c.innerHTML=head(L('workshops','Werkstätten'),`<div class="toolbar"><button class="btn small" id="wsaReload">${L('wsaReload','Aktualisieren')}</button><button class="btn small" id="wsaWa">💬 ${L('wsaWaBtn','WhatsApp-Einladung')}</button><button class="btn primary small" id="wsaNew">＋ ${t('newWorkshop')}</button></div>`)
-      +`<p class="okbox">${L('wsaHint','Nur die Angaben der Werkstatt. Kunden, Rechnungen und Bankdaten der Werkstätten erscheinen hier nicht.')}</p>`+verSection()+body;
+      +`<p class="okbox">${L('wsaHint','Nur die Angaben der Werkstatt. Kunden, Rechnungen und Bankdaten der Werkstätten erscheinen hier nicht.')}</p>`+profSection()+verSection()+body;
     if($('#wsaReload')) $('#wsaReload').onclick=load;
     c.querySelectorAll('a.wsa-chk').forEach(a=>a.addEventListener('click',()=>{ try{ const x=a.dataset.copy; if(x&&navigator.clipboard) navigator.clipboard.writeText(x); }catch(e){} }));
     c.querySelectorAll('[data-ver-ok],[data-ver-no]').forEach(b=>b.onclick=async()=>{

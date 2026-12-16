@@ -2908,6 +2908,9 @@ if(failed){ console.error(failed+' failed'); process.exit(1); }
   { const cfg=fs.readFileSync(path.join(root,'js/config.js'),'utf8');
     assert(/TURNSTILE_SECRET/.test(ws) && /siteverify/.test(ws) && /if \(tsSecret\)/.test(ws) && /error: 'captcha'/.test(ws), 'captcha: the function checks the Turnstile token only when the secret is set');
     assert(/TURNSTILE_SITE_KEY/.test(cfg) && /TURNSTILE_SITE_KEY=WP\.TURNSTILE_SITE_KEY\|\|''|TURNSTILE_SITE_KEY = WP\.TURNSTILE_SITE_KEY \|\| ''/.test(cfg) && /turnstile\.render/.test(ap) && /captcha:rgCaptchaToken/.test(ap), 'captcha: the registration screen shows the box only with a site key and sends the token'); }
+  { const cc=fs.readFileSync(path.join(root,'js/company-check.js'),'utf8');
+    assert(/function profileMissing\(\)/.test(cc) && /workshopIban/.test(cc) && /id==='de'/.test(cc) && /session\.page='settings'/.test(cc), 'details banner: every workshop except the owner is asked to complete its details; a click opens the settings page');
+    assert(/profiles = \(comp \|\| \[\]\)/.test(wv) && /missing\.push\('iban'\)/.test(wv) && /profSection\(\)/.test(wa) && /state\.prof=rv\.data\.profiles/.test(wa), 'the owner sees which workshops have complete details'); }
   assert(/register=1/.test(ap) && /registerScreen\(\)/.test(ap) && /REG_URL='https:\/\/werkstatt\.teiltool24\.de\/\?register=1'/.test(wa), 'invitation link opens the registration screen');
   assert(/https:\/\/wa\.me\/'\+to\+'\?text='/.test(wa) && !/fetch\(|functions\.invoke\([^)]*whatsapp/i.test(wa.split('WhatsApp invitation')[1].split('Dashboard counter')[0]), 'WhatsApp invitation only opens WhatsApp with a ready text (nothing is sent by the app)');
   assert(/wsaPend/.test(wa) && /status!=='verified'&&v\.status!=='rejected'/.test(wa) && /isDev\(\)&&session&&session\.company&&session\.company\.id==='de'/.test(wa), 'red counter for unverified workshops is shown to the owner only');
@@ -2927,7 +2930,7 @@ if(failed){ console.error(failed+' failed'); process.exit(1); }
   assert(/WP\.CompanyCheck && WP\.CompanyCheck\.locked\(\)/.test(ap) && /lockedScreen\(\)/.test(ap), 'the app shows only the notice page after the trial');
   assert(/if\(!a\) return false;/.test(cc) && /a\.plan==='active'\) return false/.test(cc), 'workshops without a trial row and active plans are never locked');
   assert(/Die Testphase ist beendet/.test(cc) && /Ihre Daten bleiben gespeichert/.test(cc) && /Die Freischaltung erfolgt, sobald die Angaben geprüft sind/.test(cc), 'texts: trial over, data kept, activation after checking');
-  assert(!/iban/i.test(cc) && !/iban/i.test(wv), 'bank details are not collected yet');
+  assert(!/iban/i.test(cc.split('function formPage')[1]||'') && !/iban/i.test(wv.split("action === 'submit'")[1].split('owner only')[0]), 'bank details are not collected in the verification form (IBAN is only part of the invoice details check)');
   assert(/workshop-verify/.test(wa) && /data-ver-ok/.test(wa) && /NICHT VERIFIZIERT/.test(wa), 'owner page lists unverified items with verify / reject / plan buttons');
   assert(/company-check\.js/.test(fs.readFileSync(path.join(root,'index.html'),'utf8')) && /company-check\.js/.test(fs.readFileSync(path.join(root,'sw.js'),'utf8')), 'the new script is loaded and cached offline');
 }

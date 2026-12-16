@@ -62,11 +62,41 @@
     return `<div class="card" id="ccBanner" style="margin-bottom:12px;border-left:4px solid ${ok?'#2e7d32':'#e8590c'}"><b>${msg}</b> ${statusLine()}
       <div class="toolbar" style="margin-top:8px"><button class="btn small ${ok?'':'primary'}" id="ccOpen">${tx('Firmendaten / Abo','بيانات الشركة / الاشتراك')}</button></div></div>`;
   }
+  // Every workshop except the owner's own enters its details once (owner 16.12.2026): they print on its invoices.
+  // Same rule as workshop-verify `list` (what the owner sees): name, address, phone or e-mail, tax number, IBAN.
+  function profileMissing(){
+    const p=(typeof workshop==='function')?workshop():{}; const has=k=>String(p[k]==null?'':p[k]).trim().length>0, m=[];
+    if(!has('workshopName')) m.push(tx('Firmenname','اسم الشركة'));
+    if(!has('workshopAddress')) m.push(tx('Adresse','العنوان'));
+    if(!has('workshopPhone')&&!has('workshopEmail')) m.push(tx('Telefon oder E-Mail','الهاتف أو الإيميل'));
+    if(!has('workshopTaxId')&&!has('workshopSteuerNr')) m.push(tx('Steuernummer oder USt-IdNr.','الرقم الضريبي'));
+    if(!has('workshopIban')) m.push('IBAN');
+    return m;
+  }
+  function profileBanner(){
+    const id=cid(); if(!id||id==='de') return '';
+    try{ if(typeof cloudOwnerRole==='function'&&!cloudOwnerRole()) return ''; }catch(e){}
+    try{ if(typeof _wpProf!=='undefined'&&!_wpProf.ready[id]) return ''; }catch(e){}   // wait until the saved details were loaded
+    const m=profileMissing(); if(!m.length) return '';
+    return `<div class="card" id="ccProfile" role="button" tabindex="0" style="margin-bottom:12px;border-left:4px solid #e8590c;cursor:pointer"><b>${tx('Bitte ergänzen Sie die Angaben Ihrer Firma.','يرجى إكمال بيانات شركتك.')}</b>
+      ${tx('Sie erscheinen auf Ihren Rechnungen. Es fehlt:','تظهر على فواتيرك. الناقص:')} ${m.join(', ')}.
+      <div class="toolbar" style="margin-top:8px"><button class="btn small primary" id="ccProfileOpen">${tx('Firmendaten ergänzen','إكمال بيانات الشركة')}</button></div></div>`;
+  }
   function paint(){
-    if(!session||session.page!=='dashboard'||!state.access) return;
-    const c=document.getElementById('content'); if(!c||document.getElementById('ccBanner')) return;
-    c.insertAdjacentHTML('afterbegin',banner());
-    const b=document.getElementById('ccOpen'); if(b) b.onclick=()=>{ session.page='company'; render(); };
+    if(!session||session.page!=='dashboard') return;
+    const c=document.getElementById('content'); if(!c) return;
+    if(state.access && !document.getElementById('ccBanner')){
+      c.insertAdjacentHTML('afterbegin',banner());
+      const b=document.getElementById('ccOpen'); if(b) b.onclick=()=>{ session.page='company'; render(); };
+    }
+    if(!document.getElementById('ccProfile')){
+      const h=profileBanner();
+      if(h){
+        c.insertAdjacentHTML('afterbegin',h);
+        const go=()=>{ session.page='settings'; render(); };
+        const box=document.getElementById('ccProfile'); box.onclick=go; box.onkeydown=(e)=>{ if(e.key==='Enter') go(); };
+      }
+    }
   }
 
 
@@ -154,7 +184,7 @@
   }
 
   window.WP=window.WP||{}; WP.pages=WP.pages||{}; WP.pages.company=()=>{ const c=document.getElementById('content'); if(c) formPage(false); };
-  WP.CompanyCheck={load,locked,lockedScreen,state,daysLeft,statusLine,STATE_TXT};
+  WP.CompanyCheck={profileMissing,load,locked,lockedScreen,state,daysLeft,statusLine,STATE_TXT};
   if(WP.hook){
     WP.hook('afterLogin',function(){ load().then(()=>{ if(locked()){ render(); } else paint(); }); });
     WP.hook('afterRender',function(){ paint(); });

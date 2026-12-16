@@ -177,7 +177,19 @@ Deno.serve(async (req) => {
     // Self-registered workshops that have not sent any company data yet.
     const noData = (acc || []).filter((a) => !(ver || []).some((v) => v.company_id === a.company_id))
       .map((a) => ({ company_id: a.company_id, access: a, profileName: nameBy.get(a.company_id) || '' }));
-    return reply(200, { verifications: rows, withoutData: noData });
+    // Completeness of the details every workshop enters for its invoices (same rule as the app banner).
+    const profiles = (comp || []).filter((c) => c.company_id !== HOME_COMPANY).map((c) => {
+      const p = (c.profile || {}) as Record<string, unknown>;
+      const has = (k: string) => String(p[k] ?? '').trim().length > 0;
+      const missing: string[] = [];
+      if (!has('workshopName')) missing.push('name');
+      if (!has('workshopAddress')) missing.push('address');
+      if (!has('workshopPhone') && !has('workshopEmail')) missing.push('contact');
+      if (!has('workshopTaxId') && !has('workshopSteuerNr')) missing.push('tax');
+      if (!has('workshopIban')) missing.push('iban');
+      return { company_id: c.company_id, name: String(p.workshopName || p.workshopBrand || ''), missing };
+    });
+    return reply(200, { verifications: rows, withoutData: noData, profiles });
   }
 
   if (action === 'decide') {
