@@ -140,23 +140,43 @@ Deno.serve(async (req) => {
   const currency = /^[A-Z]{3}$/.test(String(body.currency || '')) ? String(body.currency) : 'EUR';
   if (name.length < 2 || !EMAIL.test(email)) return reply(400, { error: 'input' });
 
-  // Owner 16.12.2026: an e-mail that already has a login (for example a staff member) must not block a new
-  // workshop. Only the platform owner can do this (checked above). The existing login becomes manager of the
-  // NEW workshop only -- nothing of its other workshops changes, no mail is sent, its password stays as it is.
+  // Owner 16.12.2026, rule for an e-mail that already has a login:
+  //  - the platform owner's own login and a signed/active or paused workshop: blocked (one workshop = one login);
+  //  - a TRIAL workshop (self-registered, before offer and contract): nothing changes, it keeps its link, e-mail,
+  //    password and data, and no new workshop is created;
+  //  - anybody else (for example a staff member): the old access ends (memberships set inactive, old password
+  //    replaced by a random one nobody knows) and the login becomes manager of the NEW workshop. A mail with a
+  //    link to set a new password is always sent.
   const { data: list, error: listErr } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
   if (listErr) return reply(502, { error: 'auth_list' });
   const id = 'ws_' + Array.from(crypto.getRandomValues(new Uint8Array(8))).map((b) => b.toString(16).padStart(2, '0')).join('');
   const existing = (list?.users || []).find((u) => (u.email || '').toLowerCase() === email);
   if (existing) {
-    // Already registered as a workshop (manager of one): that stays blocked -- one workshop = one login.
-    const { data: asMgr } = await admin.from('company_memberships').select('company_id')
-      .eq('user_id', existing.id).eq('role', 'manager').limit(1);
-    if (asMgr && asMgr.length) return reply(409, { error: 'email_in_use' });
+    const { data: mems } = await admin.from('company_memberships').select('company_id,role,active').eq('user_id', existing.id);
+    const rows = mems || [];
+    if (rows.some((r) => r.role === 'developer')) return reply(409, { error: 'email_in_use' });
+    const mgrCos = rows.filter((r) => r.role === 'manager' && r.active).map((r) => r.company_id);
+    if (mgrCos.length) {
+      const { data: acc } = await admin.from('workshop_access').select('company_id,plan').in('company_id', mgrCos);
+      const trial = (acc || []).find((a) => a.plan === 'trial');
+      if (trial) return reply(200, { companyId: trial.company_id, kept: true, mailed: false });
+      return reply(409, { error: 'email_in_use' });
+    }
     const { error: exMemErr } = await admin.from('company_memberships')
       .insert({ company_id: id, user_id: existing.id, role: 'manager', active: true });
     if (exMemErr) return reply(500, { error: 'membership', detail: exMemErr.message });
-    console.log('workshop_created_existing_login', id);
-    return reply(200, { companyId: id, mailed: false, existing: true });
+    const { error: exUserErr } = await admin.auth.admin.updateUserById(existing.id, {
+      password: crypto.randomUUID() + crypto.randomUUID(), email_confirm: true,
+      user_metadata: { workshopName: name, workshops: { [id]: { name, country, currency } } },
+    });
+    if (exUserErr) {
+      await admin.from('company_memberships').delete().eq('company_id', id).eq('user_id', existing.id);
+      return reply(500, { error: 'user', detail: exUserErr.message });
+    }
+    await admin.from('company_memberships').update({ active: false }).eq('user_id', existing.id).neq('company_id', id);
+    const mailedEx = await sendReset(email);
+    console.log('workshop_created_existing_login', id, mailedEx ? 'mailed' : 'not_mailed');
+    return reply(200, { companyId: id, mailed: mailedEx, existing: true });
   }
   // Owner 04.12.2026: the new workshop gets the invitation mail (template "Invite user",
   // supabase/auth-templates/invite.html) with its name; the link opens "Passwort festlegen".

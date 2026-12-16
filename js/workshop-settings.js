@@ -25,7 +25,10 @@ function newWorkshopModal(){
       if(btn) btn.disabled=false;
       if(!res || !res.companyId) return showErr(err==='email_in_use'?'wsEmailUsed':err==='forbidden'?'wsNotAllowed':'wsCloudFail');
       audit('workshop.create', brand||name);
-      closeModal(); toast(res.existing?(((db.settings||{}).uiLang==='ar')?'تم إنشاء الورشة. تدخل إليها بتسجيل الدخول الحالي لهذا الإيميل (لم يُرسل أي إيميل).':'Werkstatt angelegt. Der Zugang erfolgt mit dem bestehenden Login dieser E-Mail-Adresse (keine Mail gesendet).'):t(res.mailed?'wsInvited':'wsCreatedNoMail'));
+      closeModal(); { const ar=((db.settings||{}).uiLang==='ar');
+        toast(res.kept?(ar?'هذا الإيميل لورشة تجريبية. حسابها يبقى كما هو (نفس الرابط والإيميل وكلمة السر والبيانات) ولم تُنشأ ورشة جديدة.':'Diese E-Mail gehört einer Testwerkstatt. Ihr Zugang bleibt unverändert (gleicher Link, E-Mail, Passwort und Daten); es wurde keine neue Werkstatt angelegt.')
+          :res.existing?(ar?'تم إنشاء الورشة. أُنهي الحساب السابق لهذا الإيميل وأُرسل رابط لتعيين كلمة سر جديدة.':'Werkstatt angelegt. Der bisherige Zugang dieser E-Mail wurde beendet; ein Link zum Festlegen eines neuen Passworts wurde gesendet.')
+          :t(res.mailed?'wsInvited':'wsCreatedNoMail')); }
       return;
     }
     const co={id:id('ws'), name:brand||name, country:$('#nwCountry').value, currency:$('#nwCur').value.trim()||'EUR', docLang:$('#nwCountry').value==='DE'?'de':'de'};
