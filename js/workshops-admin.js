@@ -41,15 +41,28 @@
     not_checkable:['NICHT VERIFIZIERT (manuell)','غير متحقق (يدوي)',0],not_checked:['NICHT VERIFIZIERT','غير متحقق منه',0]};
   const VN={vatId:'USt-IdNr.',taxNo:'Steuernummer',register:'Handelsregister / Gewerbeanmeldung',docs:'Dokumente'};
   const vtxt=st=>{ const a=VT[st]||[st,st,0]; return L('wsaVt_'+st, (db.settings.uiLang==='ar'?a[1]:a[0])); };
+  // Small icons next to each company item: they open the official place where the owner can check it himself (owner 16.12.2026).
+  // The value is copied to the clipboard on click so it can be pasted there. Only public official sites, no data is sent from here.
+  const VLINKS={
+    name:[['https://www.unternehmensregister.de/','Unternehmensregister','السجل التجاري للشركات']],
+    reg:[['https://www.handelsregister.de/','Handelsregister (Gewerbe: Ordnungsamt der Stadt)','السجل التجاري (الحرفة: مكتب النظام في البلدية)']],
+    tax:[['https://www.finanzamt.de/','Finanzamt-Suche (keine öffentliche Prüfung der Steuernummer: Bescheid ansehen oder Finanzamt fragen)','بحث مكاتب الضرائب (لا يوجد فحص علني للرقم الضريبي: اطلب الإشعار أو اسأل مكتب الضرائب)']],
+    vat:[['https://ec.europa.eu/taxation_customs/vies/#/vat-validation','EU-VIES','فحص VIES الأوروبي'],['https://evatr.bzst.de/','BZSt eVatR (qualifizierte Bestätigung mit Name und Adresse)','BZSt: تأكيد مؤهل بالاسم والعنوان']]
+  };
+  function vlinks(key,value){
+    const ar=db.settings.uiLang==='ar'; const val=String(value||'');
+    return (VLINKS[key]||[]).map(l=>`<a class="wsa-chk" href="${esc(l[0])}" target="_blank" rel="noopener noreferrer" title="${esc(ar?l[2]:l[1])}" data-copy="${esc(val)}" style="text-decoration:none;margin-inline-start:6px">🔎</a>`).join('');
+  }
   function verCard(v){
     const ch=v.checks||{}, acc=v.access||{}, name=v.legal_name||v.profileName||v.company_id;
     const rows=Object.keys(ch).filter(k=>ch[k].state!=='not_given').map(k=>{ const ok=(VT[ch[k].state]||[0,0,0])[2]; return `<tr><td class="muted">${esc(VN[k]||k)}</td><td style="color:${ok?'#2e7d32':'#c62828'}">${esc(vtxt(ch[k].state))}${ch[k].detail?' · '+esc(ch[k].detail):''}</td></tr>`; }).join('');
     const links=(v.links||[]).map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.path)}</a>`).join(' · ');
     const trial=acc.trial_ends_at?`${esc(acc.plan)} · ${L('wsaTrialEnd','Testphase bis')} ${esc(dt(acc.trial_ends_at))}`:'';
     return `<div class="card wsa-card"><div class="wsa-head"><div><b>${esc(name)}</b> <span class="badge ${v.status==='verified'?'ok':'bad'}">${esc(v.status)}</span></div></div>
-      <table class="wsa-t"><tr><td class="muted">${L('wsaAddr','Adresse')}</td><td>${esc(v.street||'')}, ${esc(v.zip||'')} ${esc(v.city||'')}</td></tr>
+      <table class="wsa-t"><tr><td class="muted">${L('wsaLegal','Rechtsname')}</td><td>${esc(v.legal_name||'')}${vlinks('name',v.legal_name)}</td></tr>
+      <tr><td class="muted">${L('wsaAddr','Adresse')}</td><td>${esc(v.street||'')}, ${esc(v.zip||'')} ${esc(v.city||'')}</td></tr>
       <tr><td class="muted">${L('wsaForm','Rechtsform')}</td><td>${esc(v.legal_form||'')}</td></tr>
-      <tr><td class="muted">HRB / Gewerbe</td><td>${esc(v.register_no||'')}</td></tr><tr><td class="muted">Steuernummer</td><td>${esc(v.tax_no||'')}</td></tr><tr><td class="muted">USt-IdNr.</td><td dir="ltr">${esc(v.vat_id||'')}</td></tr>
+      <tr><td class="muted">HRB / Gewerbe</td><td>${esc(v.register_no||'')}${vlinks('reg',v.register_no)}</td></tr><tr><td class="muted">Steuernummer</td><td>${esc(v.tax_no||'')}${vlinks('tax',v.tax_no)}</td></tr><tr><td class="muted">USt-IdNr.</td><td dir="ltr">${esc(v.vat_id||'')}${vlinks('vat',v.vat_id)}</td></tr>
       ${rows}${links?`<tr><td class="muted">${L('wsaDocs','Dokumente')}</td><td>${links}</td></tr>`:''}<tr><td class="muted">Plan</td><td>${trial}</td></tr></table>
       <div class="toolbar" style="margin-top:8px">
         <button class="btn small primary" data-ver-ok="${esc(v.company_id)}">${L('wsaVerOk','Verifiziert')}</button>
@@ -102,6 +115,7 @@
     c.innerHTML=head(L('workshops','Werkstätten'),`<div class="toolbar"><button class="btn small" id="wsaReload">${L('wsaReload','Aktualisieren')}</button><button class="btn small" id="wsaWa">💬 ${L('wsaWaBtn','WhatsApp-Einladung')}</button><button class="btn primary small" id="wsaNew">＋ ${t('newWorkshop')}</button></div>`)
       +`<p class="okbox">${L('wsaHint','Nur die Angaben der Werkstatt. Kunden, Rechnungen und Bankdaten der Werkstätten erscheinen hier nicht.')}</p>`+verSection()+body;
     if($('#wsaReload')) $('#wsaReload').onclick=load;
+    c.querySelectorAll('a.wsa-chk').forEach(a=>a.addEventListener('click',()=>{ try{ const x=a.dataset.copy; if(x&&navigator.clipboard) navigator.clipboard.writeText(x); }catch(e){} }));
     c.querySelectorAll('[data-ver-ok],[data-ver-no]').forEach(b=>b.onclick=async()=>{
       const ok=!!b.dataset.verOk, id=b.dataset.verOk||b.dataset.verNo;
       const r=await verCall({action:'decide',companyId:id,decision:ok?'verified':'rejected',note:''});
