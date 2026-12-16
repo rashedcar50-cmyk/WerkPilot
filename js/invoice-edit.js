@@ -61,7 +61,7 @@ function openKatySearch(sku){
 // Web search for a part number: the workshop chooses the site -- built-in
 // general ones plus its own list (db.settings.searchSites, {q} = search term).
 const WP_SEARCH_SITES=[
-  {name:'Teiltool',url:'https://teiltool24.de/search?q={q}'}
+  {name:'Teiltool24',url:'https://teiltool24.de/search?q={q}'}
 ];
 function searchSites(){
   const own=(db.settings.searchSites||[]).filter(x=>x&&x.name&&/^https:\/\//i.test(x.url||''));
@@ -402,7 +402,7 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
           <button type="button" class="btn small" id="addRow">+ ${t('kindParts')}</button>
           <button type="button" class="btn small" id="addLabor">+ ${t('kindLabor')}</button>
           <button type="button" class="btn small" id="katyOpen">🔎 ${t('webSearch')}</button>
-          <button type="button" class="btn small" id="teiltoolOpen">🛒 Teiltool</button>
+          <button type="button" class="btn small" id="teiltoolOpen">🛒 Teiltool24</button>
         </div>
         <div id="webSearch" class="hy-web" hidden>
           <div class="hy-cap">${t('webSearch')}</div>
@@ -704,12 +704,12 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       };
       // Unknown here: ask the Teiltool shop for its title and selling price.
       if(sku && kind!=='labor' && window.WP && WP.Teiltool){
-        $('#katyHint').textContent='Teiltool …';
+        $('#katyHint').textContent='Teiltool24 …';
         WP.Teiltool.article(sku,tax).then(a=>{
           if(!document.querySelector('#invRows')) return;
           if(!a) return plain();
           addInvoiceRow({sku:a.sku,name:typed||a.name,qty,buy:a.price,price:applyMarkup(a.price,partsMarkup()),autoPrice:true,tax,kind});
-          if($('#katyHint')) $('#katyHint').textContent='Teiltool — '+a.name;
+          if($('#katyHint')) $('#katyHint').textContent='Teiltool24 — '+a.name;
           refreshInvoiceSums();
         }).catch(plain);
       } else plain();
@@ -725,12 +725,12 @@ function invoiceDesigner(kind='invoice', customerId='', existing=null, vehicleId
       const hint=$('#katyHint'); if(!hint) return;
       const mine=++seq, tax=invDefTax();
       if(String(sku||'').trim().length<3 || !(window.WP&&WP.Teiltool)){ if(String(sku||'').trim().length<3) hint.textContent=t('henryHint'); return; }
-      hint.textContent='Teiltool …';
+      hint.textContent='Teiltool24 …';
       WP.Teiltool.article(sku,tax).then(a=>{
         if(mine!==seq || !document.querySelector('#invRows')) return;
-        if(!a){ hint.textContent=(db.settings.uiLang==='ar'?'غير موجودة في تايلتول: ':'Nicht im Teiltool-Shop gefunden: ')+sku; return; }
+        if(!a){ hint.textContent=(db.settings.uiLang==='ar'?'غير موجودة في تايلتول 24: ':'Nicht im Teiltool24-Shop gefunden: ')+sku; return; }
         const own=applyMarkup(a.price,partsMarkup()), gross=x=>Math.round(x*(1+tax/100)*100)/100;
-        hint.textContent='Teiltool · '+a.sku+' · '+a.name+' — '+(db.settings.uiLang==='ar'?'سعر البيع: ':'Verkaufspreis: ')+money(a.price)+' netto · '+money(gross(a.price))+' brutto'+
+        hint.textContent='Teiltool24 · '+a.sku+' · '+a.name+' — '+(db.settings.uiLang==='ar'?'سعر البيع: ':'Verkaufspreis: ')+money(a.price)+' netto · '+money(gross(a.price))+' brutto'+
           (Math.abs(own-a.price)>0.004?' · '+(db.settings.uiLang==='ar'?'في الفاتورة: ':'Rechnung: ')+money(own)+' netto':'');
       }).catch(()=>{ if(mine===seq) hint.textContent=''; });
     };
@@ -836,7 +836,7 @@ function guardUnsavedInvoice(isNew){
     document.querySelectorAll('.ask-overlay').forEach(n=>n.remove());
     const box=document.createElement('div'); box.className='ask-overlay';
     box.innerHTML=`<div class="ask-box" role="dialog"><h3>${ar?'الفاتورة غير محفوظة':'Rechnung nicht gespeichert'}</h3>
-      <p>${ar?'إذا أغلقت الآن تضيع البنود (مثل قطع سلة Teiltool). احفظها كمسودة لتكمل لاحقاً.':'Wenn Sie jetzt schließen, gehen die Positionen verloren (z. B. die Teile aus dem Teiltool-Warenkorb). Als Entwurf speichern, um später weiterzumachen?'}</p>
+      <p>${ar?'إذا أغلقت الآن تضيع البنود (مثل قطع سلة Teiltool24). احفظها كمسودة لتكمل لاحقاً.':'Wenn Sie jetzt schließen, gehen die Positionen verloren (z. B. die Teile aus dem Teiltool24-Warenkorb). Als Entwurf speichern, um später weiterzumachen?'}</p>
       <div class="ask-actions"><button type="button" class="btn ghost" id="uvBack">${ar?'رجوع':'Zurück'}</button>
       <button type="button" class="btn bad" id="uvDrop">${ar?'إغلاق بدون حفظ':'Ohne Speichern schließen'}</button>
       ${$('#mdraft')?`<button type="button" class="btn primary" id="uvDraft">${ar?'حفظ كمسودة':'Als Entwurf speichern'}</button>`:''}</div></div>`;
