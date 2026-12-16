@@ -102,7 +102,7 @@
         <span class="badge ${w.active?'ok':'bad'}">${w.active?L('wsaActive','aktiv'):L('wsaInactive','gesperrt')}</span></div>
         <button type="button" class="btn small" data-wsa-open="${esc(w.id)}">${L('wsaDetails','Details')} ${open?'▴':'▾'}</button></div>
       <table class="wsa-t">
-        ${(w.logins||[]).map(l=>`<tr><td class="muted">${L('wsaLogin','Anmelde-E-Mail')}</td><td dir="ltr">${esc(l.email)}</td></tr>
+        ${(w.logins||[]).map(l=>`<tr><td class="muted">${L('wsaLogin','Anmelde-E-Mail')}</td><td><bdi dir="ltr">${esc(l.email)}</bdi></td></tr>
         <tr><td class="muted">${L('wsaCreated','Angelegt')}</td><td>${esc(dt(l.createdAt))}</td></tr>
         <tr><td class="muted">${L('wsaLast','Letzte Anmeldung')}</td><td>${l.lastSignInAt?esc(dt(l.lastSignInAt)):L('wsaNever','noch nie')}</td></tr>`).join('')}
         <tr><td class="muted">${L('wsaBackup','Letzte Cloud-Sicherung')}</td><td>${w.backup?esc(dt(w.backup.takenAt))+' · '+total(w.backup.counts)+' '+L('wsaRows','Datensätze'):L('wsaNoBackup','noch keine')}</td></tr>

@@ -2911,6 +2911,8 @@ if(failed){ console.error(failed+' failed'); process.exit(1); }
   { const cc=fs.readFileSync(path.join(root,'js/company-check.js'),'utf8');
     assert(/function profileMissing\(\)/.test(cc) && /workshopIban/.test(cc) && /id==='de'/.test(cc) && /session\.page='settings'/.test(cc), 'details banner: every workshop except the owner is asked to complete its details; a click opens the settings page');
     assert(/profiles = \(comp \|\| \[\]\)/.test(wv) && /missing\.push\('iban'\)/.test(wv) && /profSection\(\)/.test(wa) && /state\.prof=rv\.data\.profiles/.test(wa), 'the owner sees which workshops have complete details'); }
+  { const css=fs.readFileSync(path.join(root,'css/app.css'),'utf8');
+    assert(/\.wsa-t tr\{display:block/.test(css) && /<bdi dir="ltr">\$\{esc\(l\.email\)\}<\/bdi>/.test(wa), 'workshop cards: label above value, e-mail shown whole (not cut off) in right-to-left'); }
   assert(/register=1/.test(ap) && /registerScreen\(\)/.test(ap) && /REG_URL='https:\/\/werkstatt\.teiltool24\.de\/\?register=1'/.test(wa), 'invitation link opens the registration screen');
   assert(/https:\/\/wa\.me\/'\+to\+'\?text='/.test(wa) && !/fetch\(|functions\.invoke\([^)]*whatsapp/i.test(wa.split('WhatsApp invitation')[1].split('Dashboard counter')[0]), 'WhatsApp invitation only opens WhatsApp with a ready text (nothing is sent by the app)');
   assert(/wsaPend/.test(wa) && /status!=='verified'&&v\.status!=='rejected'/.test(wa) && /isDev\(\)&&session&&session\.company&&session\.company\.id==='de'/.test(wa), 'red counter for unverified workshops is shown to the owner only');
