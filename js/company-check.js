@@ -41,7 +41,7 @@
     not_given:['nicht angegeben','لم يُدخل'], valid_name_match:['automatisch geprüft ✓','تم التحقق آلياً ✓'],
     valid_name_not_published:['Nummer gültig (EU-VIES) ✓, Name wird vom Land nicht veröffentlicht','الرقم صحيح (VIES) ✓، والاسم غير منشور'],
     valid_name_differs:['Nummer gültig, Name weicht ab – wird geprüft','الرقم صحيح لكن الاسم مختلف – قيد المراجعة'],
-    invalid:['ungültig','غير صحيح'], invalid_format:['Format ungültig','صيغة غير صحيحة'], unavailable:['Prüfdienst nicht erreichbar – wird nachgeholt','خدمة الفحص غير متاحة'],
+    invalid:['ungültig','غير صحيح'], invalid_format:['Format ungültig','صيغة غير صحيحة'], unavailable:['Prüfdienst nicht erreichbar – wird manuell geprüft','خدمة الفحص غير متاحة – تُراجع يدوياً'],
     not_checkable:['wird manuell geprüft','تُراجع يدوياً'], not_checked:['noch nicht geprüft','لم يُتحقق منه بعد']
   };
   const stateTxt=s=>{ const p=STATE_TXT[s]||[s,s]; return tx(p[0],p[1]); };
