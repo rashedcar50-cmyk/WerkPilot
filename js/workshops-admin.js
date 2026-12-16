@@ -12,7 +12,7 @@
     wsaNewMailLbl:'بريد الدخول الجديد',wsaBadMail:'البريد غير صحيح.',wsaUsed:'هذا البريد مستخدم لحساب آخر.',wsaFail:'تعذّر التنفيذ. حاول مرة أخرى.',wsaForbidden:'هذه الصفحة لمالك المنصة فقط.',
     wsaEmpty:'لم تُدخل الورشة تفاصيلها بعد.',wsaSend:'إرسال',wsaNoPass:'لا أحد غير الورشة يعرف كلمة سرها أو يضعها.'};
   const L=(k,de)=>{ try{ const v=t(k); if(v&&v!==k) return v; if(((db.settings||{}).uiLang)==='ar'&&AR[k]) return AR[k]; }catch(e){} return de; };
-  const state={list:null,loading:false,error:'',open:{}};
+  const state={list:null,loading:false,error:'',open:{},ver:null,noData:[]};
   const dt=s=>{ if(!s) return ''; try{ return new Date(s).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); }catch(e){ return String(s); } };
   const total=c=>Object.values(c||{}).reduce((a,b)=>a+Number(b||0),0);
   async function call(body){
@@ -25,9 +25,47 @@
   async function load(){
     state.loading=true; state.error=''; draw();
     const r=await call({action:'list'});
+    try{
+      const rv=await window.supabaseClient.functions.invoke('workshop-verify',{body:{action:'list'}});
+      if(rv&&rv.data&&!rv.error){ state.ver=rv.data.verifications||[]; state.noData=rv.data.withoutData||[]; }
+    }catch(e){}
     state.loading=false;
     if(r.error){ state.error=r.error; state.list=null; } else state.list=(r.workshops||[]).sort((a,b)=>(a.own?0:1)-(b.own?0:1)||String(a.name).localeCompare(String(b.name)));
     draw();
+  }
+
+  // ---- Company check of self-registered workshops (workshop-verify). Only the owner marks "verified". ----
+  const VT={not_given:['nicht angegeben','لم يُدخل',0],valid_name_match:['automatisch geprüft ✓','تم آلياً ✓',1],valid_name_not_published:['Nummer gültig (VIES) ✓ – Name nicht veröffentlicht','الرقم صحيح ✓ والاسم غير منشور',1],
+    valid_name_differs:['gültig, Name weicht ab','صحيح لكن الاسم مختلف',0],invalid:['UNGÜLTIG','غير صحيح',0],invalid_format:['Format ungültig','صيغة خاطئة',0],unavailable:['Prüfdienst nicht erreichbar','الخدمة غير متاحة',0],
+    not_checkable:['NICHT VERIFIZIERT (manuell)','غير متحقق (يدوي)',0],not_checked:['NICHT VERIFIZIERT','غير متحقق منه',0]};
+  const VN={vatId:'USt-IdNr.',taxNo:'Steuernummer',register:'Handelsregister / Gewerbeanmeldung',docs:'Dokumente'};
+  const vtxt=st=>{ const a=VT[st]||[st,st,0]; return L('wsaVt_'+st, (db.settings.uiLang==='ar'?a[1]:a[0])); };
+  function verCard(v){
+    const ch=v.checks||{}, acc=v.access||{}, name=v.legal_name||v.profileName||v.company_id;
+    const rows=Object.keys(ch).filter(k=>ch[k].state!=='not_given').map(k=>{ const ok=(VT[ch[k].state]||[0,0,0])[2]; return `<tr><td class="muted">${esc(VN[k]||k)}</td><td style="color:${ok?'#2e7d32':'#c62828'}">${esc(vtxt(ch[k].state))}${ch[k].detail?' · '+esc(ch[k].detail):''}</td></tr>`; }).join('');
+    const links=(v.links||[]).map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.path)}</a>`).join(' · ');
+    const trial=acc.trial_ends_at?`${esc(acc.plan)} · ${L('wsaTrialEnd','Testphase bis')} ${esc(dt(acc.trial_ends_at))}`:'';
+    return `<div class="card wsa-card"><div class="wsa-head"><div><b>${esc(name)}</b> <span class="badge ${v.status==='verified'?'ok':'bad'}">${esc(v.status)}</span></div></div>
+      <table class="wsa-t"><tr><td class="muted">${L('wsaAddr','Adresse')}</td><td>${esc(v.street||'')}, ${esc(v.zip||'')} ${esc(v.city||'')}</td></tr>
+      <tr><td class="muted">${L('wsaForm','Rechtsform')}</td><td>${esc(v.legal_form||'')}</td></tr>
+      <tr><td class="muted">HRB / Gewerbe</td><td>${esc(v.register_no||'')}</td></tr><tr><td class="muted">Steuernummer</td><td>${esc(v.tax_no||'')}</td></tr><tr><td class="muted">USt-IdNr.</td><td dir="ltr">${esc(v.vat_id||'')}</td></tr>
+      ${rows}${links?`<tr><td class="muted">${L('wsaDocs','Dokumente')}</td><td>${links}</td></tr>`:''}<tr><td class="muted">Plan</td><td>${trial}</td></tr></table>
+      <div class="toolbar" style="margin-top:8px">
+        <button class="btn small primary" data-ver-ok="${esc(v.company_id)}">${L('wsaVerOk','Verifiziert')}</button>
+        <button class="btn small" data-ver-no="${esc(v.company_id)}">${L('wsaVerNo','Ablehnen')}</button>
+        <button class="btn small" data-plan="active" data-cid="${esc(v.company_id)}">${L('wsaPlanActive','Abo aktiv')}</button>
+        <button class="btn small" data-plan="trial" data-days="10" data-cid="${esc(v.company_id)}">+10 ${L('wsaDays','Tage')}</button>
+        <button class="btn small" data-plan="locked" data-cid="${esc(v.company_id)}">${L('wsaPlanLock','Sperren')}</button></div></div>`;
+  }
+  function verSection(){
+    const list=state.ver||[], nd=state.noData||[]; if(!list.length&&!nd.length) return '';
+    const open=list.filter(v=>v.status!=='verified').length;
+    return `<h3 style="margin:14px 0 6px">${L('wsaVerTitle','Firmenprüfung')} ${open?`<span class="badge bad">${open} ${L('wsaOpen','offen / nicht verifiziert')}</span>`:''}</h3>
+      <div class="wsa-grid">${list.map(verCard).join('')}</div>
+      ${nd.length?`<p class="muted">${L('wsaNoData','Noch keine Firmendaten gesendet:')} ${nd.map(x=>esc(x.profileName||x.company_id)+' ('+esc((x.access||{}).plan||'')+', '+L('wsaTrialEnd','Testphase bis')+' '+esc(dt((x.access||{}).trial_ends_at))+')').join(' · ')}</p>`:''}`;
+  }
+  async function verCall(body){
+    try{ const r=await window.supabaseClient.functions.invoke('workshop-verify',{body}); return r.error?{error:'x'}:(r.data||{error:'x'}); }catch(e){ return {error:'x'}; }
   }
   function card(w){
     const p=w.profile||{}, lg=(w.logins||[])[0]||{}, open=!!state.open[w.id];
@@ -61,8 +99,17 @@
     else if(state.list&&!state.list.length) body=`<div class="card muted">${L('wsaNone','Noch keine Werkstätten.')}</div>`;
     else if(state.list) body=`<div class="wsa-grid">${state.list.map(card).join('')}</div>`;
     c.innerHTML=head(L('workshops','Werkstätten'),`<div class="toolbar"><button class="btn small" id="wsaReload">${L('wsaReload','Aktualisieren')}</button><button class="btn primary small" id="wsaNew">＋ ${t('newWorkshop')}</button></div>`)
-      +`<p class="okbox">${L('wsaHint','Nur die Angaben der Werkstatt. Kunden, Rechnungen und Bankdaten der Werkstätten erscheinen hier nicht.')}</p>`+body;
+      +`<p class="okbox">${L('wsaHint','Nur die Angaben der Werkstatt. Kunden, Rechnungen und Bankdaten der Werkstätten erscheinen hier nicht.')}</p>`+verSection()+body;
     if($('#wsaReload')) $('#wsaReload').onclick=load;
+    c.querySelectorAll('[data-ver-ok],[data-ver-no]').forEach(b=>b.onclick=async()=>{
+      const ok=!!b.dataset.verOk, id=b.dataset.verOk||b.dataset.verNo;
+      const r=await verCall({action:'decide',companyId:id,decision:ok?'verified':'rejected',note:''});
+      toast(r.error?L('wsaFail','Das hat nicht geklappt. Bitte erneut versuchen.'):'✓'); if(!r.error) load();
+    });
+    c.querySelectorAll('[data-plan]').forEach(b=>b.onclick=async()=>{
+      const r=await verCall({action:'setplan',companyId:b.dataset.cid,plan:b.dataset.plan,extendDays:Number(b.dataset.days||0)});
+      toast(r.error?L('wsaFail','Das hat nicht geklappt. Bitte erneut versuchen.'):'✓'); if(!r.error) load();
+    });
     if($('#wsaNew')) $('#wsaNew').onclick=()=>{ if(typeof newWorkshopModal==='function') newWorkshopModal(); };
     c.querySelectorAll('[data-wsa-open]').forEach(b=>b.onclick=()=>{ const k=b.dataset.wsaOpen; state.open[k]=!state.open[k]; draw(); });
     c.querySelectorAll('[data-wsa-reset]').forEach(b=>b.onclick=()=>resetMail(b.dataset.wsaReset));

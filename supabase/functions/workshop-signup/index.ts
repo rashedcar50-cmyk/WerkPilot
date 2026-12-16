@@ -8,7 +8,7 @@
 //   3. makes that login the "manager" of a NEW workshop only (company_memberships), as
 //      workshop-admin does for invited workshops.
 // The answer is always the same ("check your e-mail"), whether the address was new or not,
-// so nobody can find out which e-mails are registered. If the membership cannot be written,
+// so nobody can find out which e-mails are registered. If the membership or the trial row cannot be written,
 // the new login is removed again. Nothing personal is logged.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
@@ -84,6 +84,13 @@ Deno.serve(async (req) => {
   if (memErr) {
     await admin.auth.admin.deleteUser(user.id);
     return reply(500, { error: 'membership' });
+  }
+  // 10-day trial (migration 0018). If the row cannot be written the whole sign-up is undone.
+  const { error: accErr } = await admin.from('workshop_access').insert({ company_id: id });
+  if (accErr) {
+    await admin.from('company_memberships').delete().eq('company_id', id);
+    await admin.auth.admin.deleteUser(user.id);
+    return reply(500, { error: 'access' });
   }
   console.log('workshop_signup', id);
   return reply(200, { ok: true });

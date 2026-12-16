@@ -728,6 +728,8 @@ function page(){
  // A page the role may not open (link, old state, typed call) falls back to the start page.
  if(session.page && session.page!=='dashboard' && typeof roleCan==='function' && !roleCan(session.page)) session.page='dashboard';
  const fn = m[session.page]||dashboard;
+ // Self-registered workshop whose 10-day trial is over (and not yet an active subscription): only the notice page.
+ if(WP.CompanyCheck && WP.CompanyCheck.locked()){ WP.CompanyCheck.lockedScreen(); if(typeof scrubUiLang==='function') scrubUiLang($('#app')); return; }
  WP.Fiscal?.observe();
  WP.run('beforeRender', session);
  fn();
