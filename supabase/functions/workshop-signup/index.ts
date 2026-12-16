@@ -57,6 +57,20 @@ Deno.serve(async (req) => {
   if (clean(body.website, 50)) return reply(200, { ok: true });
   const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'unknown';
   if (tooMany(ip)) return reply(429, { error: 'rate' });
+  // Captcha (Cloudflare Turnstile). Active only when the secret TURNSTILE_SECRET is set in the function's
+  // secrets; without it sign-up works as before. The token comes from the registration form.
+  const tsSecret = Deno.env.get('TURNSTILE_SECRET') || '';
+  if (tsSecret) {
+    const tok = clean(body.captcha, 4096);
+    if (!tok) return reply(400, { error: 'captcha' });
+    try {
+      const fd = new URLSearchParams({ secret: tsSecret, response: tok });
+      if (ip !== 'unknown') fd.set('remoteip', ip);
+      const vr = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: fd });
+      const vj = await vr.json();
+      if (!vj || vj.success !== true) return reply(400, { error: 'captcha' });
+    } catch { return reply(503, { error: 'captcha' }); }
+  }
 
   const name = clean(body.name, 100);
   const email = clean(body.email, 254).toLowerCase();

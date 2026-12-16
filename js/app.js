@@ -88,6 +88,7 @@ function registerScreen(){
  <div class="field"><label>${t('pass')}</label><input id="rgP1" type="password" autocomplete="new-password"></div>
  <div class="field"><label>${t('newPasswordConfirm')}</label><input id="rgP2" type="password" autocomplete="new-password"></div>
  <div style="position:absolute;left:-5000px" aria-hidden="true"><input id="rgWeb" tabindex="-1" autocomplete="off"></div>
+ <div id="rgCaptcha" style="margin:0 0 8px"></div>
  <p class="muted" style="margin:0 0 8px;font-size:.9em">${tx('Passwort: mindestens 8 Zeichen.','كلمة السر: 8 أحرف على الأقل.')}</p>
  <div class="login-fail" id="rgErr"></div>
  <button class="btn primary full" id="rgBtn">${tx('Registrieren','تسجيل')}</button>
@@ -96,17 +97,28 @@ function registerScreen(){
  if(typeof scrubUiLang==='function') scrubUiLang($('#app'));
  if(typeof pwEyeEnhance==='function') try{ pwEyeEnhance(); }catch(e){}
  $('#rgBack').onclick=(e)=>{ e.preventDefault(); login(); };
+ // Captcha (owner 16.12.2026): shown only when a Turnstile site key is set in js/config.js (WP.TURNSTILE_SITE_KEY).
+ let rgCaptchaToken='', rgCaptchaId=null;
+ const tsKey=String(WP.TURNSTILE_SITE_KEY||'');
+ if(/^[0-9A-Za-z_-]{8,80}$/.test(tsKey)){
+  const sc=document.createElement('script'); sc.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'; sc.async=true;
+  sc.onload=()=>{ try{ rgCaptchaId=window.turnstile.render('#rgCaptcha',{sitekey:tsKey, callback:(tk)=>{ rgCaptchaToken=tk; }, 'expired-callback':()=>{ rgCaptchaToken=''; }, 'error-callback':()=>{ rgCaptchaToken=''; }}); }catch(e){} };
+  document.head.appendChild(sc);
+ }
  $('#rgBtn').onclick=async ()=>{
   const err=$('#rgErr'), name=$('#rgName').value.trim(), mail=$('#rgMail').value.trim(), p1=$('#rgP1').value, p2=$('#rgP2').value;
   if(name.length<2){ err.textContent=tx('Bitte den Namen der Werkstatt eingeben.','أدخل اسم الورشة.'); return; }
   if(!/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(mail)){ err.textContent=tx('Bitte eine gültige E-Mail-Adresse eingeben.','أدخل إيميلاً صحيحاً.'); return; }
   if(p1.length<8){ err.textContent=tx('Das Passwort muss mindestens 8 Zeichen haben.','يجب ألا تقل كلمة السر عن 8 أحرف.'); return; }
   if(p1!==p2){ err.textContent=t('setPasswordMismatch'); return; }
+  if(/^[0-9A-Za-z_-]{8,80}$/.test(tsKey) && !rgCaptchaToken){ err.textContent=tx('Bitte bestätigen Sie, dass Sie kein Roboter sind.','يرجى تأكيد أنك لست روبوتاً.'); return; }
   $('#rgBtn').disabled=true; err.textContent='';
-  const r=await WP.CloudAuth.registerWorkshop({name, email:mail, password:p1, country:'DE', website:$('#rgWeb').value});
+  const r=await WP.CloudAuth.registerWorkshop({name, email:mail, password:p1, country:'DE', website:$('#rgWeb').value, captcha:rgCaptchaToken});
   $('#rgBtn').disabled=false;
   if(!r.ok){
-   err.textContent = r.error==='rate' ? tx('Zu viele Versuche. Bitte später erneut versuchen.','محاولات كثيرة. حاول لاحقاً.')
+   if(rgCaptchaId!==null){ try{ window.turnstile.reset(rgCaptchaId); }catch(e){} rgCaptchaToken=''; }
+   err.textContent = r.error==='captcha' ? tx('Die Sicherheitsprüfung ist fehlgeschlagen. Bitte erneut versuchen.','فشل التحقق الأمني. حاول مرة أخرى.')
+    : r.error==='rate' ? tx('Zu viele Versuche. Bitte später erneut versuchen.','محاولات كثيرة. حاول لاحقاً.')
     : r.error==='offline' ? tx('Keine Verbindung zum Server. Bitte erneut versuchen.','لا يوجد اتصال بالخادم. حاول مرة أخرى.')
     : tx('Die Registrierung war nicht möglich. Bitte Eingaben prüfen.','تعذّر التسجيل. تحقق من البيانات.');
    return;
