@@ -23,12 +23,20 @@ function newWorkshopModal(){
         res=r.data; if(r.error){ err='offline'; try{ const j=await r.error.context.json(); err=j.error||err; }catch(e){} }
       }catch(e){ err='offline'; }
       if(btn) btn.disabled=false;
-      if(!res || !res.companyId) return showErr(err==='email_in_use'?'wsEmailUsed':err==='forbidden'?'wsNotAllowed':'wsCloudFail');
+      if(!res || !res.companyId){ showErr(err==='email_in_use'?'wsEmailUsed':err==='forbidden'?'wsNotAllowed':'wsCloudFail'); const e=$('#nwErr'); if(e&&e.scrollIntoView) e.scrollIntoView({block:'center'}); return; }
       audit('workshop.create', brand||name);
-      closeModal(); { const ar=((db.settings||{}).uiLang==='ar');
-        toast(res.kept?(ar?'هذا الإيميل لورشة تجريبية. حسابها يبقى كما هو (نفس الرابط والإيميل وكلمة السر والبيانات) ولم تُنشأ ورشة جديدة.':'Diese E-Mail gehört einer Testwerkstatt. Ihr Zugang bleibt unverändert (gleicher Link, E-Mail, Passwort und Daten); es wurde keine neue Werkstatt angelegt.')
-          :res.existing?(ar?'تم إنشاء الورشة. أُنهي الحساب السابق لهذا الإيميل وأُرسل رابط لتعيين كلمة سر جديدة.':'Werkstatt angelegt. Der bisherige Zugang dieser E-Mail wurde beendet; ein Link zum Festlegen eines neuen Passworts wurde gesendet.')
-          :t(res.mailed?'wsInvited':'wsCreatedNoMail')); }
+      closeModal();
+      { const ar=((db.settings||{}).uiLang==='ar'), T=(de,a)=>ar?a:de, who=esc(brand||name), em=esc(email);
+        // Owner 17.12.2026: the dialog closes and a clear confirmation says whether the mail went out.
+        const msg=res.kept?T('Diese E-Mail gehört einer Testwerkstatt. Ihr Zugang bleibt unverändert (gleicher Link, E-Mail, Passwort und Daten); es wurde keine neue Werkstatt angelegt.','هذا الإيميل لورشة تجريبية. حسابها يبقى كما هو (نفس الرابط والإيميل وكلمة السر والبيانات) ولم تُنشأ ورشة جديدة.')
+          :res.existing?(res.mailed?T('Werkstatt angelegt. Der bisherige Zugang dieser E-Mail wurde beendet. Eine Mail mit dem Link zum Festlegen eines neuen Passworts wurde an '+em+' gesendet.','تم إنشاء الورشة. أُنهي الحساب السابق لهذا الإيميل، وأُرسل رابط تعيين كلمة سر جديدة إلى '+em+'.')
+            :T('Werkstatt angelegt, aber die Mail an '+em+' konnte nicht gesendet werden. Bitte unter „Werkstätten“ auf „Neues Passwort senden“ drücken (nach einer Minute).','تم إنشاء الورشة لكن تعذّر إرسال الإيميل إلى '+em+'. اضغط «أرسل كلمة سر جديدة» في صفحة الورش بعد دقيقة.'))
+          :(res.mailed?T('Werkstatt „'+who+'“ angelegt. Die Einladung mit dem Link zum Festlegen des Passworts wurde an '+em+' gesendet.','تم إنشاء الورشة «'+who+'». أُرسلت دعوة تعيين كلمة السر إلى '+em+'.')
+            :T('Werkstatt „'+who+'“ angelegt, aber die Mail an '+em+' konnte nicht gesendet werden. Bitte unter „Werkstätten“ auf „Neues Passwort senden“ drücken.','تم إنشاء الورشة «'+who+'» لكن تعذّر إرسال الإيميل إلى '+em+'. اضغط «أرسل كلمة سر جديدة» في صفحة الورش.'));
+        const ok=res.kept?false:!!res.mailed;
+        modal(T('Neue Werkstatt','ورشة جديدة'),`<div class="${ok?'alert ok':'alert'}" style="margin:8px 0"><b>${ok?'✓ ':'⚠ '}</b>${msg}</div>`,()=>{ closeModal(); if(typeof render==='function') try{ render(); }catch(e){} },'OK');
+        const mc=$('#mcancel'); if(mc) mc.style.display='none';
+      }
       return;
     }
     const co={id:id('ws'), name:brand||name, country:$('#nwCountry').value, currency:$('#nwCur').value.trim()||'EUR', docLang:$('#nwCountry').value==='DE'?'de':'de'};
