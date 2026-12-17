@@ -18,7 +18,7 @@
     soLogin:'سجّل الدخول بحساب السحابة أولاً.',soSetup:'الاتصال بالمتجر غير مُعدّ بعد.',soOffline:'الخادم لا يرد. حاول بعد دقيقة.',
     soShowOrdered:'أظهر ما تم طلبه',soPrintAll:'طباعة كل الطلبات',soOverview:'ورقة مجمّعة لكل الموردين',soReload:'تحديث',soLoading:'جارٍ تحميل الطلبات …',soNone:'لا توجد طلبات مفتوحة.',soStand:'آخر تحديث',
     soHint:'طلبات المتجر المفتوحة والمدفوعة لكل مورد. آخر موعد للطلب الساعة 16:00. بعد أن تطلب من المورد علّم المواضع حتى لا تظهر غداً في الملف من جديد.',
-    soCancelBtn:'إلغاء: القطعة غير متوفرة',soCancelAsk:'إلغاء الطلب وإرسال الاعتذار للزبون؟',soCancelWarn:'عند التأكيد يحدث فوراً ولا رجوع: يُلغى الطلب في المتجر، يُرجع المبلغ كاملاً، يُنشأ كود خصم 3% ويُرسل إيميل اعتذار للزبون.',soCancelDone:'أُلغي الطلب وأُرسل الإيميل إلى',soCancelNoSrv:'الخادم لا يدعم الإلغاء بعد. لم يتغير شيء ولم يُرسل شيء.',soCancelFail:'فشل الإلغاء. تحقق من الطلب في Shopify قبل المحاولة مرة أخرى.',soCancelDup:'هذا الطلب ملغى من قبل.',soViewC:'طلبات الزبائن',soViewW:'طلبات الورش',soMarkAllAsk:'تعليم كل المواضع المفتوحة لهذا المورد «تم الطلب»؟'};
+    soCancelBtn:'إلغاء: القطعة غير متوفرة',soCancelAsk:'إلغاء الطلب وإرسال الاعتذار للزبون؟',soCancelWarn:'عند التأكيد يحدث فوراً ولا رجوع: يُلغى الطلب في المتجر، يُرجع المبلغ كاملاً، يُنشأ كود خصم 3% ويُرسل إيميل اعتذار للزبون.',soCancelDone:'أُلغي الطلب وأُرسل الإيميل إلى',soCancelNoSrv:'الخادم لا يدعم الإلغاء بعد. لم يتغير شيء ولم يُرسل شيء.',soCancelFail:'فشل الإلغاء. تحقق من الطلب في Shopify قبل المحاولة مرة أخرى.',soCancelDup:'هذا الطلب ملغى من قبل.',soCancelNoOrd:'لا يوجد طلب في المتجر لهذا البند. لم يتغير شيء ولم يُرسل شيء؛ عالج الفاتورة يدوياً.',soViewC:'طلبات الزبائن',soViewW:'طلبات الورش',soMarkAllAsk:'تعليم كل المواضع المفتوحة لهذا المورد «تم الطلب»؟'};
   const L=(k,de)=>{ try{ const v=t(k); if(v&&v!==k) return v; if(((db.settings||{}).uiLang)==='ar'&&AR[k]) return AR[k]; }catch(e){} return de; };
 
   // Signed timestamps let clearing a mark win over an older offline copy.
@@ -207,7 +207,7 @@
       <div class="table-wrap"><table class="so-table"><thead><tr><th></th><th>${L('soOrder','Bestellung')}</th><th>${L('soCustomer','Kunde / Lieferadresse')}</th><th>${L('soArticle','Artikelnummer')}</th><th>${L('soTitle','Bezeichnung')}</th><th>${L('soQty','Menge')}</th></tr></thead><tbody>
       ${rows.map(p=>`<tr class="${p.ordered?'so-done':''} ${p.paid?'':'so-unpaid'}">
         <td><input type="checkbox" data-line="${esc(p.line)}" ${p.ordered?'checked':''} ${p.paid?'':'disabled'} title="${L('soOrdered','bestellt')}"></td>
-        <td><b>${esc(p.order)}</b><br><small>${esc(p.date)}</small>${p.paid?'':`<br><small class="so-warn">${esc(p.payment)}</small>`}${p.workshop?'':`<br><button type="button" class="btn small bad" data-cancel="${esc(p.line)}" data-i="${i}">✕ ${L('soCancelBtn','Stornieren: Artikel nicht lieferbar')}</button>`}</td>
+        <td><b>${esc(p.order)}</b><br><small>${esc(p.date)}</small>${p.paid?'':`<br><small class="so-warn">${esc(p.payment)}</small>`}<br><button type="button" class="btn small bad" data-cancel="${esc(p.line)}" data-i="${i}">✕ ${L('soCancelBtn','Stornieren: Artikel nicht lieferbar')}</button></td>
         <td>${address(p)}${p.shipping?`<br><small>${esc(p.shipping)}</small>`:''}</td>
         <td><b>${esc(p.article)}</b>${p.ean?`<br><small>EAN ${esc(p.ean)}</small>`:''}<br><small>${esc(p.brand)}</small></td>
         <td>${esc(p.title)}${p.note?`<br><small>${esc(p.note)}</small>`:''}</td>
@@ -261,10 +261,11 @@
           let tok=''; try{ const ss=await window.supabaseClient.auth.getSession(); tok=(ss.data&&ss.data.session&&ss.data.session.access_token)||''; }catch(e){}
           if(!tok) return toast(L('soLogin','Bitte mit dem Cloud-Konto anmelden.'));
           try{
-            const r=await fetch(API+'/wp/cancel-order',{method:'POST',headers:{Authorization:'Bearer '+tok,'Content-Type':'application/json'},body:JSON.stringify({order:p.order,line:p.line,reason:'unavailable'})});
+            const r=await fetch(API+'/wp/cancel-order',{method:'POST',headers:{Authorization:'Bearer '+tok,'Content-Type':'application/json'},body:JSON.stringify({order:p.order,line:p.line,reason:'unavailable',workshop:!!p.workshop,sku:p.article,title:p.title})});
             const j=await r.json().catch(()=>null);
             if(r.ok&&j&&j.ok){ toast(L('soCancelDone','Bestellung storniert, Mail gesendet an')+' '+(j.to||'')); return load(); }
             if(r.status===404||r.status===405||r.status===501) return toast(L('soCancelNoSrv','Der Server kann das noch nicht. Es wurde nichts geändert und nichts gesendet.'));
+            if(r.status===422&&j&&j.error==='no_shop_order') return toast(L('soCancelNoOrd','Zu dieser Position gibt es keine Shop-Bestellung. Nichts wurde geändert und nichts gesendet; bitte die Rechnung manuell klären.'));
             if(r.status===409) return toast(L('soCancelDup','Diese Bestellung ist bereits storniert.'));
             toast(L('soCancelFail','Stornierung fehlgeschlagen. Bitte die Bestellung im Shop prüfen, bevor Sie es erneut versuchen.'));
           }catch(e){ toast(L('soCancelFail','Stornierung fehlgeschlagen. Bitte die Bestellung im Shop prüfen, bevor Sie es erneut versuchen.')); }
