@@ -2961,4 +2961,10 @@ if(failed){ console.error(failed+' failed'); process.exit(1); }
     for(const f of ['privacy.html','impressum.html','supabase/auth-templates/invite.html','supabase/auth-templates/recovery.html','index.html']) assert(/teiltool\.de@gmail\.com/.test(rd(f)) && !/rashed\.car50@gmail\.com/.test(rd(f)), f+': the official contact e-mail is teiltool.de@gmail.com');
     assert(/workshopEmail:'teiltool\.de@gmail\.com'/.test(rd('js/core.js')), 'invoice letterhead default e-mail is the official one');
   }
+  { const so3=fs.readFileSync(path.join(root,'js/supplier-orders.js'),'utf8');
+    assert(/data-cancel=/.test(so3) && /\/wp\/cancel-order/.test(so3) && /reason:'unavailable'/.test(so3), 'supplier orders: a cancel button per customer order calls the server');
+    assert(/p\.workshop\?'':`<br><button/.test(so3), 'the cancel button is only shown for customer orders, not workshop orders');
+    assert(/askConfirm\(L\('soCancelAsk'/.test(so3) && /nicht rückgängig/.test(so3), 'nothing is cancelled or sent without a confirmation that names order, customer and consequence');
+    assert(/status===404\|\|r\.status===405\|\|r\.status===501/.test(so3), 'a server without the endpoint changes nothing and says so');
+  }
 }
