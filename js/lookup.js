@@ -311,10 +311,16 @@ function invoicePrefix(){
   const ini=String(w.workshopBrand||w.workshopName||'').toUpperCase().split(/[^A-Z0-9ÄÖÜ]+/).filter(Boolean).map(x=>x[0]).join('').replace(/[ÄÖÜ]/g,c=>({'Ä':'A','Ö':'O','Ü':'U'})[c]).slice(0,4);
   return ini||'WS';
 }
+// Invoice number format of the workshop: '' = RE-DE-2026-0001 (default), 'yy' = 260001 (year + counter).
+function invoiceNumberStyle(){ return workshop().invoiceNumberStyle==='yy'?'yy':''; }
 function nextInvoiceNumber(){
   if(window.supabaseClient) return "";
   const y=new Date().getFullYear();
   const w=workshop();
+  if(typeof invoiceNumberStyle==='function' && invoiceNumberStyle()==='yy'){
+    const k='invoiceSeq'+y; w[k]=Number(w[k]||0)+1; save();
+    return String(y).slice(-2)+String(w[k]).padStart(4,'0');
+  }
   w.invoiceSeq=Number(w.invoiceSeq||0)+1;
   save();
   return 'RE-'+invoicePrefix()+'-'+y+'-'+String(w.invoiceSeq).padStart(4,'0');
@@ -327,9 +333,11 @@ async function reserveInvoiceNumber(obj){
   const N=window.WP&&WP.Numbers, sb=window.supabaseClient, y=new Date().getFullYear(), w=workshop();
   if(sb && N){
     if(obj && !obj.numberRequest) obj.numberRequest=N.uuid();
-    const known=Math.max(Number(w.invoiceSeq||0), ...(db.invoices||[]).filter(x=>x.companyId===session.company.id).map(x=>N.seqOf(x.number,'RE',y)), 0);
-    const r=await N.allocate(sb,{company:session.company.id, series:'RE', year:y, prefix:invoicePrefix(), request:obj?obj.numberRequest:N.uuid(), min:known+1});
-    if(r.ok){ w.invoiceSeq=Math.max(Number(w.invoiceSeq||0), N.seqOf(r.number,'RE',y)); if(obj){ obj.numberSource='server'; delete obj.numberError; } save(); return r.number; }
+    // Style 'yy' counts per year from the numbers of that year only (the old invoiceSeq belongs to the RE-DE format).
+    const style=typeof invoiceNumberStyle==='function'?invoiceNumberStyle():'';
+    const known=Math.max(style?0:Number(w.invoiceSeq||0), ...(db.invoices||[]).filter(x=>x.companyId===session.company.id).map(x=>N.seqOf(x.number,'RE',y,style)), 0);
+    const r=await N.allocate(sb,{company:session.company.id, series:'RE', year:y, prefix:invoicePrefix(), style:style, request:obj?obj.numberRequest:N.uuid(), min:known+1});
+    if(r.ok){ if(!style) w.invoiceSeq=Math.max(Number(w.invoiceSeq||0), N.seqOf(r.number,'RE',y)); if(obj){ obj.numberSource='server'; delete obj.numberError; } save(); return r.number; }
     // The counter exists but did not answer (no network) or refused: NO number. A number from the local counter could be
     // given twice by two devices and reach a customer before the database notices (review 12.12.2026, P0-05).
     if(obj) obj.numberError=r.code==='DENIED'?'DENIED':'OFFLINE';

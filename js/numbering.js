@@ -15,9 +15,16 @@
     var s='xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,function(c){ var r=Math.random()*16|0; return (c==='x'?r:(r&3|8)).toString(16); });
     return s;
   }
-  function format(series, prefix, year, n){ return series+'-'+prefix+'-'+year+'-'+String(n).padStart(4,'0'); }
-  // The sequence number inside a formatted number of the given series/year ("RE-DE-2026-0042" -> 42), else 0.
-  function seqOf(number, series, year){
+  // style 'yy' (owner 18.12.2026): invoices as two-digit year + four-digit counter, 260001, 270001 ...
+  // Cancellations keep their own series ST-<prefix>-<year>-0001 (numbered on the server).
+  function format(series, prefix, year, n, style){
+    if(style==='yy' && series==='RE') return String(year).slice(-2)+String(n).padStart(4,'0');
+    return series+'-'+prefix+'-'+year+'-'+String(n).padStart(4,'0');
+  }
+  // The sequence number inside a formatted number of the given series/year ("RE-DE-2026-0042" -> 42,
+  // style 'yy': "260042" -> 42 for 2026), else 0.
+  function seqOf(number, series, year, style){
+    if(style==='yy' && series==='RE'){ var y=/^(\d{2})(\d{4,})$/.exec(String(number||'')); return y && y[1]===String(year).slice(-2) ? Number(y[2]) : 0; }
     var m=new RegExp('^'+series+'-[A-Z0-9ÄÖÜ]+-'+year+'-(\\d{4,})$').exec(String(number||'')); return m ? Number(m[1]) : 0;
   }
   // Why a call failed: the network, a function that is not installed yet, or a refusal.
@@ -48,7 +55,7 @@
       WP.Diagnostics?.record('number','document_counters','OFFLINE',o.company);
       return {ok:false, code:'OFFLINE', message:'bad answer'};
     }
-    return {ok:true, value:n, number:format(o.series, o.prefix, o.year, n), source:'server'};
+    return {ok:true, value:n, number:format(o.series, o.prefix, o.year, n, o.style), source:'server'};
   }
 
   // Cancels one issued invoice in ONE transaction on the server: checks that it is not cancelled yet, takes the
