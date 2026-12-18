@@ -593,8 +593,9 @@ function roleCan(section){
  if(section==='shopAdmin') return false;
  if(section==='workshops') return false;
  if(r==='manager') return section!=='studio';
- if(r==='accountant') return ['dashboard','invoices','purchases','ttBelege','expenses','taxbook','journal','cashbook','reports','employees','help'].includes(section);
+ if(r==='accountant') return ['dashboard','invoices','purchases','ttBelege','important','expenses','taxbook','journal','cashbook','reports','employees','help'].includes(section);
  if(section==='taxbook') return ['manager','accountant'].includes(r);
+ if(section==='important') return false;   // archive of invoices and customer data: owner, manager, accountant only
  // Staff roles (owner 09.12.2026); the database enforces the same areas (supabase/staff/migration-staff.sql).
  if(r==='office') return ['dashboard','customers','vehicles','repairs','appointments','estimates','invoices','purchases','ttBelege','inventory','cashbook','help'].includes(section);
  if(r==='mechanic') return ['dashboard','customers','vehicles','repairs','appointments','help'].includes(section);
