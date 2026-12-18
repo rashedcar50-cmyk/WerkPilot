@@ -150,6 +150,10 @@ function settings(){
  <div class="field"><label>HRB</label><input id="whrb" value="${esc(w.workshopHrb||'')}" placeholder="25248 HL"></div>
  <div class="field"><label>Sitz</label><input id="wsitz" value="${esc(w.workshopSitz||'')}"></div>
  <div class="field"><label>${t('payDays')}</label><input id="pdays" class="latnum" inputmode="decimal" lang="de" value="${w.paymentDays||0}"></div>
+ <div class="field"><label>${db.settings.uiLang==='ar'?'شكل رقم الفاتورة':'Rechnungsnummern'}</label><select id="wnumstyle">
+  <option value="" ${w.invoiceNumberStyle!=='yy'?'selected':''}>RE-${esc(typeof invoicePrefix==='function'?invoicePrefix():'DE')}-${new Date().getFullYear()}-0001</option>
+  <option value="yy" ${w.invoiceNumberStyle==='yy'?'selected':''}>${String(new Date().getFullYear()).slice(-2)}0001 (${db.settings.uiLang==='ar'?'السنة + رقم متسلسل':'Jahr + laufende Nummer'})</option>
+ </select></div>
  <div class="field"><label>${t('paper')}</label><select id="ppaper">
   <option value="A4" ${(w.printPaper||'A4')==='A4'?'selected':''}>A4</option>
   <option value="A5" ${w.printPaper==='A5'?'selected':''}>A5</option>
@@ -217,6 +221,7 @@ function settings(){
      workshopSitz:$('#wsitz')?$('#wsitz').value:'',
      workshopAccountHolder:($('#wname')?$('#wname').value:'')||workshop().workshopAccountHolder,
      paymentDays:$('#pdays')?+$('#pdays').value||0:0,
+     invoiceNumberStyle:$('#wnumstyle')?($('#wnumstyle').value==='yy'?'yy':''):(workshop().invoiceNumberStyle||''),
      printPaper:$('#ppaper')?$('#ppaper').value:'A4',
      printMargin:$('#pmargin')?$('#pmargin').value:'8mm',
      printColor:$('#pcolor')?$('#pcolor').value!=='0':true
