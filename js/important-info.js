@@ -24,6 +24,13 @@
   };
   function title(folder){ var t=TITLES[folder]; return t?L(t[0],t[1]):folder; }
   function size(n){ n=Number(n||0); return n>1048576?(n/1048576).toFixed(1).replace('.',',')+' MB':Math.max(1,Math.round(n/1024))+' KB'; }
+  // Year of a document from its file name (Henry names start with the document date: 2023-11-01_Rechnung_28.pdf).
+  function yearOf(name){ var m=String(name||'').match(/^((?:19|20)\d{2})[-_.]/); return m?m[1]:''; }
+  function byYear(list){
+    var g={}; (list||[]).forEach(function(x){ var y=yearOf(x.name); (g[y]=g[y]||[]).push(x); });
+    return Object.keys(g).sort(function(a,b){ if(!a) return 1; if(!b) return -1; return b.localeCompare(a); })
+      .map(function(y){ return {year:y, files:g[y].slice().sort(function(a,b){ return a.name.localeCompare(b.name); })}; });
+  }
   function safeName(n){ return String(n||'datei').normalize('NFKD').replace(/[^\w.\-]+/g,'_').replace(/^_+/,'').slice(-90)||'datei'; }
   function allowed(){ return typeof roleCan==='function' ? roleCan('important') : false; }
 
@@ -84,9 +91,20 @@
       var list=(state.files[f]||[]).filter(function(x){ return !q || x.name.toLowerCase().indexOf(q)>=0; });
       if(q && !list.length) return '';
       var open=q || state.open[f];
-      var rows=open?list.map(function(x){ var p=root(state.company)+'/'+(f?f+'/':'')+x.name;
+      var fileRow=function(x){ var p=root(state.company)+'/'+(f?f+'/':'')+x.name;
         return '<div class="row" style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:4px 0;border-top:1px solid #eee"><span>'+e(x.name)+' <span class="muted">· '+size(x.metadata&&x.metadata.size)+'</span></span>'+
-          '<button type="button" class="btn small" data-imp-open="'+e(p)+'">'+e(L('Öffnen','فتح'))+'</button></div>'; }).join(''):'';
+          '<button type="button" class="btn small" data-imp-open="'+e(p)+'">'+e(L('Öffnen','فتح'))+'</button></div>'; };
+      // Owner 18.12.2026: documents sorted into one folder per year (2023, 2024, ...), newest year first.
+      var rows='';
+      if(open){
+        var groups=byYear(list);
+        rows=groups.length<2 && !groups.some(function(g){ return g.year; }) ? list.map(fileRow).join('') : groups.map(function(g){
+          var key=f+'/'+(g.year||'-'), yo=q || state.open[key];
+          return '<div style="margin:6px 0 0;border:1px solid #e5e2dc;border-radius:8px;padding:4px 10px">'+
+            '<div class="row" style="display:flex;justify-content:space-between;gap:8px;align-items:center;cursor:pointer;padding:4px 0" data-imp-year="'+e(key)+'"><b>📁 '+e(g.year||L('ohne Datum','بدون تاريخ'))+'</b><span class="muted">'+g.files.length+' '+e(L('Dateien','ملفات'))+' '+(yo?'▲':'▼')+'</span></div>'+
+            (yo?g.files.map(fileRow).join(''):'')+'</div>';
+        }).join('');
+      }
       return '<div class="card"><div class="row" style="display:flex;justify-content:space-between;gap:8px;align-items:center;cursor:pointer" data-imp-folder="'+e(f)+'"><b>'+e(f?title(f):L('Übersicht','نظرة عامة'))+'</b><span class="muted">'+list.length+' '+e(L('Dateien','ملفات'))+' '+(open?'▲':'▼')+'</span></div>'+rows+'</div>';
     }).join('');
     c.innerHTML=head(L('Wichtige Informationen','معلومات مهمة'))+intro+body;
@@ -96,13 +114,14 @@
     if(add&&fi){ add.onclick=function(){ fi.click(); }; fi.onchange=function(){ upload(fi.files); }; }
     c.querySelectorAll('[data-imp-open]').forEach(function(b){ b.onclick=function(){ openFile(b.getAttribute('data-imp-open')); }; });
     c.querySelectorAll('[data-imp-folder]').forEach(function(d){ d.onclick=function(){ var f=d.getAttribute('data-imp-folder'); state.open[f]=!state.open[f]; draw(); }; });
+    c.querySelectorAll('[data-imp-year]').forEach(function(d){ d.onclick=function(){ var k=d.getAttribute('data-imp-year'); state.open[k]=!state.open[k]; draw(); }; });
   }
   function page(){
     if(!allowed()){ toast(typeof t==='function'?t('ownerOnly'):'Nur für Inhaber'); session.page='dashboard'; return render(); }
     var cid=session&&session.company&&session.company.id;
     if(state.company!==cid || state.folders===null){ state.folders=null; state.files={}; load(); } else draw();
   }
-  WP.ImportantInfo={root:root, safeName:safeName, title:title, BUCKET:BUCKET};
+  WP.ImportantInfo={root:root, safeName:safeName, title:title, yearOf:yearOf, byYear:byYear, BUCKET:BUCKET};
   WP.pages=WP.pages||{}; WP.pages.important=page;
   if(typeof module!=='undefined' && module.exports) module.exports=WP.ImportantInfo;
 })(typeof window!=='undefined'?window:globalThis);
