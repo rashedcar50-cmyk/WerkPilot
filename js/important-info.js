@@ -1,0 +1,108 @@
+// «معلومات مهمة» / Wichtige Informationen (owner 18.12.2026): files the workshop must keep, inside the program.
+// First use: the complete data of the former workshop software Henry jr (subscription ends 31.12.2026) --
+// the original PDFs of its invoices, credit notes and offers and its data as tables.
+// The files lie in the private bucket `workshop-receipts`, folder <workshop>/archiv/<section>/ (migration 0020).
+// Only members of the workshop can read them; employees need the "books" area (owner, manager, accountant).
+(function(W){
+  var WP=W.WP=W.WP||{};
+  var BUCKET='workshop-receipts';
+  var state={company:null, folders:null, files:{}, loading:false, error:'', q:'', open:{}};
+
+  function ar(){ return typeof db!=='undefined' && db.settings && db.settings.uiLang==='ar'; }
+  function L(de, a){ return ar()?a:de; }
+  function root(cid){ return String(cid)+'/archiv'; }
+  function sb(){ return W.supabaseClient; }
+  function e(s){ return typeof esc==='function'?esc(s):String(s==null?'':s); }
+  // Names of sections are folder names; known ones get a readable title.
+  var TITLES={
+    'henry-rechnungen':['Henry: Rechnungen (Original-PDF)','Henry: الفواتير (PDF الأصلية)'],
+    'henry-gutschriften':['Henry: Gutschriften und Korrekturen (PDF)','Henry: إشعارات الدائن والتصحيحات (PDF)'],
+    'henry-angebote':['Henry: Angebote (PDF)','Henry: العروض (PDF)'],
+    'henry-dokumente':['Henry: weitere Dokumente','Henry: مستندات أخرى'],
+    'henry-daten':['Henry: alle Daten als Tabellen (CSV/JSON)','Henry: كل البيانات كجداول (CSV/JSON)'],
+    'eigene':['Eigene Dateien','ملفات أخرى']
+  };
+  function title(folder){ var t=TITLES[folder]; return t?L(t[0],t[1]):folder; }
+  function size(n){ n=Number(n||0); return n>1048576?(n/1048576).toFixed(1).replace('.',',')+' MB':Math.max(1,Math.round(n/1024))+' KB'; }
+  function safeName(n){ return String(n||'datei').normalize('NFKD').replace(/[^\w.\-]+/g,'_').replace(/^_+/,'').slice(-90)||'datei'; }
+  function allowed(){ return typeof roleCan==='function' ? roleCan('important') : false; }
+
+  async function listAll(cid){
+    var s=sb(); if(!s) throw new Error(L('Keine Verbindung zur Cloud','لا اتصال بالسحابة'));
+    var top=await s.storage.from(BUCKET).list(root(cid),{limit:1000,sortBy:{column:'name',order:'asc'}});
+    if(top.error) throw top.error;
+    var folders=[], files={};
+    (top.data||[]).forEach(function(x){ if(x.id==null) folders.push(x.name); else (files['']=files['']||[]).push(x); });
+    for(var i=0;i<folders.length;i++){
+      var f=folders[i], all=[], offset=0;
+      for(;;){
+        var r=await s.storage.from(BUCKET).list(root(cid)+'/'+f,{limit:1000,offset:offset,sortBy:{column:'name',order:'asc'}});
+        if(r.error) throw r.error;
+        var got=(r.data||[]).filter(function(x){ return x.id!=null; }); all=all.concat(got);
+        if((r.data||[]).length<1000) break; offset+=1000;
+      }
+      files[f]=all;
+    }
+    return {folders:(files['']?['']:[]).concat(folders), files:files};
+  }
+  function load(){
+    var cid=session&&session.company&&session.company.id; if(!cid) return;
+    state.company=cid; state.loading=true; state.error=''; draw();
+    listAll(cid).then(function(r){ state.folders=r.folders; state.files=r.files; })
+      .catch(function(err){ state.error=String(err&&err.message||err); })
+      .then(function(){ state.loading=false; draw(); });
+  }
+  async function openFile(path){
+    var r=await sb().storage.from(BUCKET).createSignedUrl(path, 600);
+    if(r.error||!r.data) return toast(L('Datei nicht erreichbar','الملف غير متاح'));
+    W.open(r.data.signedUrl,'_blank','noopener');
+  }
+  async function upload(files){
+    var cid=state.company; if(!cid||!files||!files.length) return;
+    var ok=0, fail=0;
+    for(var i=0;i<files.length;i++){
+      var f=files[i], path=root(cid)+'/eigene/'+Date.now()+'-'+safeName(f.name);
+      var r=await sb().storage.from(BUCKET).upload(path,f,{contentType:f.type||'application/octet-stream',upsert:false});
+      if(r.error) fail++; else ok++;
+    }
+    toast(L(ok+' Datei(en) gespeichert'+(fail?' · '+fail+' fehlgeschlagen':''), 'حُفظ '+ok+(fail?' · فشل '+fail:'')));
+    load();
+  }
+  function draw(){
+    var c=document.getElementById('content'); if(!c || session.page!=='important') return;
+    var q=state.q.trim().toLowerCase();
+    var intro='<div class="card"><p>'+L('Hier liegen Dateien, die die Werkstatt aufbewahren muss: die Original-PDFs der Rechnungen, Gutschriften und Angebote aus Henry jr und alle Henry-Daten als Tabellen. Rechnungen sind 8 bis 10 Jahre aufzubewahren.',
+      'هنا الملفات التي يجب أن تحتفظ بها الورشة: نسخ PDF الأصلية لفواتير وإشعارات دائن وعروض Henry jr، وكل بيانات Henry كجداول. الفواتير تُحفظ 8 إلى 10 سنوات.')+'</p>'+
+      '<div class="toolbar"><input id="impQ" placeholder="'+e(L('Suchen: Nummer, Name, Datum','بحث: رقم، اسم، تاريخ'))+'" value="'+e(state.q)+'">'+
+      (isWorkshopOwner()?'<input id="impFile" type="file" multiple class="hidden"><button type="button" class="btn" id="impAdd">'+e(L('Datei hinzufügen','إضافة ملف'))+'</button>':'')+
+      '<button type="button" class="btn ghost" id="impReload">'+e(L('Neu laden','تحديث'))+'</button></div></div>';
+    var body='';
+    if(state.loading) body='<div class="card muted">'+e(L('Lade Dateien …','جارٍ تحميل الملفات …'))+'</div>';
+    else if(state.error) body='<div class="card alert">'+e(state.error)+'</div>';
+    else if(!state.folders||!state.folders.length) body='<div class="card muted">'+e(L('Noch keine Dateien.','لا توجد ملفات بعد.'))+'</div>';
+    else body=state.folders.map(function(f){
+      var list=(state.files[f]||[]).filter(function(x){ return !q || x.name.toLowerCase().indexOf(q)>=0; });
+      if(q && !list.length) return '';
+      var open=q || state.open[f];
+      var rows=open?list.map(function(x){ var p=root(state.company)+'/'+(f?f+'/':'')+x.name;
+        return '<div class="row" style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:4px 0;border-top:1px solid #eee"><span>'+e(x.name)+' <span class="muted">· '+size(x.metadata&&x.metadata.size)+'</span></span>'+
+          '<button type="button" class="btn small" data-imp-open="'+e(p)+'">'+e(L('Öffnen','فتح'))+'</button></div>'; }).join(''):'';
+      return '<div class="card"><div class="row" style="display:flex;justify-content:space-between;gap:8px;align-items:center;cursor:pointer" data-imp-folder="'+e(f)+'"><b>'+e(f?title(f):L('Übersicht','نظرة عامة'))+'</b><span class="muted">'+list.length+' '+e(L('Dateien','ملفات'))+' '+(open?'▲':'▼')+'</span></div>'+rows+'</div>';
+    }).join('');
+    c.innerHTML=head(L('Wichtige Informationen','معلومات مهمة'))+intro+body;
+    var qi=document.getElementById('impQ'); if(qi){ qi.oninput=function(){ state.q=qi.value; var pos=qi.selectionStart; draw(); var n=document.getElementById('impQ'); if(n){ n.focus(); try{ n.setSelectionRange(pos,pos); }catch(x){} } }; }
+    var rl=document.getElementById('impReload'); if(rl) rl.onclick=load;
+    var add=document.getElementById('impAdd'), fi=document.getElementById('impFile');
+    if(add&&fi){ add.onclick=function(){ fi.click(); }; fi.onchange=function(){ upload(fi.files); }; }
+    c.querySelectorAll('[data-imp-open]').forEach(function(b){ b.onclick=function(){ openFile(b.getAttribute('data-imp-open')); }; });
+    c.querySelectorAll('[data-imp-folder]').forEach(function(d){ d.onclick=function(){ var f=d.getAttribute('data-imp-folder'); state.open[f]=!state.open[f]; draw(); }; });
+  }
+  function page(){
+    if(!allowed()){ toast(typeof t==='function'?t('ownerOnly'):'Nur für Inhaber'); session.page='dashboard'; return render(); }
+    var cid=session&&session.company&&session.company.id;
+    if(state.company!==cid || state.folders===null){ state.folders=null; state.files={}; load(); } else draw();
+  }
+  WP.ImportantInfo={root:root, safeName:safeName, title:title, BUCKET:BUCKET};
+  WP.pages=WP.pages||{}; WP.pages.important=page;
+  if(typeof module!=='undefined' && module.exports) module.exports=WP.ImportantInfo;
+})(typeof window!=='undefined'?window:globalThis);
