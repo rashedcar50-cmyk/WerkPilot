@@ -21,6 +21,7 @@
     'henry-dokumente':['Henry: weitere Dokumente','Henry: مستندات أخرى'],
     'henry-daten':['Henry: alle Daten als Tabellen (CSV/JSON)','Henry: كل البيانات كجداول (CSV/JSON)'],
     'einkauf':['Einkauf (Lieferantenrechnungen)','مشتريات (فواتير الموردين)'],
+    'ausgaben':['Ausgaben (Werkstattbedarf)','مصروفات (لوازم الورشة)'],
     'eigene':['Eigene Dateien','ملفات أخرى']
   };
   function title(folder){ var t=TITLES[folder]; return t?L(t[0],t[1]):folder; }
@@ -89,8 +90,8 @@
   function draw(){
     var c=document.getElementById('content'); if(!c || session.page!=='important') return;
     var q=state.q.trim().toLowerCase();
-    var intro='<div class="card"><p>'+L('Hier liegen Dateien, die die Werkstatt aufbewahren muss: die Original-PDFs der Rechnungen, Gutschriften und Angebote aus Henry jr und alle Henry-Daten als Tabellen. Dazu die Einkaufsrechnungen der Lieferanten. Rechnungen sind 8 bis 10 Jahre aufzubewahren.',
-      'هنا الملفات التي يجب أن تحتفظ بها الورشة: نسخ PDF الأصلية لفواتير وإشعارات دائن وعروض Henry jr، وكل بيانات Henry كجداول، وفواتير المشتريات من الموردين. الفواتير تُحفظ 8 إلى 10 سنوات.')+'</p>'+
+    var intro='<div class="card"><p>'+L('Hier liegen Dateien, die die Werkstatt aufbewahren muss: die Original-PDFs der Rechnungen, Gutschriften und Angebote aus Henry jr und alle Henry-Daten als Tabellen. Dazu die Einkaufsrechnungen der Lieferanten und die Belege der Werkstattausgaben. Rechnungen sind 8 bis 10 Jahre aufzubewahren.',
+      'هنا الملفات التي يجب أن تحتفظ بها الورشة: نسخ PDF الأصلية لفواتير وإشعارات دائن وعروض Henry jr، وكل بيانات Henry كجداول، وفواتير المشتريات من الموردين وإيصالات مصروفات الورشة. الفواتير تُحفظ 8 إلى 10 سنوات.')+'</p>'+
       '<div class="toolbar"><input id="impQ" placeholder="'+e(L('Suchen: Nummer, Name, Datum','بحث: رقم، اسم، تاريخ'))+'" value="'+e(state.q)+'">'+
       (isWorkshopOwner()?'<input id="impFile" type="file" multiple class="hidden"><button type="button" class="btn" id="impAdd">'+e(L('Datei hinzufügen','إضافة ملف'))+'</button>':'')+
       '<button type="button" class="btn ghost" id="impReload">'+e(L('Neu laden','تحديث'))+'</button></div></div>';
