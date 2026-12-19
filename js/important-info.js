@@ -20,6 +20,7 @@
     'henry-angebote':['Henry: Angebote (PDF)','Henry: العروض (PDF)'],
     'henry-dokumente':['Henry: weitere Dokumente','Henry: مستندات أخرى'],
     'henry-daten':['Henry: alle Daten als Tabellen (CSV/JSON)','Henry: كل البيانات كجداول (CSV/JSON)'],
+    'einkauf':['Einkauf (Lieferantenrechnungen)','مشتريات (فواتير الموردين)'],
     'eigene':['Eigene Dateien','ملفات أخرى']
   };
   function title(folder){ var t=TITLES[folder]; return t?L(t[0],t[1]):folder; }
@@ -30,6 +31,16 @@
     var g={}; (list||[]).forEach(function(x){ var y=yearOf(x.name); (g[y]=g[y]||[]).push(x); });
     return Object.keys(g).sort(function(a,b){ if(!a) return 1; if(!b) return -1; return b.localeCompare(a); })
       .map(function(y){ return {year:y, files:g[y].slice().sort(function(a,b){ return a.name.localeCompare(b.name); })}; });
+  }
+  // Owner 19.12.2026: inside a year one folder per month (from the file name, 2026-12-19_...).
+  var MONTHS=[['Januar','كانون الثاني (يناير)'],['Februar','شباط (فبراير)'],['März','آذار (مارس)'],['April','نيسان (أبريل)'],['Mai','أيار (مايو)'],['Juni','حزيران (يونيو)'],
+    ['Juli','تموز (يوليو)'],['August','آب (أغسطس)'],['September','أيلول (سبتمبر)'],['Oktober','تشرين الأول (أكتوبر)'],['November','تشرين الثاني (نوفمبر)'],['Dezember','كانون الأول (ديسمبر)']];
+  function monthOf(name){ var m=String(name||'').match(/^(?:19|20)\d{2}[-_.](0[1-9]|1[0-2])[-_.]/); return m?m[1]:''; }
+  function monthTitle(mm){ var x=MONTHS[Number(mm)-1]; return x?mm+' · '+L(x[0],x[1]):L('ohne Monat','بدون شهر'); }
+  function byMonth(files){
+    var g={}; (files||[]).forEach(function(x){ var m=monthOf(x.name); (g[m]=g[m]||[]).push(x); });
+    return Object.keys(g).sort(function(a,b){ if(!a) return 1; if(!b) return -1; return b.localeCompare(a); })
+      .map(function(m){ return {month:m, files:g[m].slice().sort(function(a,b){ return a.name.localeCompare(b.name); })}; });
   }
   function safeName(n){ return String(n||'datei').normalize('NFKD').replace(/[^\w.\-]+/g,'_').replace(/^_+/,'').slice(-90)||'datei'; }
   function allowed(){ return typeof roleCan==='function' ? roleCan('important') : false; }
@@ -78,8 +89,8 @@
   function draw(){
     var c=document.getElementById('content'); if(!c || session.page!=='important') return;
     var q=state.q.trim().toLowerCase();
-    var intro='<div class="card"><p>'+L('Hier liegen Dateien, die die Werkstatt aufbewahren muss: die Original-PDFs der Rechnungen, Gutschriften und Angebote aus Henry jr und alle Henry-Daten als Tabellen. Rechnungen sind 8 bis 10 Jahre aufzubewahren.',
-      'هنا الملفات التي يجب أن تحتفظ بها الورشة: نسخ PDF الأصلية لفواتير وإشعارات دائن وعروض Henry jr، وكل بيانات Henry كجداول. الفواتير تُحفظ 8 إلى 10 سنوات.')+'</p>'+
+    var intro='<div class="card"><p>'+L('Hier liegen Dateien, die die Werkstatt aufbewahren muss: die Original-PDFs der Rechnungen, Gutschriften und Angebote aus Henry jr und alle Henry-Daten als Tabellen. Dazu die Einkaufsrechnungen der Lieferanten. Rechnungen sind 8 bis 10 Jahre aufzubewahren.',
+      'هنا الملفات التي يجب أن تحتفظ بها الورشة: نسخ PDF الأصلية لفواتير وإشعارات دائن وعروض Henry jr، وكل بيانات Henry كجداول، وفواتير المشتريات من الموردين. الفواتير تُحفظ 8 إلى 10 سنوات.')+'</p>'+
       '<div class="toolbar"><input id="impQ" placeholder="'+e(L('Suchen: Nummer, Name, Datum','بحث: رقم، اسم، تاريخ'))+'" value="'+e(state.q)+'">'+
       (isWorkshopOwner()?'<input id="impFile" type="file" multiple class="hidden"><button type="button" class="btn" id="impAdd">'+e(L('Datei hinzufügen','إضافة ملف'))+'</button>':'')+
       '<button type="button" class="btn ghost" id="impReload">'+e(L('Neu laden','تحديث'))+'</button></div></div>';
@@ -100,9 +111,19 @@
         var groups=byYear(list);
         rows=groups.length<2 && !groups.some(function(g){ return g.year; }) ? list.map(fileRow).join('') : groups.map(function(g){
           var key=f+'/'+(g.year||'-'), yo=q || state.open[key];
+          var inner='';
+          if(yo){
+            var months=g.year?byMonth(g.files):[];
+            inner=!months.some(function(m){ return m.month; }) ? g.files.map(fileRow).join('') : months.map(function(m){
+              var mk=key+'/'+(m.month||'-'), mo=q || state.open[mk];
+              return '<div style="margin:4px 0 0 10px;border-left:2px solid #e5e2dc;padding:2px 0 2px 10px">'+
+                '<div class="row" style="display:flex;justify-content:space-between;gap:8px;align-items:center;cursor:pointer;padding:3px 0" data-imp-year="'+e(mk)+'"><span>📂 '+e(monthTitle(m.month))+'</span><span class="muted">'+m.files.length+' '+e(L('Dateien','ملفات'))+' '+(mo?'▲':'▼')+'</span></div>'+
+                (mo?m.files.map(fileRow).join(''):'')+'</div>';
+            }).join('');
+          }
           return '<div style="margin:6px 0 0;border:1px solid #e5e2dc;border-radius:8px;padding:4px 10px">'+
             '<div class="row" style="display:flex;justify-content:space-between;gap:8px;align-items:center;cursor:pointer;padding:4px 0" data-imp-year="'+e(key)+'"><b>📁 '+e(g.year||L('ohne Datum','بدون تاريخ'))+'</b><span class="muted">'+g.files.length+' '+e(L('Dateien','ملفات'))+' '+(yo?'▲':'▼')+'</span></div>'+
-            (yo?g.files.map(fileRow).join(''):'')+'</div>';
+            inner+'</div>';
         }).join('');
       }
       return '<div class="card"><div class="row" style="display:flex;justify-content:space-between;gap:8px;align-items:center;cursor:pointer" data-imp-folder="'+e(f)+'"><b>'+e(f?title(f):L('Übersicht','نظرة عامة'))+'</b><span class="muted">'+list.length+' '+e(L('Dateien','ملفات'))+' '+(open?'▲':'▼')+'</span></div>'+rows+'</div>';
@@ -121,7 +142,7 @@
     var cid=session&&session.company&&session.company.id;
     if(state.company!==cid || state.folders===null){ state.folders=null; state.files={}; load(); } else draw();
   }
-  WP.ImportantInfo={root:root, safeName:safeName, title:title, yearOf:yearOf, byYear:byYear, BUCKET:BUCKET};
+  WP.ImportantInfo={root:root, safeName:safeName, title:title, yearOf:yearOf, byYear:byYear, monthOf:monthOf, byMonth:byMonth, BUCKET:BUCKET};
   WP.pages=WP.pages||{}; WP.pages.important=page;
   if(typeof module!=='undefined' && module.exports) module.exports=WP.ImportantInfo;
 })(typeof window!=='undefined'?window:globalThis);
